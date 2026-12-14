@@ -11,6 +11,16 @@ if (-not (Test-Path go.mod)) {
     exit 2
 }
 
+if (-not (Get-ChildItem -Recurse -Filter *.go -File -ErrorAction SilentlyContinue)) {
+    Write-Host "SKIPPED: no .go files yet. Eval is NOT green (nothing to check)." -ForegroundColor Yellow
+    exit 2
+}
+
+# -race needs cgo, which needs a C compiler (gcc). Use it only when available and say so otherwise.
+$race = @()
+if (Get-Command gcc -ErrorAction SilentlyContinue) { $race = @('-race') }
+else { Write-Host "NOTE: gcc not found, running tests WITHOUT -race (data races unchecked)." -ForegroundColor Yellow }
+
 $failed = @()
 function Step($name, [scriptblock]$cmd) {
     Write-Host "== $name" -ForegroundColor Cyan
@@ -24,7 +34,7 @@ Step 'gofmt' {
 }
 Step 'go vet'   { go vet ./... }
 Step 'go build' { go build ./... }
-Step 'go test'  { go test -race -count=1 ./... }
+Step 'go test'  { go test @race -count=1 ./... }
 
 if ($failed.Count) { Write-Host "EVAL RED: $($failed -join ', ')" -ForegroundColor Red; exit 1 }
 Write-Host "EVAL GREEN" -ForegroundColor Green
