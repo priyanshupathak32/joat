@@ -29,6 +29,6 @@ Every session starts with an empty context. Continuity lives in files, not in ch
 Every story goes through `/joat-loop` (skill in `.claude/skills/joat-loop/`):
 1. **Critic** - `joat-critic` agent reviews the diff against the story's acceptance criteria. One line per issue, worst first.
 2. **Fix** - address blocker/major findings (hints for learner code, see Rules). Minor ones may be deferred, but record them.
-3. **Eval** - run `scripts/eval.ps1` (gofmt, vet, build, tests, with -race when gcc is present). Green is required.
+3. **Eval** - run `scripts/eval.ps1` (gofmt, vet, build, tests; tests run in a Docker golang container when Docker is up). Green is required.
 4. Repeat until critic says "no issues found" and eval is green, max 3 rounds; then stop and ask the learner what to do.
 Never declare a story done on a red eval or open blocker.

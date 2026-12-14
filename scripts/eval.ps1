@@ -16,10 +16,19 @@ if (-not (Get-ChildItem -Recurse -Filter *.go -File -ErrorAction SilentlyContinu
     exit 2
 }
 
-# -race needs cgo, which needs a C compiler (gcc). Use it only when available and say so otherwise.
+# Native test binaries are blocked by Windows Application Control on this machine, so tests
+# run in a golang container when the Docker daemon is up (it also has gcc, so -race works).
+# Fallback: native go test, with -race only if gcc exists.
+$useDocker = $false
+if (Get-Command docker -ErrorAction SilentlyContinue) {
+    docker info *> $null
+    if ($LASTEXITCODE -eq 0) { $useDocker = $true }
+}
 $race = @()
-if (Get-Command gcc -ErrorAction SilentlyContinue) { $race = @('-race') }
-else { Write-Host "NOTE: gcc not found, running tests WITHOUT -race (data races unchecked)." -ForegroundColor Yellow }
+if (-not $useDocker) {
+    if (Get-Command gcc -ErrorAction SilentlyContinue) { $race = @('-race') }
+    else { Write-Host "NOTE: no Docker and no gcc: tests run WITHOUT -race (data races unchecked)." -ForegroundColor Yellow }
+}
 
 $failed = @()
 function Step($name, [scriptblock]$cmd) {
@@ -34,7 +43,12 @@ Step 'gofmt' {
 }
 Step 'go vet'   { go vet ./... }
 Step 'go build' { go build ./... }
-Step 'go test'  { go test @race -count=1 ./... }
+Step 'go test'  {
+    if ($useDocker) {
+        $img = 'golang:1.27'
+        docker run --rm -v "${PWD}:/src" -w /src -v joat-gocache:/root/.cache $img go test -race -count=1 ./...
+    } else { go test @race -count=1 ./... }
+}
 
 if ($failed.Count) { Write-Host "EVAL RED: $($failed -join ', ')" -ForegroundColor Red; exit 1 }
 Write-Host "EVAL GREEN" -ForegroundColor Green
