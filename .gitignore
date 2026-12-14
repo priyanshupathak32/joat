@@ -1,0 +1,25 @@
+# Private planning / learning record - never commit
+JOAT_MASTER_PLAN.md
+
+# Claude Code local state (project settings.json and agents/skills stay tracked)
+.claude/settings.local.json
+.claude/worktrees/
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Go build output
+/bin/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Editors / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

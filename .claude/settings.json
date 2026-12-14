@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "PowerShell(powershell -File scripts/eval.ps1*)",
+      "PowerShell(pwsh scripts/eval.ps1*)",
+      "PowerShell(go test*)",
+      "PowerShell(go vet*)",
+      "PowerShell(go build*)",
+      "PowerShell(gofmt -l*)"
+    ]
+  }
+}
