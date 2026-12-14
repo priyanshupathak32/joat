@@ -12,8 +12,9 @@ Goal: leave the repo so a new session with an empty context can resume from file
 5. **Backlog**: update story statuses in `docs/agile/BACKLOG.md`; add newly discovered stories with size.
 6. **ADRs**: for each decision made today, write `docs/decisions/NNNN-title.md` (context, options, decision, consequences, revisit-if). Next number = highest existing + 1. Mark superseded ADRs.
 7. **Private master plan** (`JOAT_MASTER_PLAN.md`, git-ignored): update section 36 progress register (Not started / In progress / Verified / Deferred with evidence), section 37 current state, section 39 next action, and append a section 38 session entry. Mark a topic Verified only if the learner could explain, apply, test and defend it. Never copy plan text into committed files.
-8. **CHANGELOG.md**: add a line only for user-visible changes.
-9. **Consistency check**: the next action must be identical in PROGRESS.md, the sprint file and the master plan. No file may claim a maturity level that is not verified.
-10. **Commit**: stage the doc changes and show `git status`. Commit on the story branch only if the learner asked; never push, stash or merge. Commit messages carry no AI attribution trailers (user rule, enforced by a hook).
+8. **README.md** (public): update the status table and setup/requirements if anything a visitor sees changed. Keep claims verified, no private plan text.
+9. **CHANGELOG.md**: add a line only for user-visible changes.
+10. **Consistency check**: the next action must be identical in PROGRESS.md, the sprint file and the master plan. No file may claim a maturity level that is not verified.
+11. **Commit**: stage the doc changes and show `git status`. Commit on the story branch only if the learner asked; never push, stash or merge. Commit messages carry no AI attribution trailers (user rule, enforced by a hook).
 
 Finish with a 5-line summary: what changed today, eval result, decisions recorded, next action, anything the learner must do.

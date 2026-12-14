@@ -11,7 +11,8 @@ Every session starts with an empty context. Continuity lives in files, not in ch
 1. Update `PROGRESS.md`: Now, Done (verified only), open questions, a <=5-line session entry.
 2. Any meaningful decision gets an ADR in `docs/decisions/NNNN-title.md` (context, options, decision, consequences, revisit-if).
 3. Update the sprint file's loop log and the backlog status. Update the plan's progress register for learning topics.
-4. Commit on a branch per story with a message naming the story ID.
+4. Update `README.md` (status table, setup, requirements) whenever what a visitor sees changes. It is public: no private plan text, no secrets, no claims beyond what is verified.
+5. Commit on a branch per story with a message naming the story ID.
 
 ## Rules
 - Free-only tools. Go backend/CLI, TypeScript frontend. No paid APIs.

@@ -13,7 +13,7 @@ Single source of truth for "where are we". A new session reads this first. Updat
 
 ## Blockers
 - None. Native `go test` is blocked by Windows Application Control (no bypass attempted); `scripts/eval.ps1` runs tests in a `golang:1.27` Docker container instead (Docker Desktop must be running; it also enables `-race`). Verified: green on passing code, red on a bug.
-- Module path `github.com/priyanshu/joat` is a placeholder; change it before the first push.
+- Module path is `github.com/priyanshupathak32/joat`.
 
 ## Open questions / deferred
 - (none)

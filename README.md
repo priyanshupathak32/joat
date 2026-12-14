@@ -1,0 +1,31 @@
+# JoAT - Jack of All Technologies
+
+An integrated developer platform built from scratch in Go, as a two-year, free-first learning project: build the infrastructure that builds, ships and operates software.
+
+> **Status:** early. Setting up the project and starting Milestone 001. No usable features yet.
+
+## Goal
+Learn backend, systems and infrastructure engineering by building the interesting parts of a developer platform, and integrate mature tools where rebuilding them teaches little.
+
+| Subsystem | Purpose | Status |
+|-----------|---------|--------|
+| JoAT VCS | Local version-control engine (content-addressed objects, index, commits, history) | Next |
+| JoAT Hub | Remote repositories and collaboration | Planned |
+| JoAT CI | Workflows, runners, builds and tests | Planned |
+| JoAT Deploy | Container-based deployment | Planned |
+| JoAT Observe | Logs, metrics, traces, alerts | Planned |
+| JoAT Shield | Auth, secrets, isolation | Planned |
+
+## Principles
+Free tools only, local-first, correctness before optimisation, tests for failure paths, security as a design requirement, and every meaningful decision written down.
+
+## Working on it
+- **Language:** Go (backend and CLI), TypeScript (later frontend).
+- **Process:** one-week agile sprints, tracked in [`docs/agile/`](docs/agile/). Current state is in [`PROGRESS.md`](PROGRESS.md); decisions are in [`docs/decisions/`](docs/decisions/).
+- **Quality gate:** every story goes through critic -> fix -> eval. Run the eval locally with `powershell -File scripts/eval.ps1` (gofmt, vet, build, tests). On Windows machines that block freshly built executables, tests run in a Docker Go container that the script starts and stops itself. CI runs the same checks on every push.
+
+## Requirements
+Go 1.27+. Docker Desktop is optional (only for running tests on locked-down Windows machines).
+
+## License
+Not yet chosen. All rights reserved until a license is added.

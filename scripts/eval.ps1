@@ -20,9 +20,28 @@ if (-not (Get-ChildItem -Recurse -Filter *.go -File -ErrorAction SilentlyContinu
 # run in a golang container when the Docker daemon is up (it also has gcc, so -race works).
 # Fallback: native go test, with -race only if gcc exists.
 $useDocker = $false
+$startedDocker = $false
+function Test-Daemon {
+    $old = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    docker info 2>$null | Out-Null
+    $ok = ($LASTEXITCODE -eq 0)
+    $ErrorActionPreference = $old
+    return $ok
+}
 if (Get-Command docker -ErrorAction SilentlyContinue) {
-    docker info *> $null
-    if ($LASTEXITCODE -eq 0) { $useDocker = $true }
+    if (Test-Daemon) { $useDocker = $true }
+    else {
+        # Start Docker Desktop only for the test run; we quit it again at the end (RAM is tight).
+        $exe = Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\Docker Desktop.exe'
+        if (Test-Path $exe) {
+            Write-Host "Starting Docker Desktop for the test run..." -ForegroundColor Cyan
+            Start-Process $exe
+            for ($i = 0; $i -lt 36 -and -not $useDocker; $i++) {
+                Start-Sleep 5
+                if (Test-Daemon) { $useDocker = $true; $startedDocker = $true }
+            }
+        }
+    }
 }
 $race = @()
 if (-not $useDocker) {
@@ -48,6 +67,12 @@ Step 'go test'  {
         $img = 'golang:1.27'
         docker run --rm -v "${PWD}:/src" -w /src -v joat-gocache:/root/.cache $img go test -race -count=1 ./...
     } else { go test @race -count=1 ./... }
+}
+
+if ($startedDocker) {
+    Write-Host "Stopping Docker Desktop (started by this script)..." -ForegroundColor Cyan
+    $ErrorActionPreference = 'Continue'
+    docker desktop stop 2>$null | Out-Null
 }
 
 if ($failed.Count) { Write-Host "EVAL RED: $($failed -join ', ')" -ForegroundColor Red; exit 1 }

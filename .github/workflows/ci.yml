@@ -1,0 +1,31 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Check for Go code
+        id: has_go
+        run: |
+          if [ -n "$(find . -name '*.go' -not -path './.git/*' | head -1)" ]; then echo "present=true" >> "$GITHUB_OUTPUT"; fi
+      - name: gofmt
+        if: steps.has_go.outputs.present == 'true'
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - name: vet
+        if: steps.has_go.outputs.present == 'true'
+        run: go vet ./...
+      - name: build
+        if: steps.has_go.outputs.present == 'true'
+        run: go build ./...
+      - name: test
+        if: steps.has_go.outputs.present == 'true'
+        run: go test -race -count=1 ./...
