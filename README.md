@@ -16,6 +16,8 @@ Learn backend, systems and infrastructure engineering by building the interestin
 | JoAT Observe | Logs, metrics, traces, alerts | Planned |
 | JoAT Shield | Auth, secrets, isolation | Planned |
 
+Git interoperability (import and export in both directions) is not in the first milestone but is planned for the future; see [ADR 0003](docs/decisions/0003-defer-git-interoperability.md).
+
 ## Principles
 Free tools only, local-first, correctness before optimisation, tests for failure paths, security as a design requirement, and every meaningful decision written down.
 
