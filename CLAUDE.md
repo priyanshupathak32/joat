@@ -17,7 +17,7 @@ Every session starts with an empty context. Continuity lives in files, not in ch
 ## Rules
 - Free-only tools. Go backend/CLI, TypeScript frontend. No paid APIs.
 - The learner writes the Go code. For learner-authored code, the fix step gives hints and review, not a full rewrite, unless asked. Tooling, scripts and docs Claude may write directly.
-- Never commit secrets. No git stash, no `gh pr merge` (denied in user settings). No AI attribution beyond what the commit/PR reminder specifies.
+- Never commit secrets. No git stash, no `gh pr merge` (denied in user settings). No AI attribution lines in commits or PRs (user rule).
 - Do not claim a maturity level (Functional / Production-minded / Scale-tested) that has not been verified.
 
 ## Agile
