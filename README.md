@@ -28,4 +28,4 @@ Free tools only, local-first, correctness before optimisation, tests for failure
 Go 1.27+. Docker Desktop is optional (only for running tests on locked-down Windows machines).
 
 ## License
-Not yet chosen. All rights reserved until a license is added.
+[MIT](LICENSE).
