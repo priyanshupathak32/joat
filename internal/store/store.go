@@ -1,0 +1,154 @@
+// Package store is JoAT's content-addressed object store.
+//
+// The on-disk format is specified in docs/decisions/0005-blob-object-format.md:
+//
+//	id   = lowercase hex of sha256("blob <size>\0" + content)
+//	file = zlib(header + content), stored at <repo>/objects/<id[:2]>/<id[2:]>
+package store
+
+import (
+	"bytes"
+	"compress/zlib"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+)
+
+// idLen is the length of an object ID: a SHA-256 digest as hex (32 bytes * 2).
+const idLen = sha256.Size * 2
+
+// ErrNotFound is returned by ReadBlob when no object has the given ID.
+var ErrNotFound = errors.New("object not found")
+
+// ErrCorrupt is returned by ReadBlob when an object's bytes do not match its ID or header.
+var ErrCorrupt = errors.New("object is corrupt")
+
+// encode returns the bytes that are hashed and (compressed) stored: the header
+// "blob <size>\0" followed by the content.
+func encode(content []byte) []byte {
+	header := "blob " + strconv.Itoa(len(content)) + "\x00"
+	out := make([]byte, 0, len(header)+len(content))
+	out = append(out, header...)
+	out = append(out, content...)
+	return out
+}
+
+func hashBytes(b []byte) string {
+	sum := sha256.Sum256(b) // [32]byte array, not a slice
+	return hex.EncodeToString(sum[:])
+}
+
+// HashBlob returns the ID of content without touching the disk.
+func HashBlob(content []byte) string {
+	return hashBytes(encode(content))
+}
+
+// validID reports whether id is a well-formed object ID. ReadBlob checks this
+// before building a path, so an ID such as "../../x" can never escape objects/.
+func validID(id string) bool {
+	if len(id) != idLen {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
+// objectPath returns where the object with the given (valid) ID lives.
+func objectPath(repo, id string) string {
+	return filepath.Join(repo, "objects", id[:2], id[2:])
+}
+
+// WriteBlob stores content in the repository at repo (the .joat directory) and
+// returns its ID. Writing content that is already stored does nothing.
+func WriteBlob(repo string, content []byte) (string, error) {
+	raw := encode(content)
+	id := hashBytes(raw)
+	path := objectPath(repo, id)
+
+	if _, err := os.Stat(path); err == nil {
+		return id, nil // same content, same ID: already stored
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	if _, err := zw.Write(raw); err != nil {
+		return "", err
+	}
+	if err := zw.Close(); err != nil { // Close flushes; skipping it truncates the data
+		return "", err
+	}
+
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
+	}
+	// Write to a temp file in the same directory, then rename. Rename is atomic,
+	// so a crash never leaves a half-written object at the final path.
+	tmp, err := os.CreateTemp(dir, "tmp-*")
+	if err != nil {
+		return "", err
+	}
+	tmpName := tmp.Name()
+	_, werr := tmp.Write(buf.Bytes())
+	cerr := tmp.Close()
+	if werr != nil || cerr != nil {
+		os.Remove(tmpName)
+		return "", errors.Join(werr, cerr)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		os.Remove(tmpName)
+		return "", err
+	}
+	return id, nil
+}
+
+// ReadBlob returns the content of the object with the given ID. It verifies
+// the header, the size and the hash, and returns ErrCorrupt if any is wrong.
+func ReadBlob(repo, id string) ([]byte, error) {
+	if !validID(id) {
+		return nil, fmt.Errorf("invalid object id %q", id)
+	}
+	f, err := os.Open(objectPath(repo, id))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+
+	zr, err := zlib.NewReader(f)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrCorrupt, id, err)
+	}
+	defer zr.Close()
+	raw, err := io.ReadAll(zr)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %v", ErrCorrupt, id, err)
+	}
+
+	if hashBytes(raw) != id {
+		return nil, fmt.Errorf("%w: %s: hash mismatch", ErrCorrupt, id)
+	}
+	header, content, ok := bytes.Cut(raw, []byte{0})
+	if !ok {
+		return nil, fmt.Errorf("%w: %s: no header terminator", ErrCorrupt, id)
+	}
+	sizeStr, found := bytes.CutPrefix(header, []byte("blob "))
+	size, convErr := strconv.Atoi(string(sizeStr))
+	if !found || convErr != nil || size != len(content) {
+		return nil, fmt.Errorf("%w: %s: bad header %q", ErrCorrupt, id, header)
+	}
+	return content, nil
+}
