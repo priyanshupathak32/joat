@@ -1,6 +1,6 @@
 # 0006 - Index (staging area) format
 
-- **Status:** proposed (2026-12-16), not yet accepted. Decide the open points below before M001-C1 starts.
+- **Status:** accepted (2026-12-16). Learner accepted all recommendations below.
 - **Context:** `joat add` needs somewhere to record "this path will be in the next commit, with this content". That is the index: a sorted map of path -> (mode, blob ID). It sits between the working folder and the object store (ADR 0005). Git's index is a binary file; it also caches timestamps so `status` is fast.
 - **Options for the file format:**
   1. **Plain text, one line per entry, sorted by path** (`<mode> <id> <path>`), after a version line (`joat-index 1`). Easy to read and diff, easy to test, no parsing library. Paths cannot contain newlines (rejected on add). **Recommended.**
@@ -12,6 +12,6 @@
   - Path form? [Relative to the repository root, forward slashes, no `.` or `..` parts, never inside `.joat`.]
   - Timestamps and sizes for fast `status`? [Not yet. `status` hashes the working files; add cached stat data later as a measured optimisation.]
   - Where the index lives? [`.joat/index`, written atomically like objects.]
-- **Decision:** pending.
-- **Consequences (if the recommendations are accepted):** the index is human-readable and trivially testable; `status` is slower on big trees; supporting executable files and symlinks needs a later, backward-compatible change (version line makes that possible).
+- **Decision:** `.joat/index` is a plain-text file: first line `joat-index 1`, then one line per entry `<mode> <id> <path>`, sorted by path, written atomically. Mode is `100644` for every file. Symlinks are refused. Paths are relative to the repository root, use forward slashes, have no `.`/`..`/empty parts, never enter `.joat`, and contain no newline. No cached timestamps or sizes; `status` hashes working files.
+- **Consequences:** the index is human-readable and trivially testable; `status` is slower on big trees; supporting executable files and symlinks needs a later, backward-compatible change (version line makes that possible).
 - **Revisit if:** `status` is too slow on a real tree, paths with newlines are needed, or we add Git interoperability (ADR 0003).

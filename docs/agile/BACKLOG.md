@@ -9,7 +9,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-L2 | Learn Go basics: Tour of Go Basics and Flow control, then first tested function (`hexid.Short`) | M | Planned (sprint 1) |
 | M001-A | As a dev I can run `joat init` to create a repository directory | M | Built, PR #2 open; awaiting learner defend (note 03) |
 | M001-B | Content-addressed object store (SHA-256 blobs) | M | Merged (PR #1); awaiting learner defend (note 02) |
-| M001-C1 | Index package: read, write and update the staging file | M | Todo (draft AC below, ADR 0006 proposed) |
+| M001-C1 | Index package: read, write and update the staging file | M | Todo (draft AC below, ADR 0006 accepted) |
 | M001-C2 | `joat add <path>...` stages files and folders | M | Todo |
 | M001-C3 | `joat ls-files` and `joat status` (staged, modified, deleted, untracked) | M | Todo |
 | M001-D | Trees and commits | L | Todo |
