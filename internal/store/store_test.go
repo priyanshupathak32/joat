@@ -1,0 +1,223 @@
+package store
+
+import (
+	"bytes"
+	"compress/zlib"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// Vectors computed independently with: printf 'blob N\0...' | sha256sum
+func TestHashBlob(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{"empty", "", "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813"},
+		{"hello", "hello", "8aec4e4876f854f688d0ebfc8f37598f38e5fd6903cccc850ca36591175aeb60"},
+		{"trailing newline", "hello world\n", "0bd69098bd9b9cc5934a610ab65da429b525361147faa7b5b922919e9a23143d"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := HashBlob([]byte(tt.content)); got != tt.want {
+				t.Errorf("HashBlob(%q) = %s, want %s", tt.content, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestRoundTrip(t *testing.T) {
+	tests := []struct {
+		name    string
+		content []byte
+	}{
+		{"empty", []byte{}},
+		{"text", []byte("hello world\n")},
+		{"crlf kept verbatim", []byte("a\r\nb\r\n")},
+		{"binary with NULs", []byte{0, 1, 2, 0, 255, 254, 0}},
+		{"large", bytes.Repeat([]byte("abc"), 100000)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := t.TempDir()
+			id, err := WriteBlob(repo, tt.content)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if id != HashBlob(tt.content) {
+				t.Errorf("WriteBlob id %s != HashBlob %s", id, HashBlob(tt.content))
+			}
+			got, err := ReadBlob(repo, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got, tt.content) {
+				t.Errorf("round trip changed the content")
+			}
+		})
+	}
+}
+
+func TestWriteBlobLayoutAndDedupe(t *testing.T) {
+	repo := t.TempDir()
+	id1, err := WriteBlob(repo, []byte("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(repo, "objects", id1[:2], id1[2:])
+
+	// The file is zlib(header + content).
+	f, err := os.Open(path)
+	if err != nil {
+		t.Fatalf("object not at expected path: %v", err)
+	}
+	zr, err := zlib.NewReader(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var raw bytes.Buffer
+	raw.ReadFrom(zr)
+	f.Close()
+	if raw.String() != "blob 5\x00hello" {
+		t.Errorf("stored bytes = %q", raw.String())
+	}
+
+	// Writing again is a no-op: same ID, file untouched.
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Mode().Perm()&0o222 != 0 {
+		t.Errorf("object is writable, mode %v", before.Mode())
+	}
+	id2, err := WriteBlob(repo, []byte("hello"))
+	if err != nil || id2 != id1 {
+		t.Fatalf("second write: id %s err %v", id2, err)
+	}
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A rewrite goes through a temp file + rename, which gives the path a new file identity.
+	if !os.SameFile(before, after) {
+		t.Error("second write replaced the object instead of doing nothing")
+	}
+
+	// No temp files left behind.
+	entries, _ := os.ReadDir(filepath.Dir(path))
+	if len(entries) != 1 {
+		t.Errorf("expected 1 file in object dir, got %d", len(entries))
+	}
+}
+
+// plant replaces the object at path with data (objects are read-only, so remove first).
+func plant(t *testing.T, path string, data []byte) {
+	t.Helper()
+	os.Remove(path)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func zlibBytes(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	zw.Write(raw)
+	zw.Close()
+	return buf.Bytes()
+}
+
+func TestReadBlobErrors(t *testing.T) {
+	repo := t.TempDir()
+	id, err := WriteBlob(repo, []byte("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(repo, "objects", id[:2], id[2:])
+
+	t.Run("unknown id", func(t *testing.T) {
+		_, err := ReadBlob(repo, strings.Repeat("0", 64))
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("err = %v, want ErrNotFound", err)
+		}
+	})
+
+	t.Run("malformed ids", func(t *testing.T) {
+		for _, bad := range []string{"", "abc", strings.Repeat("g", 64), strings.Repeat("A", 64), "../../" + strings.Repeat("0", 58)} {
+			if _, err := ReadBlob(repo, bad); err == nil || errors.Is(err, ErrNotFound) {
+				t.Errorf("ReadBlob(%q) err = %v, want invalid id error", bad, err)
+			}
+		}
+	})
+
+	t.Run("not zlib", func(t *testing.T) {
+		plant(t, path, []byte("garbage"))
+		if _, err := ReadBlob(repo, id); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("err = %v, want ErrCorrupt", err)
+		}
+	})
+
+	t.Run("hash matches but header lies about size", func(t *testing.T) {
+		raw := []byte("blob 9\x00hello")
+		badID := hashBytes(raw)
+		plant(t, filepath.Join(repo, "objects", badID[:2], badID[2:]), zlibBytes(t, raw))
+		if _, err := ReadBlob(repo, badID); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("err = %v, want ErrCorrupt", err)
+		}
+	})
+
+	t.Run("non-canonical size is rejected", func(t *testing.T) {
+		for _, raw := range []string{"blob 05\x00hello", "blob +5\x00hello"} {
+			badID := hashBytes([]byte(raw))
+			plant(t, filepath.Join(repo, "objects", badID[:2], badID[2:]), zlibBytes(t, []byte(raw)))
+			if _, err := ReadBlob(repo, badID); !errors.Is(err, ErrCorrupt) {
+				t.Errorf("%q: err = %v, want ErrCorrupt", raw, err)
+			}
+		}
+	})
+
+	t.Run("valid zlib but wrong content for the id", func(t *testing.T) {
+		plant(t, path, zlibBytes(t, []byte("blob 5\x00HELLO")))
+		if _, err := ReadBlob(repo, id); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("err = %v, want ErrCorrupt", err)
+		}
+	})
+}
+
+// Several writers storing the same content at once must all succeed with the same ID
+// (run under -race by the eval gate).
+func TestConcurrentWritesSameContent(t *testing.T) {
+	repo := t.TempDir()
+	const writers = 8
+	ids := make([]string, writers)
+	errs := make([]error, writers)
+	var wg sync.WaitGroup
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ids[i], errs[i] = WriteBlob(repo, []byte("same content"))
+		}()
+	}
+	wg.Wait()
+	for i := range ids {
+		if errs[i] != nil {
+			t.Errorf("writer %d: %v", i, errs[i])
+		}
+		if ids[i] != HashBlob([]byte("same content")) {
+			t.Errorf("writer %d: id %s", i, ids[i])
+		}
+	}
+	if got, err := ReadBlob(repo, ids[0]); err != nil || string(got) != "same content" {
+		t.Errorf("read back: %q, %v", got, err)
+	}
+}

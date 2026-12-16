@@ -11,13 +11,23 @@
 
 ### M001-L1 Learn: Git objects (in progress)
 - [x] Blob storage explained and reproduced by hand (hash, header, zlib, path).
-- [ ] Trees and commits explored in `git-lab`.
+- [x] Trees and commits explored in `git-lab` (tutor ran it: tree/commit contents, dedupe, 4 new objects on a one-file change).
 - [ ] Learner answers the blob and study questions in their own words (not yet attempted).
+
+### M001-L2 Learn: Go basics + first tested program (todo)
+Acceptance criteria:
+- [ ] Tour of Go Basics and Flow control done (log in a learning note).
+- [ ] `internal/hexid/hexid.go` has `func Short(id string, n int) string` returning the first n chars of id, or all of id if shorter, and "" if n <= 0.
+- [ ] `internal/hexid/hexid_test.go` is a table-driven test covering: normal, n longer than id, n == 0, negative n, empty id.
+- [ ] `scripts/eval.ps1` green; `/joat-loop` critic has no blockers.
+- [ ] Learner can explain: package vs module, why tests live in `_test.go`, what a table-driven test buys.
 
 ## Loop log (critic -> fix -> eval)
 | Round | Critic findings | Fixed | Deferred | Eval |
 |-------|-----------------|-------|----------|------|
 | - | not run: no Go code yet | - | - | skipped (no .go files) |
+| M001-B r1 | 3 major (weak dedupe test, CLI untested, no fsync before rename), 7 minor | 3 major + non-canonical size, read-only objects, error context, Windows rename race | zip-bomb limit, streaming large files, `-w` creating `./.joat` without init (fixed by M001-A) | green (store + cmd tests, `-race`) |
+| M001-B r2 | 0 blocker, 0 major, 5 minor | rename fallback only accepts a regular file; concurrent-writers test | parent-dir fsync, dedupe does not validate an existing object, leftover `tmp-*` files after a crash, Windows-only rename path untested natively | green (`-race`, incl. concurrent writers) |
 
 ## Review
 Not held yet (sprint in progress).
@@ -26,4 +36,4 @@ Not held yet (sprint in progress).
 Not held yet.
 
 ## Next action
-Lesson 1 part 2: trees and commits, using the `C:\Users\priya\git-lab` scratch repo. Start by having the learner answer, in their own words, the 3 blob questions and the 4 study questions in `docs/learning/01-git-objects.md` (the tutor answered the blob questions today; the learner has not yet).
+M001-L2: learner does Tour of Go (Basics, Flow control), then writes `internal/hexid/hexid.go` (`Short`) and a table-driven `hexid_test.go` per the acceptance criteria in `docs/agile/sprint-1.md`, then runs `/joat-loop`. Also restate the 7 defend answers in own words (answer key: `docs/learning/01-git-objects.md`); refs/branches (Pro Git 10.3) still to read.
