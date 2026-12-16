@@ -118,7 +118,7 @@ func WriteBlob(repo string, content []byte) (string, error) {
 		os.Remove(tmpName)
 		// On Windows the rename fails if a concurrent writer or reader holds the
 		// target; the object being there is all we wanted.
-		if _, serr := os.Stat(path); serr == nil {
+		if fi, serr := os.Stat(path); serr == nil && fi.Mode().IsRegular() {
 			return id, nil
 		}
 		return "", fmt.Errorf("write object %s: %w", id, err)

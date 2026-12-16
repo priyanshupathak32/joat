@@ -17,14 +17,15 @@ Lesson 01 showed Git storing a file as `hash(header + content)` inside `objects/
 
 ## Design points worth being able to explain
 1. **Same content, same ID, so writes are idempotent.** `WriteBlob` checks whether the file exists and does nothing if so. This is the dedupe from lesson 01 (two files with the same bytes = one object).
-2. **Atomic write:** write to a temp file in the same directory, `Sync` it to disk, then `Rename` it to the final path. A reader (or a crash) never sees a half-written object. The critic found that the first version skipped `Sync`, so a power cut could leave an empty object that dedupe would then treat as valid forever.
+2. **Atomic write:** write to a temp file in the same directory, `Sync` it to disk, then `Rename` it to the final path. A reader (or a process crash) never sees a half-written object. (This is "never half-written", not full durability: the parent directory is not fsynced, so after a power cut a just-written object can be missing, though not corrupt.) The critic found that the first version skipped `Sync`, so a power cut could leave an empty object that dedupe would then treat as valid forever.
 3. **`ReadBlob` does not trust the disk.** It checks: the ID is 64 lowercase hex characters (so `../../x` cannot escape `objects/`), the zlib data decodes, the hash of the decoded bytes equals the ID, the header is `blob <size>`, and `<size>` matches the real length and is written canonically (`5`, not `05`, otherwise two IDs could name one content).
 4. **Objects are read-only (0444)** because they are immutable by design (lesson 01, defend question 3). That is why tests replace a corrupted object by deleting it first.
 5. **Table-driven tests:** one slice of `{name, input, want}` and a loop with `t.Run`. Adding a case is one line; each case reports separately. The test vectors were computed with `printf ... | sha256sum`, independent of the code under test.
 
 ## Review round 1 (critic), summary
 - Fixed: dedupe test could not fail (now compares file identity with `os.SameFile`); the CLI had no tests (now `cmd/joat/main_test.go`); no `Sync` before rename; non-canonical size accepted; objects writable; errors lacked context; Windows rename race tolerated.
-- Deferred (recorded in the sprint file): unbounded decompression size (zip bomb), streaming for huge files, `hash-object -w` creating `./.joat` silently (goes away when `joat init` exists in M001-A).
+- Round 2: no blockers or majors. Added a regular-file check on the rename fallback and a concurrent-writers test.
+- Deferred (recorded in the sprint file): unfsynced parent directory, dedupe trusting an existing file without validating it, leftover `tmp-*` files after a crash, unbounded decompression size (zip bomb), streaming for huge files, `hash-object -w` creating `./.joat` silently (goes away when `joat init` exists in M001-A).
 
 ## Questions to answer in your own words (defend step)
 1. Why is the header part of the hash? What would go wrong with content-only hashing?

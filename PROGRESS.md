@@ -4,9 +4,9 @@ Single source of truth for "where are we". A new session reads this first. Updat
 
 ## Now
 - **Sprint:** 1 (2026-12-14 to 2026-12-20), see `docs/agile/sprint-1.md`
-- **Story:** M001-L1 learn Git objects (tutor part done, learner restatement pending); M001-L2 learn Go basics (planned, AC written)
+- **Story:** M001-B object store built on branch `story/M001-B-object-store` (critic r2: no blocker/major; eval green), awaiting learner defend; M001-L1 learn Git objects (tutor part done, learner restatement pending); M001-L2 learn Go basics (planned, AC written)
 - **Last verified checkpoint:** blob, tree and commit behaviour reproduced in `git-lab` by the tutor (dedupe, 4 new objects on a one-file change); repo public with CI green; eval skipped (no Go code yet)
-- **Next action:** M001-L2: learner does Tour of Go (Basics, Flow control), then writes `internal/hexid/hexid.go` (`Short`) and a table-driven `hexid_test.go` per the acceptance criteria in `docs/agile/sprint-1.md`, then runs `/joat-loop`. Also restate the 7 defend answers in own words (answer key: `docs/learning/01-git-objects.md`); refs/branches (Pro Git 10.3) still to read.
+- **Next action:** answer the 5 defend questions in `docs/learning/02-object-store-in-go.md`, merge M001-B via PR, then M001-A (`joat init`). In parallel (own time): M001-L2: learner does Tour of Go (Basics, Flow control), then writes `internal/hexid/hexid.go` (`Short`) and a table-driven `hexid_test.go` per the acceptance criteria in `docs/agile/sprint-1.md`, then runs `/joat-loop`. Also restate the 7 defend answers in own words (answer key: `docs/learning/01-git-objects.md`); refs/branches (Pro Git 10.3) still to read.
 
 ## Done (verified only)
 - Repo, public GitHub repo, MIT license, README, CI (green on `7f5d070`).
@@ -25,6 +25,10 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - Git import/export deferred, see ADR 0003.
 
 ## Session log (newest first, 5 lines max each)
+### 2026-12-16 (session 3)
+- Learner studies Go on own time; Claude now writes project code too (CLAUDE.md rule updated). ADR 0005: SHA-256, header+content, zlib, verbatim bytes.
+- M001-B built: `internal/store` (HashBlob/WriteBlob/ReadBlob), `joat hash-object`/`cat-file`, tests incl. CLI and concurrency. Critic r1 3 major fixed, r2 no blocker/major; 5 minors deferred (sprint file).
+- Eval green (Docker, -race). Learning note 02 written; defend questions pending. Windows-native rename fallback not run (tests run on Linux only).
 ### 2026-12-15 (session 2)
 - Tutor answered all 7 defend questions, verified in `git-lab` (tree/commit contents, dedupe, 6 -> 10 objects on a one-file change); answer key added to learning note.
 - Planned M001-L2 (Go basics, `hexid.Short` + table test) with acceptance criteria. Learner is now studying Go.

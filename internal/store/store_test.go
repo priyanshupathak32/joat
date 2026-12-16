@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -190,4 +191,33 @@ func TestReadBlobErrors(t *testing.T) {
 			t.Errorf("err = %v, want ErrCorrupt", err)
 		}
 	})
+}
+
+// Several writers storing the same content at once must all succeed with the same ID
+// (run under -race by the eval gate).
+func TestConcurrentWritesSameContent(t *testing.T) {
+	repo := t.TempDir()
+	const writers = 8
+	ids := make([]string, writers)
+	errs := make([]error, writers)
+	var wg sync.WaitGroup
+	for i := 0; i < writers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ids[i], errs[i] = WriteBlob(repo, []byte("same content"))
+		}()
+	}
+	wg.Wait()
+	for i := range ids {
+		if errs[i] != nil {
+			t.Errorf("writer %d: %v", i, errs[i])
+		}
+		if ids[i] != HashBlob([]byte("same content")) {
+			t.Errorf("writer %d: id %s", i, ids[i])
+		}
+	}
+	if got, err := ReadBlob(repo, ids[0]); err != nil || string(got) != "same content" {
+		t.Errorf("read back: %q, %v", got, err)
+	}
 }
