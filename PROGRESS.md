@@ -4,14 +4,15 @@ Single source of truth for "where are we". A new session reads this first. Updat
 
 ## Now
 - **Sprint:** 1 (2026-12-14 to 2026-12-20), see `docs/agile/sprint-1.md`
-- **Story:** M001-L1 learn Git objects (in progress); M001-0 setup done
-- **Last verified checkpoint:** blob storage reproduced by hand in a scratch repo; repo public with CI green; eval skipped (no Go code yet)
-- **Next action:** Lesson 1 part 2: trees and commits, using the `C:\Users\priya\git-lab` scratch repo. Start by having the learner answer, in their own words, the 3 blob questions and the 4 study questions in `docs/learning/01-git-objects.md` (the tutor answered the blob questions today; the learner has not yet).
+- **Story:** M001-L1 learn Git objects (tutor part done, learner restatement pending); M001-L2 learn Go basics (planned, AC written)
+- **Last verified checkpoint:** blob, tree and commit behaviour reproduced in `git-lab` by the tutor (dedupe, 4 new objects on a one-file change); repo public with CI green; eval skipped (no Go code yet)
+- **Next action:** M001-L2: learner does Tour of Go (Basics, Flow control), then writes `internal/hexid/hexid.go` (`Short`) and a table-driven `hexid_test.go` per the acceptance criteria in `docs/agile/sprint-1.md`, then runs `/joat-loop`. Also restate the 7 defend answers in own words (answer key: `docs/learning/01-git-objects.md`); refs/branches (Pro Git 10.3) still to read.
 
 ## Done (verified only)
 - Repo, public GitHub repo, MIT license, README, CI (green on `7f5d070`).
 - Critic/fix/eval harness, `joat-eod` skill, `scripts/eval.ps1` (green and red cases checked).
 - Go 1.27.4 installed, `go.mod` created.
+- Learning (tutor-demonstrated, not yet defended by learner): trees, commits, branch-as-pointer, object counts (answer key in learning note).
 - Learning: blob = header + content, SHA-1 ID, zlib, `objects/xx/yyyy` (hands-on; not yet defended by the learner).
 
 ## Blockers
@@ -19,11 +20,15 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - Module path is `github.com/priyanshupathak32/joat`.
 
 ## Open questions / deferred
-- Learner has not yet answered the defend questions in their own words.
+- Learner has not yet restated the 7 defend answers in their own words (tutor supplied the answer key on 2026-12-15 at the learner's request).
 - Line-ending policy for JoAT objects (CRLF changes hashes); decide when designing the format.
 - Git import/export deferred, see ADR 0003.
 
 ## Session log (newest first, 5 lines max each)
+### 2026-12-15 (session 2)
+- Tutor answered all 7 defend questions, verified in `git-lab` (tree/commit contents, dedupe, 6 -> 10 objects on a one-file change); answer key added to learning note.
+- Planned M001-L2 (Go basics, `hexid.Short` + table test) with acceptance criteria. Learner is now studying Go.
+- Eval: skipped (no .go files). No ADRs today. Nothing committed to a story branch.
 ### 2026-12-14 (session 1)
 - Setup: repo, public GitHub, MIT, README, CI, harness, Docker-on-demand eval (ADR 0004). Go installed.
 - Lesson 1 part 1: hashing, SHA-1 vs SHA-256, `.git` layout, `HEAD` is a name, blob algorithm verified by hand.

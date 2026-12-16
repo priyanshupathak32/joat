@@ -25,6 +25,27 @@ Why the header: the type is part of the ID, and the size detects truncation.
 2. Edit one character and store again: what happens to the old object? (Nothing; a new object appears.)
 3. Why does immutability help version control? (Tamper-evident, safe to share and cache, cheap integrity checks, no write conflicts.)
 
+## Answer key (tutor-written; learner studies, then must restate in own words)
+Verified in `git-lab` with `git cat-file -p` and `git count-objects`.
+
+**Blob questions**
+1. One object. `hello.txt` and `copy-of-hello.txt` both appear in the root tree pointing at blob `ce013625...`. Names live in the tree, not in the blob.
+2. Nothing happens to it. The new content hashes to a new ID and a new object is written; the old one stays (until garbage collection, if unreferenced).
+3. Immutability means an ID always means the same bytes: tamper-evident, safe to share and cache, integrity check is just re-hashing, no write conflicts, history cannot be silently rewritten.
+
+**Study questions**
+1. A **tree** is a directory listing. Each line is `mode  type  id  name`, e.g. `100644 blob ce0136... hello.txt` or `040000 tree 65b70c... src`. A file entry points to a blob, a sub-folder entry points to another tree, so trees nest recursively. The tree ID is the hash of this listing, so it covers every name, mode and child ID below it.
+2. A **commit** holds: one `tree` (the root snapshot), zero or more `parent` commits, author, committer, timestamps and a message. A tree has no history, authorship or message; the commit adds "who, when, why, and what came before".
+3. Four new objects in my test (3 files in 2 folders): the new blob, the new `src` tree, the new root tree, the new commit (loose count went 6 to 10). For 1,000 files in nested folders: 1 blob + one tree per directory on the path from the file to the root + 1 commit. Every other blob and tree is reused by ID. Changing a child changes its ID, which changes the parent's listing, which changes the parent's ID, all the way up.
+4. A commit's ID is the hash of its content, so changing anything would make it a different commit; it is immutable. A branch is just a file (`.git/refs/heads/master`) holding one commit ID. Committing creates a new commit whose `parent` is the old tip, then rewrites that one file to the new ID. `HEAD` names the branch, so it does not change. The old commit still exists (`git cat-file -t <old>` = commit).
+
+**Object-count check from the experiment**
+| Step | Loose objects | Why |
+|------|---------------|-----|
+| after `git add` (hello, copy, a, b) | 3 | copy dedupes to the hello blob |
+| after first commit | 6 | + root tree, src tree, commit |
+| after editing `src/a.txt`, commit | 10 | + new blob, new src tree, new root tree, new commit |
+
 ## Mistakes worth remembering
 - Predicted `HEAD` contained a hash; it holds a branch name.
 - Relative paths: .NET's `WriteAllText` resolves against the process start folder, not PowerShell's `cd`. Check `pwd` and use `Set-Content`.

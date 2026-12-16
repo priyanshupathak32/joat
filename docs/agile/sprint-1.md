@@ -11,8 +11,16 @@
 
 ### M001-L1 Learn: Git objects (in progress)
 - [x] Blob storage explained and reproduced by hand (hash, header, zlib, path).
-- [ ] Trees and commits explored in `git-lab`.
+- [x] Trees and commits explored in `git-lab` (tutor ran it: tree/commit contents, dedupe, 4 new objects on a one-file change).
 - [ ] Learner answers the blob and study questions in their own words (not yet attempted).
+
+### M001-L2 Learn: Go basics + first tested program (todo)
+Acceptance criteria:
+- [ ] Tour of Go Basics and Flow control done (log in a learning note).
+- [ ] `internal/hexid/hexid.go` has `func Short(id string, n int) string` returning the first n chars of id, or all of id if shorter, and "" if n <= 0.
+- [ ] `internal/hexid/hexid_test.go` is a table-driven test covering: normal, n longer than id, n == 0, negative n, empty id.
+- [ ] `scripts/eval.ps1` green; `/joat-loop` critic has no blockers.
+- [ ] Learner can explain: package vs module, why tests live in `_test.go`, what a table-driven test buys.
 
 ## Loop log (critic -> fix -> eval)
 | Round | Critic findings | Fixed | Deferred | Eval |
@@ -26,4 +34,4 @@ Not held yet (sprint in progress).
 Not held yet.
 
 ## Next action
-Lesson 1 part 2: trees and commits, using the `C:\Users\priya\git-lab` scratch repo. Start by having the learner answer, in their own words, the 3 blob questions and the 4 study questions in `docs/learning/01-git-objects.md` (the tutor answered the blob questions today; the learner has not yet).
+M001-L2: learner does Tour of Go (Basics, Flow control), then writes `internal/hexid/hexid.go` (`Short`) and a table-driven `hexid_test.go` per the acceptance criteria in `docs/agile/sprint-1.md`, then runs `/joat-loop`. Also restate the 7 defend answers in own words (answer key: `docs/learning/01-git-objects.md`); refs/branches (Pro Git 10.3) still to read.
