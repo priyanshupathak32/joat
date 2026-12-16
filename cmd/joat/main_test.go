@@ -2,9 +2,12 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/priyanshupathak32/joat/internal/repo"
 )
 
 const helloID = "8aec4e4876f854f688d0ebfc8f37598f38e5fd6903cccc850ca36591175aeb60"
@@ -27,7 +30,7 @@ func TestHashObjectPrintsIDWithoutWriting(t *testing.T) {
 	if got := strings.TrimSpace(out.String()); got != helloID {
 		t.Errorf("printed %q, want %q", got, helloID)
 	}
-	if _, err := os.Stat(repoDir); err == nil {
+	if _, err := os.Stat(repo.DirName); err == nil {
 		t.Error("hash-object without -w created a repository directory")
 	}
 }
@@ -35,13 +38,17 @@ func TestHashObjectPrintsIDWithoutWriting(t *testing.T) {
 func TestHashObjectWriteThenCatFile(t *testing.T) {
 	inTempDir(t)
 	var out bytes.Buffer
+	if err := run([]string{"init"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
 	if err := run([]string{"hash-object", "-w", "hello.txt"}, &out); err != nil {
 		t.Fatal(err)
 	}
 	if got := strings.TrimSpace(out.String()); got != helloID {
 		t.Errorf("printed %q, want %q", got, helloID)
 	}
-	if _, err := os.Stat(repoDir + "/objects/" + helloID[:2] + "/" + helloID[2:]); err != nil {
+	if _, err := os.Stat(repo.DirName + "/objects/" + helloID[:2] + "/" + helloID[2:]); err != nil {
 		t.Errorf("-w did not store the object: %v", err)
 	}
 
@@ -67,5 +74,59 @@ func TestRunErrors(t *testing.T) {
 		if err := run(args, &bytes.Buffer{}); err == nil {
 			t.Errorf("run(%q) returned no error", args)
 		}
+	}
+}
+
+func TestInitCommand(t *testing.T) {
+	inTempDir(t)
+	var out bytes.Buffer
+	if err := run([]string{"init"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "Initialised empty joat repository") {
+		t.Errorf("unexpected output %q", out.String())
+	}
+	if fi, err := os.Stat(repo.DirName + "/objects"); err != nil || !fi.IsDir() {
+		t.Errorf("objects/ missing: %v", err)
+	}
+	// Second init fails and says why.
+	err := run([]string{"init"}, &out)
+	if !errors.Is(err, repo.ErrAlreadyInitialised) {
+		t.Errorf("second init err = %v, want ErrAlreadyInitialised", err)
+	}
+}
+
+func TestInitIntoNamedDir(t *testing.T) {
+	inTempDir(t)
+	if err := run([]string{"init", "project/sub"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat("project/sub/" + repo.DirName + "/refs"); err != nil {
+		t.Errorf("repository not created in named dir: %v", err)
+	}
+}
+
+func TestWriteAndCatNeedARepository(t *testing.T) {
+	inTempDir(t)
+	if err := run([]string{"hash-object", "-w", "hello.txt"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("hash-object -w err = %v, want ErrNotRepo", err)
+	}
+	if _, err := os.Stat(repo.DirName); err == nil {
+		t.Error("hash-object -w created a repository on its own")
+	}
+	if err := run([]string{"cat-file", helloID}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("cat-file err = %v, want ErrNotRepo", err)
+	}
+}
+
+func TestInitRejectsBadArguments(t *testing.T) {
+	inTempDir(t)
+	for _, args := range [][]string{{"init", ""}, {"init", "--bare"}, {"init", "a", "b"}} {
+		if err := run(args, &bytes.Buffer{}); err == nil {
+			t.Errorf("run(%q) returned no error", args)
+		}
+	}
+	if _, err := os.Stat(repo.DirName); err == nil {
+		t.Error("a rejected init created a repository")
 	}
 }

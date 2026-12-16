@@ -5,16 +5,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
+	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/store"
 )
 
 const usage = `usage:
-  joat hash-object [-w] <file>   print the object ID of a file; -w also stores it in ./.joat
+  joat init [dir]                create a repository in dir (default: current directory)
+  joat hash-object [-w] <file>   print the object ID of a file; -w also stores it in the repository
   joat cat-file <id>             print the content of a stored object`
-
-// repoDir is where the repository lives until "joat init" exists (story M001-A).
-const repoDir = ".joat"
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -28,6 +28,8 @@ func run(args []string, stdout io.Writer) error {
 		return fmt.Errorf("%s", usage)
 	}
 	switch args[0] {
+	case "init":
+		return initRepo(args[1:], stdout)
 	case "hash-object":
 		return hashObject(args[1:], stdout)
 	case "cat-file":
@@ -35,6 +37,25 @@ func run(args []string, stdout io.Writer) error {
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
+}
+
+func initRepo(args []string, stdout io.Writer) error {
+	dir := "."
+	if len(args) > 1 {
+		return fmt.Errorf("%s", usage)
+	}
+	if len(args) == 1 {
+		dir = args[0]
+		if dir == "" || strings.HasPrefix(dir, "-") {
+			return fmt.Errorf("invalid directory %q\n%s", dir, usage)
+		}
+	}
+	root, err := repo.Init(dir)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Initialised empty joat repository in %s\n", root)
+	return nil
 }
 
 func hashObject(args []string, stdout io.Writer) error {
@@ -54,7 +75,11 @@ func hashObject(args []string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, store.HashBlob(content))
 		return nil
 	}
-	id, err := store.WriteBlob(repoDir, content)
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	id, err := store.WriteBlob(root, content)
 	if err != nil {
 		return err
 	}
@@ -66,7 +91,11 @@ func catFile(args []string, stdout io.Writer) error {
 	if len(args) != 1 {
 		return fmt.Errorf("%s", usage)
 	}
-	content, err := store.ReadBlob(repoDir, args[0])
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	content, err := store.ReadBlob(root, args[0])
 	if err != nil {
 		return err
 	}
