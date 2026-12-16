@@ -48,9 +48,9 @@ func HashBlob(content []byte) string {
 	return hashBytes(encode(content))
 }
 
-// validID reports whether id is a well-formed object ID. ReadBlob checks this
+// ValidID reports whether id is a well-formed object ID. ReadBlob checks this
 // before building a path, so an ID such as "../../x" can never escape objects/.
-func validID(id string) bool {
+func ValidID(id string) bool {
 	if len(id) != idLen {
 		return false
 	}
@@ -129,7 +129,7 @@ func WriteBlob(repo string, content []byte) (string, error) {
 // ReadBlob returns the content of the object with the given ID. It verifies
 // the header, the size and the hash, and returns ErrCorrupt if any is wrong.
 func ReadBlob(repo, id string) ([]byte, error) {
-	if !validID(id) {
+	if !ValidID(id) {
 		return nil, fmt.Errorf("invalid object id %q", id)
 	}
 	f, err := os.Open(objectPath(repo, id))

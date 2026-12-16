@@ -4,9 +4,9 @@ Single source of truth for "where are we". A new session reads this first. Updat
 
 ## Now
 - **Sprint:** 1 (2026-12-14 to 2026-12-20), see `docs/agile/sprint-1.md`
-- **Story:** M001-B object store built on branch `story/M001-B-object-store` (critic r2: no blocker/major; eval green), awaiting learner defend; M001-L1 learn Git objects (tutor part done, learner restatement pending); M001-L2 learn Go basics (planned, AC written)
+- **Story:** M001-B merged (PR #1) and M001-A merged (PR #2), both awaiting learner defend (notes 02, 03); M001-C1 index package built (PR open; awaiting defend, note 04), C2 and C3 todo, ADR 0006 accepted; M001-L1 learn Git objects (tutor part done, learner restatement pending); M001-L2 learn Go basics (planned, AC written)
 - **Last verified checkpoint:** blob, tree and commit behaviour reproduced in `git-lab` by the tutor (dedupe, 4 new objects on a one-file change); repo public with CI green; eval skipped (no Go code yet)
-- **Next action:** answer the 5 defend questions in `docs/learning/02-object-store-in-go.md`, merge PR #1 (M001-B), then retarget `story/M001-A-init` to main and open its PR; then M001-C (staging). In parallel (own time): M001-L2: learner does Tour of Go (Basics, Flow control), then writes `internal/hexid/hexid.go` (`Short`) and a table-driven `hexid_test.go` per the acceptance criteria in `docs/agile/sprint-1.md`, then runs `/joat-loop`. Also restate the 7 defend answers in own words (answer key: `docs/learning/01-git-objects.md`); refs/branches (Pro Git 10.3) still to read.
+- **Next action:** merge PR #3, answer the defend questions in `docs/learning/02-object-store-in-go.md` and `03-init-and-packages-in-go.md`, then M001-C2 (`joat add`) once the C1 PR is merged. In parallel (own time): M001-L2: learner does Tour of Go (Basics, Flow control), then writes `internal/hexid/hexid.go` (`Short`) and a table-driven `hexid_test.go` per the acceptance criteria in `docs/agile/sprint-1.md`, then runs `/joat-loop`. Also restate the 7 defend answers in own words (answer key: `docs/learning/01-git-objects.md`); refs/branches (Pro Git 10.3) still to read.
 
 ## Done (verified only)
 - Repo, public GitHub repo, MIT license, README, CI (green on `7f5d070`).
@@ -25,6 +25,10 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - Git import/export deferred, see ADR 0003.
 
 ## Session log (newest first, 5 lines max each)
+### 2026-12-16 (session 3, later)
+- M001-B and M001-A merged (PRs #1, #2). M001-C split into C1-C3; ADR 0006 (plain-text index) accepted.
+- M001-C1 built: `internal/index` (Set/Remove/Entries/Write/Read, strict validation). Critic r1 found a Windows `.joat` bypass (fixed); r2 no blocker/major.
+- Eval green (Docker, -race). Learning notes 02-04 have defend questions pending. Windows-native paths (rename, chmod) not run natively.
 ### 2026-12-16 (session 3)
 - Learner studies Go on own time; Claude now writes project code too (CLAUDE.md rule updated). ADR 0005: SHA-256, header+content, zlib, verbatim bytes.
 - M001-B built: `internal/store` (HashBlob/WriteBlob/ReadBlob), `joat hash-object`/`cat-file`, tests incl. CLI and concurrency. Critic r1 3 major fixed, r2 no blocker/major; 5 minors deferred (sprint file).
