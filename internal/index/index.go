@@ -10,7 +10,6 @@
 package index
 
 import (
-	"bufio"
 	"errors"
 	"fmt"
 	"os"
@@ -50,17 +49,25 @@ func New() *Index {
 	return &Index{entries: make(map[string]Entry)}
 }
 
+// maxPathLen caps path length (bytes), well inside every OS limit and the file format.
+const maxPathLen = 4096
+
 // ValidatePath reports whether p is an acceptable staged path: relative, forward
 // slashes, no empty, "." or ".." parts, not inside the repository directory, and
-// no control characters that would break the line-based file format.
+// no characters that break the line-based format or that Windows treats specially
+// (a colon names a drive or an NTFS data stream; Windows silently drops trailing
+// dots and spaces, so ".joat." would resolve to ".joat").
 func ValidatePath(p string) error {
 	if p == "" {
 		return errors.New("empty path")
 	}
-	if strings.ContainsAny(p, "\x00\r\n\\") {
-		return fmt.Errorf("path %q contains a NUL, newline, carriage return or backslash", p)
+	if len(p) > maxPathLen {
+		return fmt.Errorf("path is longer than %d bytes", maxPathLen)
 	}
-	if strings.HasPrefix(p, "/") || filepath.VolumeName(p) != "" {
+	if strings.ContainsAny(p, "\x00\r\n\\:") {
+		return fmt.Errorf("path %q contains a NUL, newline, carriage return, backslash or colon", p)
+	}
+	if strings.HasPrefix(p, "/") {
 		return fmt.Errorf("path %q is not relative", p)
 	}
 	parts := strings.Split(p, "/")
@@ -68,9 +75,13 @@ func ValidatePath(p string) error {
 		if part == "" || part == "." || part == ".." {
 			return fmt.Errorf("path %q has an empty, \".\" or \"..\" part", p)
 		}
+		if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
+			return fmt.Errorf("path %q has a part ending in a dot or space", p)
+		}
 	}
 	// EqualFold: on Windows and macOS ".JOAT" is the same folder as ".joat".
-	if strings.EqualFold(parts[0], repo.DirName) {
+	// "JOAT~1" is how NTFS may abbreviate ".joat" (8.3 short name), as in Git's CVE-2019-1353 fix.
+	if strings.EqualFold(parts[0], repo.DirName) || strings.HasPrefix(strings.ToLower(parts[0]), "joat~") {
 		return fmt.Errorf("path %q is inside %s", p, repo.DirName)
 	}
 	return nil
@@ -136,11 +147,12 @@ func (ix *Index) Write(repoDir string) error {
 	}
 	tmpName := tmp.Name()
 	_, werr := tmp.WriteString(sb.String())
+	merr := tmp.Chmod(0o644) // CreateTemp makes 0600; the index is not secret (Git uses 0644)
 	serr := tmp.Sync()
 	cerr := tmp.Close()
-	if werr != nil || serr != nil || cerr != nil {
+	if werr != nil || merr != nil || serr != nil || cerr != nil {
 		os.Remove(tmpName)
-		return fmt.Errorf("write index: %w", errors.Join(werr, serr, cerr))
+		return fmt.Errorf("write index: %w", errors.Join(werr, merr, serr, cerr))
 	}
 	if err := os.Rename(tmpName, filepath.Join(repoDir, fileName)); err != nil {
 		os.Remove(tmpName)
@@ -153,31 +165,33 @@ func (ix *Index) Write(repoDir string) error {
 // A file that does not follow the format returns an error wrapping ErrCorrupt.
 func Read(repoDir string) (*Index, error) {
 	ix := New()
-	f, err := os.Open(filepath.Join(repoDir, fileName))
+	data, err := os.ReadFile(filepath.Join(repoDir, fileName))
 	if errors.Is(err, os.ErrNotExist) {
 		return ix, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("read index: %w", err)
 	}
-	defer f.Close()
-
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024) // allow lines up to 1 MiB (default is 64 KiB)
 	corrupt := func(line int, format string, args ...any) error {
 		return fmt.Errorf("%w: line %d: %s", ErrCorrupt, line, fmt.Sprintf(format, args...))
 	}
 
-	if !sc.Scan() || sc.Text() != header {
-		if err := sc.Err(); err != nil {
-			return nil, fmt.Errorf("read index: %w", err)
-		}
+	text := string(data)
+	// Write always ends the file with a newline, so a file without one was cut short.
+	// Splitting on "\n" only (not "\r\n") means a CRLF-converted file fails path validation.
+	body, ok := strings.CutSuffix(text, "\n")
+	if !ok {
+		return nil, corrupt(1, "file does not end with a newline (truncated?)")
+	}
+	lines := strings.Split(body, "\n")
+	if lines[0] != header {
 		return nil, corrupt(1, "missing or unknown version line (want %q)", header)
 	}
 	prev := ""
-	for n := 2; sc.Scan(); n++ {
+	for i, line := range lines[1:] {
+		n := i + 2
 		// SplitN with 3 keeps spaces inside the path intact.
-		fields := strings.SplitN(sc.Text(), " ", 3)
+		fields := strings.SplitN(line, " ", 3)
 		if len(fields) != 3 {
 			return nil, corrupt(n, "want \"<mode> <id> <path>\"")
 		}
@@ -190,9 +204,6 @@ func Read(repoDir string) (*Index, error) {
 		}
 		prev = e.Path
 		ix.entries[e.Path] = e
-	}
-	if err := sc.Err(); err != nil {
-		return nil, fmt.Errorf("read index: %w", err)
 	}
 	return ix, nil
 }

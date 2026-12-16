@@ -30,9 +30,9 @@ Source of scope: M001 in the master plan. Keep the backlog in sync when the plan
 - [ ] `joat hash-object [-w] <file>` prints the ID, and with `-w` writes it.
 - [ ] Round-trip test: write then read returns identical bytes, including empty and binary content.
 
-### M001-C1 index package (format: ADR 0006, proposed)
+### M001-C1 index package (format: ADR 0006, accepted)
 - [ ] `index.Read(repo)` returns the entries; a missing index file means an empty index, not an error.
-- [ ] `index.Write(repo, entries)` writes atomically (temp file, sync, rename), sorted by path.
+- [ ] `(*Index).Write(repoDir)` writes atomically (temp file, sync, rename), sorted by path. (Shape changed from `Write(repo, entries)`: entries can only enter through validated `Set`/`Read`.)
 - [ ] `Entry{Path, Mode, ID}`; `Set` adds or replaces by path; `Remove` deletes by path.
 - [ ] Round trip: write then read returns identical entries, including paths with spaces and unicode.
 - [ ] Read rejects a corrupt index (bad version line, bad ID, bad mode, unsorted or duplicate paths) with a clear error.

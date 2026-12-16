@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -40,6 +41,20 @@ func TestValidatePath(t *testing.T) {
 		{".joat", false},
 		{".joat/objects/x", false},
 		{".JOAT/x", false},
+		// Windows treats these as the repository directory or as the same file as another path.
+		{".joat./index", false},
+		{".joat /index", false},
+		{".joat. /x", false},
+		{"JOAT~1/index", false},
+		{"joat~2", false},
+		{"a./b", false},
+		{"a /b", false},
+		{"C:x", false},
+		{"C:/x", false},
+		{"file.txt:stream", false},
+		{"joatx/ok", true},
+		{strings.Repeat("a", 4097), false},
+		{strings.Repeat("a", 4096), true},
 	}
 	for _, tt := range tests {
 		err := ValidatePath(tt.path)
@@ -142,8 +157,8 @@ func TestWriteReadRoundTrip(t *testing.T) {
 func TestWriteFormatAndNoLeftovers(t *testing.T) {
 	dir := t.TempDir()
 	ix := New()
-	ix.Set(entry("b.txt", id2))
-	ix.Set(entry("a.txt", id1))
+	mustSet(t, ix, entry("b.txt", id2))
+	mustSet(t, ix, entry("a.txt", id1))
 	if err := ix.Write(dir); err != nil {
 		t.Fatal(err)
 	}
@@ -155,13 +170,46 @@ func TestWriteFormatAndNoLeftovers(t *testing.T) {
 	if string(raw) != want {
 		t.Errorf("file = %q, want %q", raw, want)
 	}
-	entries, _ := os.ReadDir(dir)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if len(entries) != 1 {
 		t.Errorf("expected only the index file, got %d entries", len(entries))
 	}
-	// Writing twice (replacing an existing index) works.
+	if runtime.GOOS != "windows" {
+		if fi, err := os.Stat(filepath.Join(dir, "index")); err != nil || fi.Mode().Perm() != 0o644 {
+			t.Errorf("index mode = %v (err %v), want 0644", fi.Mode().Perm(), err)
+		}
+	}
+}
+
+// A second Write with different entries must replace the file's contents.
+func TestWriteReplacesExistingIndex(t *testing.T) {
+	dir := t.TempDir()
+	ix := New()
+	mustSet(t, ix, entry("a.txt", id1))
 	if err := ix.Write(dir); err != nil {
-		t.Errorf("second write: %v", err)
+		t.Fatal(err)
+	}
+	mustSet(t, ix, entry("a.txt", id2))
+	mustSet(t, ix, entry("b.txt", id1))
+	if err := ix.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Read(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Entries(), ix.Entries()) || len(got.Entries()) != 2 {
+		t.Errorf("second write did not replace the index: %+v", got.Entries())
+	}
+}
+
+func mustSet(t *testing.T, ix *Index, e Entry) {
+	t.Helper()
+	if err := ix.Set(e); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -193,6 +241,9 @@ func TestReadRejectsCorruptIndex(t *testing.T) {
 		{"duplicate path", "joat-index 1\n" + ok + ok},
 		{"unsorted", "joat-index 1\n100644 " + id1 + " b\n100644 " + id1 + " a\n"},
 		{"blank line", "joat-index 1\n" + ok + "\n"},
+		{"no final newline (truncated)", "joat-index 1\n100644 " + id1 + " a"},
+		{"CRLF line endings", "joat-index 1\r\n100644 " + id1 + " a\r\n"},
+		{"CRLF after header only", "joat-index 1\r\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -210,7 +261,9 @@ func TestReadRejectsCorruptIndex(t *testing.T) {
 
 func TestReadErrorMentionsLine(t *testing.T) {
 	dir := t.TempDir()
-	os.WriteFile(filepath.Join(dir, "index"), []byte("joat-index 1\nnonsense\n"), 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "index"), []byte("joat-index 1\nnonsense\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	_, err := Read(dir)
 	if err == nil || !strings.Contains(err.Error(), "line 2") {
 		t.Errorf("error should name the bad line: %v", err)
