@@ -1,46 +1,37 @@
 # JoAT progress
 
-Single source of truth for "where are we". A new session reads this first. Update it at the end of every session.
+Single source of truth for "where are we". A new session reads this first. Update it at the end of every session. Private sprint logs and learning notes live in `notes/` (git-ignored, ADR 0007).
 
 ## Now
-- **Sprint:** 1 (2026-12-14 to 2026-12-20), see `docs/agile/sprint-1.md`
-- **Story:** M001-B merged (PR #1) and M001-A merged (PR #2), both awaiting learner defend (notes 02, 03); M001-C1 index package built (PR open; awaiting defend, note 04), C2 and C3 todo, ADR 0006 accepted; M001-L1 learn Git objects (tutor part done, learner restatement pending); M001-L2 learn Go basics (planned, AC written)
-- **Last verified checkpoint:** blob, tree and commit behaviour reproduced in `git-lab` by the tutor (dedupe, 4 new objects on a one-file change); repo public with CI green; eval skipped (no Go code yet)
-- **Next action:** merge PR #3, answer the defend questions in `docs/learning/02-object-store-in-go.md` and `03-init-and-packages-in-go.md`, then M001-C2 (`joat add`) once the C1 PR is merged. In parallel (own time): M001-L2: learner does Tour of Go (Basics, Flow control), then writes `internal/hexid/hexid.go` (`Short`) and a table-driven `hexid_test.go` per the acceptance criteria in `docs/agile/sprint-1.md`, then runs `/joat-loop`. Also restate the 7 defend answers in own words (answer key: `docs/learning/01-git-objects.md`); refs/branches (Pro Git 10.3) still to read.
+- **Sprint:** 1 (2026-12-14 to 2026-12-20), sprint file `notes/sprints/sprint-1.md`
+- **Story:** M001-C2 `joat add` built on branch `story/M001-C2-add` (3 commits ahead of `main`, **not pushed**; critic r2 and eval green on `b630f40`). Merged and awaiting learner defend: M001-B (object store), M001-A (`init`), M001-C1 (index). Learning stories M001-L1 (Git objects) and M001-L2 (Go basics, `hexid.Short`) still open on the learner's side.
+- **Last verified checkpoint:** `scripts/eval.ps1` green (gofmt, vet, build, `go test -race` in Docker) on `b630f40`: packages cmd/joat, index, repo, stage, store. CLI works: `init`, `add`, `hash-object [-w]`, `cat-file`.
+- **Next action:** Learner merges the M001-C2 PR once it is pushed (ask Claude to push). Then Claude starts M001-C3 (`joat ls-files`, `joat status`). Learner, in own time: continue Tour of Go, then M001-L2 (`internal/hexid`), and restate the defend answers (answer keys in `notes/learning/01`-`04`) when ready.
 
 ## Done (verified only)
-- Repo, public GitHub repo, MIT license, README, CI (green on `7f5d070`).
-- Critic/fix/eval harness, `joat-eod` skill, `scripts/eval.ps1` (green and red cases checked).
-- Go 1.27.4 installed, `go.mod` created.
-- Learning (tutor-demonstrated, not yet defended by learner): trees, commits, branch-as-pointer, object counts (answer key in learning note).
-- Learning: blob = header + content, SHA-1 ID, zlib, `objects/xx/yyyy` (hands-on; not yet defended by the learner).
+- Repo, public GitHub repo, MIT license, README, CI, critic/fix/eval harness, Docker-on-demand eval.
+- M001-B object store (PR #1), M001-A `joat init` (PR #2), M001-C1 index package (PR #4): each merged with eval green and critic r2 free of blockers/majors; minors deferred in the sprint log.
+- M001-C2 `joat add`: built, eval green, critic r2 fixed (not merged).
+- ADRs 0001-0008 (0005 blob format, 0006 index format, 0007 private notes, 0008 `add` rules).
+- Not verified: anything the learner can "defend". No learning topic is marked verified; Windows-native behaviour (rename, chmod, junctions, file identity) has never run natively (tests run on Linux only).
 
 ## Blockers
-- None. Native `go test` is blocked by Windows Application Control (no bypass attempted); `scripts/eval.ps1` runs tests in a `golang:1.27` Docker container instead (the script starts and stops Docker itself; it also enables `-race`). Verified: green on passing code, red on a bug.
+- None. Native `go test` is blocked by Windows Application Control (no bypass attempted); eval runs tests in a `golang:1.27` Docker container (ADR 0004).
 - Module path is `github.com/priyanshupathak32/joat`.
 
 ## Open questions / deferred
-- Learner has not yet restated the 7 defend answers in their own words (tutor supplied the answer key on 2026-12-15 at the learner's request).
-- Line-ending policy for JoAT objects (CRLF changes hashes); decide when designing the format.
-- Git import/export deferred, see ADR 0003.
+- Learner has not restated any defend answers yet (tutor supplied answer keys; learner is studying Go first).
+- `notes/` exists only on this machine: learner should back it up (ADR 0007).
+- Deferred (details in the private sprint log): decompression size limit, streaming large files, parent-dir fsync, tmp-file cleanup, locking between concurrent `add`s, Windows reserved names, case/Unicode duplicate paths, a real-junction test, parent-folder repository discovery.
+- Line-ending policy: objects store bytes verbatim (ADR 0005). Git import/export deferred (ADR 0003).
+- ARCH-1 (microservice boundaries, icebox): decide only after the local VCS works (modular monolith first).
 
 ## Session log (newest first, 5 lines max each)
-### 2026-12-16 (session 3, later)
-- M001-B and M001-A merged (PRs #1, #2). M001-C split into C1-C3; ADR 0006 (plain-text index) accepted.
-- M001-C1 built: `internal/index` (Set/Remove/Entries/Write/Read, strict validation). Critic r1 found a Windows `.joat` bypass (fixed); r2 no blocker/major.
-- Eval green (Docker, -race). Learning notes 02-04 have defend questions pending. Windows-native paths (rename, chmod) not run natively.
 ### 2026-12-16 (session 3)
-- Learner studies Go on own time; Claude now writes project code too (CLAUDE.md rule updated). ADR 0005: SHA-256, header+content, zlib, verbatim bytes.
-- M001-B built: `internal/store` (HashBlob/WriteBlob/ReadBlob), `joat hash-object`/`cat-file`, tests incl. CLI and concurrency. Critic r1 3 major fixed, r2 no blocker/major; 5 minors deferred (sprint file).
-- M001-A built (stacked branch `story/M001-A-init`): `joat init`, `internal/repo`; critic r1 no blocker/major, minors fixed or deferred. PR #1 (M001-B) open, not merged.
-- Eval green (Docker, -race). Learning notes 02 and 03 written; defend questions pending. Windows-native rename fallback not run (tests run on Linux only).
+- Learner studies Go on own time; Claude now writes project code (CLAUDE.md updated). ADR 0005 and 0006 decided with the learner; 0007 (private notes) and 0008 (`add` rules) recorded.
+- Built and merged M001-B, M001-A, M001-C1; built M001-C2 (unpushed). Critic found a Windows `.joat` bypass (C1) and a Windows junction bypass (C2), both fixed.
+- Eval green on `b630f40`. Answer keys written for notes 02-05; learner defended nothing yet.
 ### 2026-12-15 (session 2)
-- Tutor answered all 7 defend questions, verified in `git-lab` (tree/commit contents, dedupe, 6 -> 10 objects on a one-file change); answer key added to learning note.
-- Planned M001-L2 (Go basics, `hexid.Short` + table test) with acceptance criteria. Learner is now studying Go.
-- Eval: skipped (no .go files). No ADRs today. Nothing committed to a story branch.
+- Tutor answered the 7 lesson-1 defend questions (verified in `git-lab`); planned M001-L2. Eval skipped (no Go code).
 ### 2026-12-14 (session 1)
-- Setup: repo, public GitHub, MIT, README, CI, harness, Docker-on-demand eval (ADR 0004). Go installed.
-- Lesson 1 part 1: hashing, SHA-1 vs SHA-256, `.git` layout, `HEAD` is a name, blob algorithm verified by hand.
-- Mistakes: predicted `HEAD` held a hash; cwd confusion with .NET paths. Predictions often skipped.
-- Decisions: ADR 0001 (docs), 0002 (MIT), 0003 (defer interop), 0004 (tests in Docker).
-- Eval: skipped (no .go files). Defend questions not yet attempted by the learner.
+- Setup (repo, MIT, README, CI, harness, ADR 0001-0004), lesson 1 part 1. Eval skipped (no Go code).

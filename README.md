@@ -23,7 +23,7 @@ Free tools only, local-first, correctness before optimisation, tests for failure
 
 ## Working on it
 - **Language:** Go (backend and CLI), TypeScript (later frontend).
-- **Process:** one-week agile sprints, tracked in [`docs/agile/`](docs/agile/). Current state is in [`PROGRESS.md`](PROGRESS.md); decisions are in [`docs/decisions/`](docs/decisions/).
+- **Process:** one-week agile sprints, roadmap in [`docs/agile/BACKLOG.md`](docs/agile/BACKLOG.md). Current state is in [`PROGRESS.md`](PROGRESS.md); decisions are in [`docs/decisions/`](docs/decisions/).
 - **Quality gate:** every story goes through critic -> fix -> eval. Run the eval locally with `powershell -File scripts/eval.ps1` (gofmt, vet, build, tests). On Windows machines that block freshly built executables, tests run in a Docker Go container that the script starts and stops itself. CI runs the same checks on every push.
 
 ## Requirements

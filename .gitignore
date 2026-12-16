@@ -27,3 +27,6 @@ Thumbs.db
 # Go scratch
 .gotmp/
 .scratch-*/
+
+# Private working notes: learning notes and sprint logs (ADR 0007). Back these up yourself.
+notes/

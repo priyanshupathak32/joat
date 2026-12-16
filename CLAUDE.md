@@ -3,7 +3,7 @@
 Every session starts with an empty context. Continuity lives in files, not in chat.
 
 ## Session start (do this first)
-1. Read `PROGRESS.md` (current state, next action), the active sprint file in `docs/agile/`, and any ADR it references.
+1. Read `PROGRESS.md` (current state, next action), the active sprint file in `notes/sprints/` (git-ignored, ADR 0007), and any ADR it references.
 2. Skim `JOAT_MASTER_PLAN.md` (git-ignored, private charter and curriculum) only for the section relevant to the current story. Never quote it into committed files.
 3. State the checkpoint and next action back to the learner before starting. Do not skip unfinished prerequisites.
 
@@ -21,7 +21,7 @@ Every session starts with an empty context. Continuity lives in files, not in ch
 - Do not claim a maturity level (Functional / Production-minded / Scale-tested) that has not been verified.
 
 ## Agile
-- Sprint = 1 week (matches the 5-10 h/week budget). Backlog and sprint files are in `docs/agile/`.
+- Sprint = 1 week (matches the 5-10 h/week budget). The backlog is in `docs/agile/`; sprint files (`notes/sprints/`) and learning notes (`notes/learning/`) are private and git-ignored (ADR 0007).
 - Work is a small story with acceptance criteria written first. One sprint goal, 1-3 stories.
 - Definition of Done: acceptance criteria met, tests written and passing, eval gate green, critic findings resolved or consciously deferred, learner can explain it (the "defend" step), progress register updated.
 - End of sprint: short review + retro appended to the sprint file; next sprint planned from the backlog.
