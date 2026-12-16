@@ -391,9 +391,9 @@ func TestRefuseMode(t *testing.T) {
 	}{
 		{"regular file", 0o644, ""},
 		{"folder", fs.ModeDir | 0o755, ""},
-		{"symlink", fs.ModeSymlink, "symbolic links and junctions"},
-		{"windows junction or reparse point", fs.ModeIrregular, "symbolic links and junctions"},
-		{"folder that is also irregular", fs.ModeDir | fs.ModeIrregular, "symbolic links and junctions"},
+		{"symlink", fs.ModeSymlink, "symbolic links, junctions"},
+		{"windows junction or reparse point", fs.ModeIrregular, "symbolic links, junctions"},
+		{"folder that is also irregular", fs.ModeDir | fs.ModeIrregular, "symbolic links, junctions"},
 		{"named pipe", fs.ModeNamedPipe, "not a regular file"},
 		{"device", fs.ModeDevice, "not a regular file"},
 		{"socket", fs.ModeSocket, "not a regular file"},
