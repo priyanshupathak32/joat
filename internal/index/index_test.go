@@ -47,6 +47,9 @@ func TestValidatePath(t *testing.T) {
 		{".joat. /x", false},
 		{"JOAT~1/index", false},
 		{"joat~2", false},
+		{"JOAT~12/x", false},
+		{"joat~notes.txt", true},
+		{"joat~", true},
 		{"a./b", false},
 		{"a /b", false},
 		{"C:x", false},
@@ -178,8 +181,12 @@ func TestWriteFormatAndNoLeftovers(t *testing.T) {
 		t.Errorf("expected only the index file, got %d entries", len(entries))
 	}
 	if runtime.GOOS != "windows" {
-		if fi, err := os.Stat(filepath.Join(dir, "index")); err != nil || fi.Mode().Perm() != 0o644 {
-			t.Errorf("index mode = %v (err %v), want 0644", fi.Mode().Perm(), err)
+		fi, err := os.Stat(filepath.Join(dir, "index"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o644 {
+			t.Errorf("index mode = %v, want 0644", fi.Mode().Perm())
 		}
 	}
 }
@@ -244,6 +251,7 @@ func TestReadRejectsCorruptIndex(t *testing.T) {
 		{"no final newline (truncated)", "joat-index 1\n100644 " + id1 + " a"},
 		{"CRLF line endings", "joat-index 1\r\n100644 " + id1 + " a\r\n"},
 		{"CRLF after header only", "joat-index 1\r\n"},
+		{"LF header but CRLF entry", "joat-index 1\n100644 " + id1 + " a\r\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -267,5 +275,16 @@ func TestReadErrorMentionsLine(t *testing.T) {
 	_, err := Read(dir)
 	if err == nil || !strings.Contains(err.Error(), "line 2") {
 		t.Errorf("error should name the bad line: %v", err)
+	}
+}
+
+func TestTruncationErrorNamesTheLastLine(t *testing.T) {
+	dir := t.TempDir()
+	file := "joat-index 1\n100644 " + id1 + " a\n100644 " + id1 + " b" // no final newline, 3rd line
+	if err := os.WriteFile(filepath.Join(dir, "index"), []byte(file), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(dir); err == nil || !strings.Contains(err.Error(), "line 3") {
+		t.Errorf("error should name line 3: %v", err)
 	}
 }

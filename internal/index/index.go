@@ -80,11 +80,30 @@ func ValidatePath(p string) error {
 		}
 	}
 	// EqualFold: on Windows and macOS ".JOAT" is the same folder as ".joat".
-	// "JOAT~1" is how NTFS may abbreviate ".joat" (8.3 short name), as in Git's CVE-2019-1353 fix.
-	if strings.EqualFold(parts[0], repo.DirName) || strings.HasPrefix(strings.ToLower(parts[0]), "joat~") {
+	if strings.EqualFold(parts[0], repo.DirName) {
 		return fmt.Errorf("path %q is inside %s", p, repo.DirName)
 	}
+	// "JOAT~1" is how NTFS can abbreviate ".joat" (8.3 short name). Only "joat~<digits>"
+	// is blocked, so names like "joat~notes.txt" stay legal. Git's fix for this class
+	// (CVE-2019-1353) also covers hashed short names, which this does not.
+	if isShortNameOfRepoDir(parts[0]) {
+		return fmt.Errorf("path %q looks like the short (8.3) name of %s", p, repo.DirName)
+	}
 	return nil
+}
+
+// isShortNameOfRepoDir reports whether name is "joat~" followed by one or more digits, any case.
+func isShortNameOfRepoDir(name string) bool {
+	rest, ok := strings.CutPrefix(strings.ToLower(name), "joat~")
+	if !ok || rest == "" {
+		return false
+	}
+	for _, c := range rest {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func validateEntry(e Entry) error {
@@ -181,7 +200,7 @@ func Read(repoDir string) (*Index, error) {
 	// Splitting on "\n" only (not "\r\n") means a CRLF-converted file fails path validation.
 	body, ok := strings.CutSuffix(text, "\n")
 	if !ok {
-		return nil, corrupt(1, "file does not end with a newline (truncated?)")
+		return nil, corrupt(strings.Count(text, "\n")+1, "file does not end with a newline (truncated?)")
 	}
 	lines := strings.Split(body, "\n")
 	if lines[0] != header {

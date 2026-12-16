@@ -28,6 +28,8 @@ Acceptance criteria:
 | - | not run: no Go code yet | - | - | skipped (no .go files) |
 | M001-B r1 | 3 major (weak dedupe test, CLI untested, no fsync before rename), 7 minor | 3 major + non-canonical size, read-only objects, error context, Windows rename race | zip-bomb limit, streaming large files, `-w` creating `./.joat` without init (fixed by M001-A) | green (store + cmd tests, `-race`) |
 | M001-A r1 | 0 blocker, 0 major, 9 minor | atomic claim via `os.Mkdir` + cleanup on partial failure, `.joat`-is-a-file mismatch, arg validation, message/concurrency/file tests, README status | search for repo in parent dirs, `Check` does not validate repo structure, cleanup-on-failure branch untested | green (repo + cmd + store tests, `-race`) |
+| M001-C1 r1 | 1 major (Windows `.joat` bypass via trailing dot/space, `JOAT~1`), 10 minor | major + colon ban, strict Read (final newline, no CRLF), path cap, 0644, atomic/replace test, test hygiene, AC text | reserved names, case/NFC duplicates, locking and Windows rename fallback (C2/C3) | green |
+| M001-C1 r2 | 0 blocker, 0 major, 8 minor | `joat~<digits>` only, truncation line number, test panic, CRLF-entry test, ADR 0006 updated with the validation rules | atomic write is verified by code reading only (no test can fail on a plain `WriteFile`), hashed 8.3 names, HFS+ zero-width characters | green (index + repo + store + cmd, `-race`) |
 | M001-B r2 | 0 blocker, 0 major, 5 minor | rename fallback only accepts a regular file; concurrent-writers test | parent-dir fsync, dedupe does not validate an existing object, leftover `tmp-*` files after a crash, Windows-only rename path untested natively | green (`-race`, incl. concurrent writers) |
 
 ## Review
