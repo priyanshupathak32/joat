@@ -41,6 +41,9 @@ func TestValidatePath(t *testing.T) {
 		{".joat", false},
 		{".joat/objects/x", false},
 		{".JOAT/x", false},
+		{"sub/.joat/objects/x", false},
+		{"a/.JOAT", false},
+		{"a/joat/x", true},
 		// Windows treats these as the repository directory or as the same file as another path.
 		{".joat./index", false},
 		{".joat /index", false},

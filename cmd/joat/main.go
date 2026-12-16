@@ -67,7 +67,11 @@ func add(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "staged %d new, %d modified, %d unchanged\n", res.New, res.Modified, res.Unchanged)
+	fmt.Fprintf(stdout, "staged %d new, %d modified, %d unchanged", res.New, res.Modified, res.Unchanged)
+	if res.Replaced > 0 {
+		fmt.Fprintf(stdout, ", %d replaced (file/folder change)", res.Replaced)
+	}
+	fmt.Fprintln(stdout)
 	return nil
 }
 

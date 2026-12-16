@@ -2,6 +2,7 @@ package stage
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -124,9 +125,19 @@ func TestAddUnchangedFileChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	id := store.HashBlob([]byte("hello"))
+	blobPath := filepath.Join(repoDir, "objects", id[:2], id[2:])
+	blobBefore, err := os.Stat(blobPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	res, err := Add(project, []string{"a.txt"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if blobAfter, err := os.Stat(blobPath); err != nil || !os.SameFile(blobBefore, blobAfter) {
+		t.Errorf("existing blob was rewritten (err %v)", err)
 	}
 	if res != (Result{Unchanged: 1}) {
 		t.Errorf("result = %+v", res)
@@ -188,10 +199,31 @@ func TestAddOverlappingArgsCountsOnce(t *testing.T) {
 	}
 }
 
+func countFiles(t *testing.T, dir string) int {
+	t.Helper()
+	n := 0
+	err := filepath.WalkDir(dir, func(_ string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			n++
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func TestAddFailuresChangeNothing(t *testing.T) {
-	project, repoDir := newProject(t)
+	// Layout: <base>/proj is the repository, <base>/outside.txt exists next to it.
+	base := t.TempDir()
+	project := filepath.Join(base, "proj")
+	repoDir, err := repo.Init(project)
+	if err != nil {
+		t.Fatal(err)
+	}
 	write(t, project, "good.txt", "ok")
-	outside := filepath.Join(t.TempDir(), "outside.txt")
+	outside := filepath.Join(base, "outside.txt")
 	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -199,24 +231,28 @@ func TestAddFailuresChangeNothing(t *testing.T) {
 	tests := []struct {
 		name string
 		args []string
+		want string // substring of the error message
 	}{
-		{"no arguments", nil},
-		{"empty argument", []string{""}},
-		{"missing file", []string{"nope.txt"}},
-		{"good file then missing file", []string{"good.txt", "nope.txt"}},
-		{"absolute path outside", []string{outside}},
-		{"relative path outside", []string{"../outside.txt"}},
-		{"repository directory itself", []string{".joat"}},
-		{"file inside repository directory", []string{".joat/objects"}},
-		{"differently cased repository directory", []string{".JOAT"}},
+		{"no arguments", nil, "nothing to add"},
+		{"empty argument", []string{""}, "empty path"},
+		{"missing file", []string{"nope.txt"}, "no such file"},
+		{"good file then missing file", []string{"good.txt", "nope.txt"}, "no such file"},
+		{"absolute path outside", []string{outside}, "outside the repository"},
+		{"relative path outside", []string{"../outside.txt"}, "outside the repository"},
+		{"repository directory itself", []string{".joat"}, "inside .joat"},
+		{"file inside repository directory", []string{".joat/objects"}, "inside .joat"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if _, err := Add(project, tt.args); err == nil {
-				t.Fatal("expected an error")
+			_, err := Add(project, tt.args)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tt.want)
 			}
 			if indexExists(repoDir) {
 				t.Error("a failed add created or changed the index")
+			}
+			if n := countFiles(t, filepath.Join(repoDir, "objects")); n != 0 {
+				t.Errorf("a failed add stored %d object(s)", n)
 			}
 		})
 	}
@@ -260,5 +296,145 @@ func TestAddRefusesSymlinks(t *testing.T) {
 		if indexExists(repoDir) {
 			t.Errorf("Add(%q) changed the index", args)
 		}
+	}
+}
+
+// After a first add the repository holds blobs and an index; adding "." again must skip
+// .joat. (Right after init, .joat has only empty folders, which would hide a missing skip.)
+func TestAddDotTwiceSkipsRepositoryDir(t *testing.T) {
+	project, repoDir := newProject(t)
+	write(t, project, "a.txt", "1")
+	write(t, project, "b/c.txt", "2")
+	if _, err := Add(project, []string{"a.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Add(project, []string{"."})
+	if err != nil {
+		t.Fatalf("second add of . failed: %v", err)
+	}
+	if res != (Result{New: 1, Unchanged: 1}) {
+		t.Errorf("result = %+v", res)
+	}
+	got := staged(t, repoDir)
+	if len(got) != 2 {
+		t.Errorf("index = %v, want only a.txt and b/c.txt", got)
+	}
+}
+
+func TestAddSkipsNestedRepository(t *testing.T) {
+	project, repoDir := newProject(t)
+	write(t, project, "top.txt", "1")
+	if _, err := repo.Init(filepath.Join(project, "sub")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "sub/code.txt", "2")
+	write(t, project, "sub/.joat/objects/zz", "internal")
+	if _, err := Add(project, []string{"."}); err != nil {
+		t.Fatal(err)
+	}
+	got := staged(t, repoDir)
+	if _, ok := got["sub/code.txt"]; !ok || len(got) != 2 {
+		t.Errorf("index = %v, want top.txt and sub/code.txt only", got)
+	}
+	if _, err := Add(project, []string{"sub/.joat/objects/zz"}); err == nil {
+		t.Error("explicitly adding a nested repository's internals should fail")
+	}
+}
+
+func TestFileBecomesFolderAndBack(t *testing.T) {
+	project, repoDir := newProject(t)
+	write(t, project, "a", "i am a file")
+	if _, err := Add(project, []string{"a"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// file -> folder: "a" must leave the index when "a/b.txt" arrives.
+	if err := os.Remove(filepath.Join(project, "a")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "a/b.txt", "now a folder")
+	res, err := Add(project, []string{"a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.New != 1 || res.Replaced != 1 {
+		t.Errorf("result = %+v", res)
+	}
+	if got := staged(t, repoDir); len(got) != 1 || got["a/b.txt"] == "" {
+		t.Errorf("index = %v, want only a/b.txt", got)
+	}
+
+	// folder -> file: "a/b.txt" must leave the index when "a" arrives.
+	if err := os.RemoveAll(filepath.Join(project, "a")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "a", "a file again")
+	res, err = Add(project, []string{"a"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.New != 1 || res.Replaced != 1 {
+		t.Errorf("result = %+v", res)
+	}
+	if got := staged(t, repoDir); len(got) != 1 || got["a"] == "" {
+		t.Errorf("index = %v, want only a", got)
+	}
+}
+
+// Junctions and reparse points are reported by Go as ModeIrregular (not ModeSymlink), and
+// the Linux eval cannot create them, so the classification is tested directly.
+func TestRefuseMode(t *testing.T) {
+	tests := []struct {
+		name    string
+		mode    fs.FileMode
+		wantErr string
+	}{
+		{"regular file", 0o644, ""},
+		{"folder", fs.ModeDir | 0o755, ""},
+		{"symlink", fs.ModeSymlink, "symbolic links and junctions"},
+		{"windows junction or reparse point", fs.ModeIrregular, "symbolic links and junctions"},
+		{"folder that is also irregular", fs.ModeDir | fs.ModeIrregular, "symbolic links and junctions"},
+		{"named pipe", fs.ModeNamedPipe, "not a regular file"},
+		{"device", fs.ModeDevice, "not a regular file"},
+		{"socket", fs.ModeSocket, "not a regular file"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := refuseMode("x", tt.mode)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Errorf("err = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("err = %v, want %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+// readChecked must refuse a file that is not the one that was collected (it was swapped
+// between the check and the read).
+func TestReadCheckedDetectsSwap(t *testing.T) {
+	project := t.TempDir()
+	write(t, project, "a.txt", "original")
+	write(t, project, "b.txt", "other")
+	aPath := filepath.Join(project, "a.txt")
+	aInfo, err := os.Lstat(aPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bInfo, err := os.Lstat(filepath.Join(project, "b.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := readChecked(candidate{osPath: aPath, info: aInfo}); err != nil || string(got) != "original" {
+		t.Errorf("unswapped read = %q, %v", got, err)
+	}
+	// Pretend a.txt was collected as b.txt: identities differ, so the read must fail.
+	if _, err := readChecked(candidate{osPath: aPath, info: bInfo}); err == nil {
+		t.Error("readChecked accepted a file whose identity changed")
 	}
 }

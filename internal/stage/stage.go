@@ -5,9 +5,12 @@ package stage
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/priyanshupathak32/joat/internal/index"
@@ -20,14 +23,24 @@ type Result struct {
 	New       int // paths that were not staged before
 	Modified  int // paths whose content changed since they were staged
 	Unchanged int // paths already staged with identical content
+	Replaced  int // entries dropped because a path changed between file and folder
+}
+
+// candidate is a file found while collecting: where it is, and what it looked like
+// at that moment (used to detect it being swapped before we read it).
+type candidate struct {
+	osPath string
+	info   fs.FileInfo
 }
 
 // Add stages the given files and folders. project is the repository root (the
 // folder that contains .joat); relative paths in args are relative to it.
 //
-// It is all-or-nothing: every path is checked before anything is stored, so a bad
-// argument changes nothing. Symlinks, special files and paths outside project are
-// refused. The .joat folder is skipped when a folder is added recursively.
+// Every path is checked before anything is stored or staged, so a bad argument
+// leaves the index untouched. (If reading a file fails midway, blobs already stored
+// stay in the object store as unreferenced objects, which is harmless.) Symlinks,
+// Windows junctions, special files and paths outside project are refused. Any folder
+// named .joat is skipped when a folder is added recursively.
 func Add(project string, args []string) (Result, error) {
 	var res Result
 	if len(args) == 0 {
@@ -43,21 +56,22 @@ func Add(project string, args []string) (Result, error) {
 	}
 
 	// Step 1: collect and validate every file before touching the disk.
-	seen := make(map[string]string) // slash path -> OS path
+	seen := make(map[string]candidate) // slash path -> file
 	for _, arg := range args {
 		if err := collect(root, arg, seen); err != nil {
 			return res, err
 		}
 	}
 
-	// Step 2: store the blobs and update the index in memory.
+	// Step 2: store the blobs and update the index in memory, in path order so that
+	// results and errors are the same on every run.
 	ix, err := index.Read(repoDir)
 	if err != nil {
 		return res, err
 	}
 	changed := false
-	for rel, osPath := range seen {
-		content, err := os.ReadFile(osPath)
+	for _, rel := range slices.Sorted(maps.Keys(seen)) {
+		content, err := readChecked(seen[rel])
 		if err != nil {
 			return res, fmt.Errorf("read %s: %w", rel, err)
 		}
@@ -66,14 +80,15 @@ func Add(project string, args []string) (Result, error) {
 			return res, fmt.Errorf("store %s: %w", rel, err)
 		}
 		old, had := ix.Get(rel)
-		switch {
-		case had && old.ID == id:
+		if had && old.ID == id {
 			res.Unchanged++
 			continue
-		case had:
+		}
+		if had {
 			res.Modified++
-		default:
+		} else {
 			res.New++
+			res.Replaced += dropConflicts(ix, rel)
 		}
 		if err := ix.Set(index.Entry{Path: rel, Mode: index.ModeFile, ID: id}); err != nil {
 			return res, fmt.Errorf("stage %s: %w", rel, err)
@@ -90,8 +105,61 @@ func Add(project string, args []string) (Result, error) {
 	return res, nil
 }
 
+// dropConflicts removes index entries that cannot coexist with a file at rel: a file
+// at a parent path ("a" when staging "a/b.txt") or entries below rel ("a/b.txt" when
+// staging a file "a"). A path cannot be both a file and a folder in a tree. It returns
+// how many entries were removed.
+func dropConflicts(ix *index.Index, rel string) int {
+	n := 0
+	parts := strings.Split(rel, "/")
+	for i := 1; i < len(parts); i++ {
+		if ix.Remove(strings.Join(parts[:i], "/")) {
+			n++
+		}
+	}
+	for _, e := range ix.Entries() {
+		if strings.HasPrefix(e.Path, rel+"/") {
+			ix.Remove(e.Path)
+			n++
+		}
+	}
+	return n
+}
+
+// refuseMode returns an error for anything that is not a plain folder or a plain file.
+// Symlinks and Windows junctions/reparse points (which Go reports as ModeIrregular, not
+// ModeSymlink) are refused so a link can never lead outside the repository.
+func refuseMode(name string, mode fs.FileMode) error {
+	switch {
+	case mode&(fs.ModeSymlink|fs.ModeIrregular) != 0:
+		return fmt.Errorf("%s: symbolic links and junctions are not supported", name)
+	case mode&fs.ModeType&^fs.ModeDir != 0:
+		return fmt.Errorf("%s: not a regular file or folder", name)
+	}
+	return nil
+}
+
+// readChecked reads a collected file. It opens the file once and checks that what was
+// opened is the same regular file that was collected, so a file swapped for a link
+// between the check and the read is not followed.
+func readChecked(c candidate) ([]byte, error) {
+	f, err := os.Open(c.osPath)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() || !os.SameFile(fi, c.info) {
+		return nil, errors.New("file changed while adding; try again")
+	}
+	return io.ReadAll(f)
+}
+
 // collect resolves one argument and adds the regular files it names to seen.
-func collect(root, arg string, seen map[string]string) error {
+func collect(root, arg string, seen map[string]candidate) error {
 	if arg == "" {
 		return errors.New("empty path")
 	}
@@ -106,10 +174,11 @@ func collect(root, arg string, seen map[string]string) error {
 		return fmt.Errorf("%s is outside the repository", arg)
 	}
 
-	// No part of the path may be a symlink, so a link cannot lead outside the repository.
+	// Every part of the path must be a plain folder (the last may be a plain file).
 	if relOS != "." {
+		parts := strings.Split(relOS, string(filepath.Separator))
 		cur := root
-		for _, part := range strings.Split(relOS, string(filepath.Separator)) {
+		for i, part := range parts {
 			cur = filepath.Join(cur, part)
 			fi, err := os.Lstat(cur)
 			if errors.Is(err, fs.ErrNotExist) {
@@ -118,8 +187,11 @@ func collect(root, arg string, seen map[string]string) error {
 			if err != nil {
 				return fmt.Errorf("%s: %w", arg, err)
 			}
-			if fi.Mode()&fs.ModeSymlink != 0 {
-				return fmt.Errorf("%s: symbolic links are not supported", arg)
+			if err := refuseMode(arg, fi.Mode()); err != nil {
+				return err
+			}
+			if i < len(parts)-1 && !fi.IsDir() {
+				return fmt.Errorf("%s: %s is not a folder", arg, filepath.ToSlash(strings.Join(parts[:i+1], "/")))
 			}
 		}
 		// An explicit argument must itself be a stageable path (e.g. not inside .joat).
@@ -128,7 +200,7 @@ func collect(root, arg string, seen map[string]string) error {
 		}
 	}
 
-	return filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
+	err = filepath.WalkDir(abs, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -137,23 +209,29 @@ func collect(root, arg string, seen map[string]string) error {
 			return err
 		}
 		slash := filepath.ToSlash(rel)
+		if err := refuseMode(slash, d.Type()); err != nil {
+			return err
+		}
 		if d.IsDir() {
-			// EqualFold: on Windows and macOS ".JOAT" is the same folder.
-			if rel != "." && !strings.Contains(slash, "/") && strings.EqualFold(slash, repo.DirName) {
+			// EqualFold: on Windows and macOS ".JOAT" is the same folder. A nested repository's
+			// internals are skipped too.
+			if rel != "." && strings.EqualFold(d.Name(), repo.DirName) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		switch {
-		case d.Type()&fs.ModeSymlink != 0:
-			return fmt.Errorf("%s: symbolic links are not supported", slash)
-		case !d.Type().IsRegular():
-			return fmt.Errorf("%s: not a regular file", slash)
-		}
 		if err := index.ValidatePath(slash); err != nil {
 			return fmt.Errorf("cannot stage %s: %w", slash, err)
 		}
-		seen[slash] = p
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		seen[slash] = candidate{osPath: p, info: info}
 		return nil
 	})
+	if err != nil {
+		return fmt.Errorf("add %s: %w", arg, err)
+	}
+	return nil
 }

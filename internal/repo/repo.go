@@ -20,7 +20,7 @@ const DirName = ".joat"
 var ErrAlreadyInitialised = errors.New("already a joat repository")
 
 // ErrNotRepo is returned by Check when the project has no repository.
-var ErrNotRepo = errors.New("not a joat repository (run 'joat init' first)")
+var ErrNotRepo = errors.New("not a joat repository: no .joat in the current directory (run commands from the repository root; 'joat init' creates one)")
 
 // Init creates a repository in project, creating project itself (and any missing
 // parents) if needed, like "git init <dir>". It returns the path of the repository
