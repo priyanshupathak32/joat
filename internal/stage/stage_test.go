@@ -414,27 +414,64 @@ func TestRefuseMode(t *testing.T) {
 	}
 }
 
-// readChecked must refuse a file that is not the one that was collected (it was swapped
-// between the check and the read).
+// readChecked must refuse a file that is not the one that was collected: here a.txt is
+// replaced by another file between collecting and reading.
 func TestReadCheckedDetectsSwap(t *testing.T) {
 	project := t.TempDir()
 	write(t, project, "a.txt", "original")
-	write(t, project, "b.txt", "other")
+	write(t, project, "b.txt", "replacement")
 	aPath := filepath.Join(project, "a.txt")
 	aInfo, err := os.Lstat(aPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	bInfo, err := os.Lstat(filepath.Join(project, "b.txt"))
+	c := candidate{osPath: aPath, info: pin(aInfo)}
+
+	if got, err := readChecked(c); err != nil || string(got) != "original" {
+		t.Errorf("unswapped read = %q, %v", got, err)
+	}
+	if err := os.Rename(filepath.Join(project, "b.txt"), aPath); err != nil { // swap
+		t.Fatal(err)
+	}
+	if got, err := readChecked(c); err == nil {
+		t.Errorf("readChecked read %q from a file that was swapped after collection", got)
+	}
+}
+
+func TestAddSkipsDotJoatThatIsNotAFolder(t *testing.T) {
+	project, repoDir := newProject(t)
+	write(t, project, "docs/.joat", "a stray file")
+	write(t, project, "docs/readme.txt", "hi")
+	if _, err := Add(project, []string{"."}); err != nil {
+		t.Fatal(err)
+	}
+	if got := staged(t, repoDir); len(got) != 1 || got["docs/readme.txt"] == "" {
+		t.Errorf("index = %v, want only docs/readme.txt", got)
+	}
+}
+
+func TestAddManyFilesWithConflictsStaysCorrect(t *testing.T) {
+	project, repoDir := newProject(t)
+	for _, p := range []string{"d/1", "d/2", "d/sub/3", "dd/4", "e"} {
+		write(t, project, p, p)
+	}
+	if _, err := Add(project, []string{"."}); err != nil {
+		t.Fatal(err)
+	}
+	// Replace folder d by a file d: only d/* entries may disappear, not dd/4.
+	if err := os.RemoveAll(filepath.Join(project, "d")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "d", "now a file")
+	res, err := Add(project, []string{"d"})
 	if err != nil {
 		t.Fatal(err)
 	}
-
-	if got, err := readChecked(candidate{osPath: aPath, info: aInfo}); err != nil || string(got) != "original" {
-		t.Errorf("unswapped read = %q, %v", got, err)
+	if res.New != 1 || res.Replaced != 3 {
+		t.Errorf("result = %+v, want 1 new and 3 replaced", res)
 	}
-	// Pretend a.txt was collected as b.txt: identities differ, so the read must fail.
-	if _, err := readChecked(candidate{osPath: aPath, info: bInfo}); err == nil {
-		t.Error("readChecked accepted a file whose identity changed")
+	got := staged(t, repoDir)
+	if len(got) != 3 || got["d"] == "" || got["dd/4"] == "" || got["e"] == "" {
+		t.Errorf("index = %v, want d, dd/4, e", got)
 	}
 }

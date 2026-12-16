@@ -51,6 +51,7 @@ func TestValidatePath(t *testing.T) {
 		{"JOAT~1/index", false},
 		{"joat~2", false},
 		{"JOAT~12/x", false},
+		{"sub/JOAT~1/objects/x", false},
 		{"joat~notes.txt", true},
 		{"joat~", true},
 		{"a./b", false},

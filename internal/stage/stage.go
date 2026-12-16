@@ -69,6 +69,13 @@ func Add(project string, args []string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	// Sorted paths staged before this add. Conflicts can only be with these (files found
+	// on disk cannot conflict with each other), and sorted order allows a binary search,
+	// so a big first "add ." stays fast.
+	var prior []string
+	for _, e := range ix.Entries() {
+		prior = append(prior, e.Path)
+	}
 	changed := false
 	for _, rel := range slices.Sorted(maps.Keys(seen)) {
 		content, err := readChecked(seen[rel])
@@ -88,7 +95,7 @@ func Add(project string, args []string) (Result, error) {
 			res.Modified++
 		} else {
 			res.New++
-			res.Replaced += dropConflicts(ix, rel)
+			res.Replaced += dropConflicts(ix, prior, rel)
 		}
 		if err := ix.Set(index.Entry{Path: rel, Mode: index.ModeFile, ID: id}); err != nil {
 			return res, fmt.Errorf("stage %s: %w", rel, err)
@@ -107,9 +114,9 @@ func Add(project string, args []string) (Result, error) {
 
 // dropConflicts removes index entries that cannot coexist with a file at rel: a file
 // at a parent path ("a" when staging "a/b.txt") or entries below rel ("a/b.txt" when
-// staging a file "a"). A path cannot be both a file and a folder in a tree. It returns
-// how many entries were removed.
-func dropConflicts(ix *index.Index, rel string) int {
+// staging a file "a"). A path cannot be both a file and a folder in a tree. prior is the
+// sorted list of paths staged before this add. It returns how many entries were removed.
+func dropConflicts(ix *index.Index, prior []string, rel string) int {
 	n := 0
 	parts := strings.Split(rel, "/")
 	for i := 1; i < len(parts); i++ {
@@ -117,9 +124,14 @@ func dropConflicts(ix *index.Index, rel string) int {
 			n++
 		}
 	}
-	for _, e := range ix.Entries() {
-		if strings.HasPrefix(e.Path, rel+"/") {
-			ix.Remove(e.Path)
+	// Everything below rel sorts directly after "rel/" in byte order.
+	below := rel + "/"
+	start, _ := slices.BinarySearch(prior, below)
+	for _, p := range prior[start:] {
+		if !strings.HasPrefix(p, below) {
+			break
+		}
+		if ix.Remove(p) {
 			n++
 		}
 	}
@@ -132,11 +144,19 @@ func dropConflicts(ix *index.Index, rel string) int {
 func refuseMode(name string, mode fs.FileMode) error {
 	switch {
 	case mode&(fs.ModeSymlink|fs.ModeIrregular) != 0:
-		return fmt.Errorf("%s: symbolic links and junctions are not supported", name)
+		return fmt.Errorf("%s: symbolic links, junctions and other reparse points (including cloud-sync placeholders such as OneDrive files) are not supported", name)
 	case mode&fs.ModeType&^fs.ModeDir != 0:
 		return fmt.Errorf("%s: not a regular file or folder", name)
 	}
 	return nil
+}
+
+// pin forces the file's identity (device and file number) to be read now. On Windows,
+// Go loads it lazily, which would be after a swap; reading it at collect time makes
+// readChecked's comparison meaningful.
+func pin(fi fs.FileInfo) fs.FileInfo {
+	os.SameFile(fi, fi)
+	return fi
 }
 
 // readChecked reads a collected file. It opens the file once and checks that what was
@@ -209,15 +229,19 @@ func collect(root, arg string, seen map[string]candidate) error {
 			return err
 		}
 		slash := filepath.ToSlash(rel)
+		// Anything named .joat (any case, any depth) is repository internals, never content:
+		// skip it, whether it is a folder, a file or a link. EqualFold because on Windows and
+		// macOS ".JOAT" is the same folder.
+		if rel != "." && strings.EqualFold(d.Name(), repo.DirName) {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if err := refuseMode(slash, d.Type()); err != nil {
 			return err
 		}
 		if d.IsDir() {
-			// EqualFold: on Windows and macOS ".JOAT" is the same folder. A nested repository's
-			// internals are skipped too.
-			if rel != "." && strings.EqualFold(d.Name(), repo.DirName) {
-				return filepath.SkipDir
-			}
 			return nil
 		}
 		if err := index.ValidatePath(slash); err != nil {
@@ -227,7 +251,7 @@ func collect(root, arg string, seen map[string]candidate) error {
 		if err != nil {
 			return err
 		}
-		seen[slash] = candidate{osPath: p, info: info}
+		seen[slash] = candidate{osPath: p, info: pin(info)}
 		return nil
 	})
 	if err != nil {
