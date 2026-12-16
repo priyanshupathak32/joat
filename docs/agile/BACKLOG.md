@@ -7,9 +7,11 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-0 | Setup: install Go, `go mod init`, `git init`, first commit with `.gitignore` | S | Done (sprint 1) |
 | M001-L1 | Learn Git objects: blob, tree, commit, refs (hands-on in `git-lab`) | M | In progress (sprint 1) |
 | M001-L2 | Learn Go basics: Tour of Go Basics and Flow control, then first tested function (`hexid.Short`) | M | Planned (sprint 1) |
-| M001-A | As a dev I can run `joat init` to create a repository directory | M | Todo |
-| M001-B | Content-addressed object store (SHA-256 blobs) | M | Built, critic + eval green (branch `story/M001-B-object-store`); awaiting learner defend (note 02) |
-| M001-C | File tracking and staging (index) | L | Todo |
+| M001-A | As a dev I can run `joat init` to create a repository directory | M | Built, PR #2 open; awaiting learner defend (note 03) |
+| M001-B | Content-addressed object store (SHA-256 blobs) | M | Merged (PR #1); awaiting learner defend (note 02) |
+| M001-C1 | Index package: read, write and update the staging file | M | Todo (draft AC below, ADR 0006 proposed) |
+| M001-C2 | `joat add <path>...` stages files and folders | M | Todo |
+| M001-C3 | `joat ls-files` and `joat status` (staged, modified, deleted, untracked) | M | Todo |
 | M001-D | Trees and commits | L | Todo |
 | M001-E | History (`joat log`) | M | Todo |
 
@@ -27,6 +29,28 @@ Source of scope: M001 in the master plan. Keep the backlog in sync when the plan
 - [ ] `store.ReadBlob(repo, id)` returns the original bytes; it fails on an unknown ID and on a corrupted object (hash mismatch).
 - [ ] `joat hash-object [-w] <file>` prints the ID, and with `-w` writes it.
 - [ ] Round-trip test: write then read returns identical bytes, including empty and binary content.
+
+### M001-C1 index package (format: ADR 0006, proposed)
+- [ ] `index.Read(repo)` returns the entries; a missing index file means an empty index, not an error.
+- [ ] `index.Write(repo, entries)` writes atomically (temp file, sync, rename), sorted by path.
+- [ ] `Entry{Path, Mode, ID}`; `Set` adds or replaces by path; `Remove` deletes by path.
+- [ ] Round trip: write then read returns identical entries, including paths with spaces and unicode.
+- [ ] Read rejects a corrupt index (bad version line, bad ID, bad mode, unsorted or duplicate paths) with a clear error.
+- [ ] Paths are validated on `Set`: relative, forward slashes, no `..` or empty parts, not inside `.joat`, no newline.
+
+### M001-C2 `joat add`
+- [ ] `joat add <file>` stores the file as a blob (package store) and records its path, mode and ID in the index.
+- [ ] `joat add <dir>` adds every regular file under it recursively, skipping `.joat`.
+- [ ] Adding an unchanged file twice leaves the index and object store unchanged.
+- [ ] Adding a file that changed replaces its entry; the old blob stays in the store.
+- [ ] Missing path, path outside the repository, and symlinks fail with a clear message and change nothing.
+- [ ] Works from a subdirectory only if repository discovery exists; otherwise documented as "run from the repository root".
+
+### M001-C3 `ls-files` and `status`
+- [ ] `joat ls-files` prints staged paths (and with `-s` mode and ID), sorted.
+- [ ] `joat status` lists: staged files, files modified since staging, files deleted since staging, untracked files.
+- [ ] Status compares by hashing the working file, not by timestamps (timestamps are a later optimisation).
+- [ ] Tests cover each state and an empty repository.
 
 ## Icebox (not scheduled)
 | ID | Story | Size | Note |

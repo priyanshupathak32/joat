@@ -4,9 +4,9 @@ Single source of truth for "where are we". A new session reads this first. Updat
 
 ## Now
 - **Sprint:** 1 (2026-12-14 to 2026-12-20), see `docs/agile/sprint-1.md`
-- **Story:** M001-B object store built on branch `story/M001-B-object-store` (critic r2: no blocker/major; eval green), awaiting learner defend; M001-L1 learn Git objects (tutor part done, learner restatement pending); M001-L2 learn Go basics (planned, AC written)
+- **Story:** M001-B merged (PR #1) and M001-A built (PR #2 open), both awaiting learner defend (notes 02, 03); M001-C split into C1-C3 with draft AC, ADR 0006 proposed; M001-L1 learn Git objects (tutor part done, learner restatement pending); M001-L2 learn Go basics (planned, AC written)
 - **Last verified checkpoint:** blob, tree and commit behaviour reproduced in `git-lab` by the tutor (dedupe, 4 new objects on a one-file change); repo public with CI green; eval skipped (no Go code yet)
-- **Next action:** answer the 5 defend questions in `docs/learning/02-object-store-in-go.md`, merge M001-B via PR, then M001-A (`joat init`). In parallel (own time): M001-L2: learner does Tour of Go (Basics, Flow control), then writes `internal/hexid/hexid.go` (`Short`) and a table-driven `hexid_test.go` per the acceptance criteria in `docs/agile/sprint-1.md`, then runs `/joat-loop`. Also restate the 7 defend answers in own words (answer key: `docs/learning/01-git-objects.md`); refs/branches (Pro Git 10.3) still to read.
+- **Next action:** merge PR #2, answer the defend questions in `docs/learning/02-object-store-in-go.md` and `03-init-and-packages-in-go.md`, decide the open points in ADR 0006, then build M001-C1. In parallel (own time): M001-L2: learner does Tour of Go (Basics, Flow control), then writes `internal/hexid/hexid.go` (`Short`) and a table-driven `hexid_test.go` per the acceptance criteria in `docs/agile/sprint-1.md`, then runs `/joat-loop`. Also restate the 7 defend answers in own words (answer key: `docs/learning/01-git-objects.md`); refs/branches (Pro Git 10.3) still to read.
 
 ## Done (verified only)
 - Repo, public GitHub repo, MIT license, README, CI (green on `7f5d070`).
