@@ -27,6 +27,7 @@ Acceptance criteria:
 |-------|-----------------|-------|----------|------|
 | - | not run: no Go code yet | - | - | skipped (no .go files) |
 | M001-B r1 | 3 major (weak dedupe test, CLI untested, no fsync before rename), 7 minor | 3 major + non-canonical size, read-only objects, error context, Windows rename race | zip-bomb limit, streaming large files, `-w` creating `./.joat` without init (fixed by M001-A) | green (store + cmd tests, `-race`) |
+| M001-A r1 | 0 blocker, 0 major, 9 minor | atomic claim via `os.Mkdir` + cleanup on partial failure, `.joat`-is-a-file mismatch, arg validation, message/concurrency/file tests, README status | search for repo in parent dirs, `Check` does not validate repo structure, cleanup-on-failure branch untested | green (repo + cmd + store tests, `-race`) |
 | M001-B r2 | 0 blocker, 0 major, 5 minor | rename fallback only accepts a regular file; concurrent-writers test | parent-dir fsync, dedupe does not validate an existing object, leftover `tmp-*` files after a crash, Windows-only rename path untested natively | green (`-race`, incl. concurrent writers) |
 
 ## Review

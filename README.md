@@ -2,14 +2,14 @@
 
 An integrated developer platform built from scratch in Go, as a two-year, free-first learning project: build the infrastructure that builds, ships and operates software.
 
-> **Status:** early. Project setup is done; currently studying Git internals before writing the first Go code. No usable features yet.
+> **Status:** early. The first VCS pieces work from the command line: `joat init`, `joat hash-object [-w]` and `joat cat-file` (blobs only; no staging, commits or history yet).
 
 ## Goal
 Learn backend, systems and infrastructure engineering by building the interesting parts of a developer platform, and integrate mature tools where rebuilding them teaches little.
 
 | Subsystem | Purpose | Status |
 |-----------|---------|--------|
-| JoAT VCS | Local version-control engine (content-addressed objects, index, commits, history) | Learning phase, no code yet |
+| JoAT VCS | Local version-control engine (content-addressed objects, index, commits, history) | In progress: repository init and blob object store (SHA-256) |
 | JoAT Hub | Remote repositories and collaboration | Planned |
 | JoAT CI | Workflows, runners, builds and tests | Planned |
 | JoAT Deploy | Container-based deployment | Planned |

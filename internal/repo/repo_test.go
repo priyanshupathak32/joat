@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"testing"
 )
 
@@ -78,5 +80,70 @@ func TestCheck(t *testing.T) {
 	}
 	if root, err := Check(project); err != nil || root != filepath.Join(project, DirName) {
 		t.Errorf("after init: %s, %v", root, err)
+	}
+}
+
+func TestInitWhenDotJoatIsAFile(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, DirName), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Init(project)
+	if err == nil || errors.Is(err, ErrAlreadyInitialised) {
+		t.Errorf("err = %v, want a 'not a directory' error", err)
+	}
+	if _, err := Check(project); !errors.Is(err, ErrNotRepo) {
+		t.Errorf("Check err = %v, want ErrNotRepo", err)
+	}
+}
+
+func TestInitErrorMessageIsClear(t *testing.T) {
+	project := t.TempDir()
+	if _, err := Init(project); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Init(project)
+	if err == nil || !strings.Contains(err.Error(), "already a joat repository") || !strings.Contains(err.Error(), DirName) {
+		t.Errorf("unclear message: %v", err)
+	}
+}
+
+// Note: the cleanup branch in Init (RemoveAll after a failed sub-folder) is not tested;
+// forcing mkdir to fail inside a fresh directory is platform specific. Recorded as deferred.
+func TestInitLeavesExactlyTwoFolders(t *testing.T) {
+	project := t.TempDir()
+	root, err := Init(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(root)
+	if len(entries) != 2 {
+		t.Errorf("repository has %d entries, want 2 (objects, refs)", len(entries))
+	}
+}
+
+func TestInitConcurrentOnlyOneWins(t *testing.T) {
+	project := t.TempDir()
+	const n = 8
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = Init(project)
+		}()
+	}
+	wg.Wait()
+	wins := 0
+	for _, err := range errs {
+		if err == nil {
+			wins++
+		} else if !errors.Is(err, ErrAlreadyInitialised) {
+			t.Errorf("unexpected error: %v", err)
+		}
+	}
+	if wins != 1 {
+		t.Errorf("%d inits succeeded, want exactly 1", wins)
 	}
 }

@@ -28,17 +28,24 @@ var ErrNotRepo = errors.New("not a joat repository (run 'joat init' first)")
 func Init(project string) (string, error) {
 	root := filepath.Join(project, DirName)
 
-	_, err := os.Stat(root)
-	if err == nil {
-		return "", fmt.Errorf("%w: %s", ErrAlreadyInitialised, root)
-	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return "", err
-	}
-
 	// MkdirAll creates every missing directory on the way, and succeeds if one exists.
+	if err := os.MkdirAll(project, 0o755); err != nil {
+		return "", fmt.Errorf("create repository: %w", err)
+	}
+	// Mkdir (not MkdirAll) fails if root exists, so exactly one caller can claim it,
+	// even if two "joat init" processes race.
+	if err := os.Mkdir(root, 0o755); err != nil {
+		if errors.Is(err, os.ErrExist) {
+			if fi, serr := os.Stat(root); serr == nil && !fi.IsDir() {
+				return "", fmt.Errorf("%s exists and is not a directory", root)
+			}
+			return "", fmt.Errorf("%w: %s", ErrAlreadyInitialised, root)
+		}
+		return "", fmt.Errorf("create repository: %w", err)
+	}
 	for _, sub := range []string{"objects", "refs"} {
-		if err := os.MkdirAll(filepath.Join(root, sub), 0o755); err != nil {
+		if err := os.Mkdir(filepath.Join(root, sub), 0o755); err != nil {
+			os.RemoveAll(root) // we created root just now, so undo a half-built repository
 			return "", fmt.Errorf("create repository: %w", err)
 		}
 	}

@@ -118,3 +118,15 @@ func TestWriteAndCatNeedARepository(t *testing.T) {
 		t.Errorf("cat-file err = %v, want ErrNotRepo", err)
 	}
 }
+
+func TestInitRejectsBadArguments(t *testing.T) {
+	inTempDir(t)
+	for _, args := range [][]string{{"init", ""}, {"init", "--bare"}, {"init", "a", "b"}} {
+		if err := run(args, &bytes.Buffer{}); err == nil {
+			t.Errorf("run(%q) returned no error", args)
+		}
+	}
+	if _, err := os.Stat(repo.DirName); err == nil {
+		t.Error("a rejected init created a repository")
+	}
+}

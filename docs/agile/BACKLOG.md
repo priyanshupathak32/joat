@@ -7,7 +7,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-0 | Setup: install Go, `go mod init`, `git init`, first commit with `.gitignore` | S | Done (sprint 1) |
 | M001-L1 | Learn Git objects: blob, tree, commit, refs (hands-on in `git-lab`) | M | In progress (sprint 1) |
 | M001-L2 | Learn Go basics: Tour of Go Basics and Flow control, then first tested function (`hexid.Short`) | M | Planned (sprint 1) |
-| M001-A | As a dev I can run `joat init` to create a repository directory | M | Todo |
+| M001-A | As a dev I can run `joat init` to create a repository directory | M | Built, critic r1 (no blocker/major) + eval green (branch `story/M001-A-init`, stacked on M001-B); awaiting learner defend (note 03) |
 | M001-B | Content-addressed object store (SHA-256 blobs) | M | Built, critic + eval green (branch `story/M001-B-object-store`); awaiting learner defend (note 02) |
 | M001-C | File tracking and staging (index) | L | Todo |
 | M001-D | Trees and commits | L | Todo |

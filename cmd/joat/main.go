@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/store"
@@ -45,6 +46,9 @@ func initRepo(args []string, stdout io.Writer) error {
 	}
 	if len(args) == 1 {
 		dir = args[0]
+		if dir == "" || strings.HasPrefix(dir, "-") {
+			return fmt.Errorf("invalid directory %q\n%s", dir, usage)
+		}
 	}
 	root, err := repo.Init(dir)
 	if err != nil {
