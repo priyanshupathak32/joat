@@ -25,6 +25,10 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - Git import/export deferred, see ADR 0003.
 
 ## Session log (newest first, 5 lines max each)
+### 2026-12-16 (session 3, later)
+- M001-B and M001-A merged (PRs #1, #2). M001-C split into C1-C3; ADR 0006 (plain-text index) accepted.
+- M001-C1 built: `internal/index` (Set/Remove/Entries/Write/Read, strict validation). Critic r1 found a Windows `.joat` bypass (fixed); r2 no blocker/major.
+- Eval green (Docker, -race). Learning notes 02-04 have defend questions pending. Windows-native paths (rename, chmod) not run natively.
 ### 2026-12-16 (session 3)
 - Learner studies Go on own time; Claude now writes project code too (CLAUDE.md rule updated). ADR 0005: SHA-256, header+content, zlib, verbatim bytes.
 - M001-B built: `internal/store` (HashBlob/WriteBlob/ReadBlob), `joat hash-object`/`cat-file`, tests incl. CLI and concurrency. Critic r1 3 major fixed, r2 no blocker/major; 5 minors deferred (sprint file).
