@@ -33,3 +33,10 @@ Lesson 01 showed Git storing a file as `hash(header + content)` inside `objects/
 3. Why does `ReadBlob` verify the hash after reading, if the file name already is the hash?
 4. What does `%w` do in `fmt.Errorf`, and why does it matter for `errors.Is`?
 5. What does a table-driven test buy over five separate test functions?
+
+## Answer key (tutor-written 2026-12-16; learner studies, then restates in own words)
+1. The header (type + size) is hashed so a blob and another object type with identical bytes get different IDs, and truncation changes the ID.
+2. Writing straight to the final path can leave a half-written object after a crash; rename is atomic, and `Sync` before it puts the data on disk first.
+3. The path says what the file should contain, not that it does. Bit rot, partial writes or edits keep the name; re-hashing detects them.
+4. `%w` wraps the original error so `errors.Is` can still find it; `%v` only copies text.
+5. A new case is one line, each case runs and reports under its own name, and the check logic is written once.

@@ -36,3 +36,9 @@ Windows reserved names (`CON`, `NUL`) and case-only or Unicode-normalisation dup
 2. Why does `Read` re-validate everything instead of trusting `Write`?
 3. Why is `.joat.` (with a trailing dot) rejected as a path?
 4. What would break if `Set` were skipped and code wrote into `entries` directly? (Hint: lower-case field.)
+
+## Answer key (tutor-written 2026-12-16; learner studies, then restates in own words)
+1. Go map iteration order is random on purpose; sorting makes the written file deterministic and satisfies `Read`'s order check.
+2. The index file is outside input (hand-edited, truncated, cloned); `Write` only guards what this program writes.
+3. Windows drops trailing dots and spaces, so `.joat.` resolves to the `.joat` folder and would reach repository internals.
+4. Validation would be skipped, storing bad paths, modes or IDs; the private field plus `Set` enforces the rules.

@@ -24,3 +24,8 @@ Session 2026-12-16. Code written by Claude; this note explains it. Code: `intern
 1. What makes a name visible outside its package in Go?
 2. Why does `Init` treat "does not exist" as fine but other `Stat` errors as failures?
 3. Why did we stop `hash-object -w` from creating `.joat` by itself?
+
+## Answer key (tutor-written 2026-12-16; learner studies, then restates in own words)
+1. A capital first letter exports a name; lower-case names are private to the package.
+2. "Does not exist" is the normal state of a fresh project (information); other errors mean the state is unknown, so we stop. The final code claims the folder with `Mkdir` and handles "already exists", for the same reason and without a race.
+3. It would silently create a repository wherever the command ran (even inside another one) and hide a forgotten `init`.

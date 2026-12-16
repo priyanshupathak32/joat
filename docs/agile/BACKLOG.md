@@ -56,3 +56,4 @@ Source of scope: M001 in the master plan. Keep the backlog in sync when the plan
 | ID | Story | Size | Note |
 |----|-------|------|------|
 | FUT-1 | Git import/export in both directions with an old-to-new ID mapping | L | See ADR 0003 |
+| ARCH-1 | Architecture: decide which JoAT parts become separate services (Hub, CI, Deploy, Observe, Shield) and learn the microservice topics needed (service boundaries, APIs, messaging, deployment, observability) | L | Not before the local VCS works; write an ADR first, split into learning stories |
