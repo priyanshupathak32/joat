@@ -87,14 +87,24 @@ func TestWriteBlobLayoutAndDedupe(t *testing.T) {
 	}
 
 	// Writing again is a no-op: same ID, file untouched.
-	before, _ := os.Stat(path)
+	before, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.Mode().Perm()&0o222 != 0 {
+		t.Errorf("object is writable, mode %v", before.Mode())
+	}
 	id2, err := WriteBlob(repo, []byte("hello"))
 	if err != nil || id2 != id1 {
 		t.Fatalf("second write: id %s err %v", id2, err)
 	}
-	after, _ := os.Stat(path)
-	if !after.ModTime().Equal(before.ModTime()) {
-		t.Error("second write rewrote the object")
+	after, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A rewrite goes through a temp file + rename, which gives the path a new file identity.
+	if !os.SameFile(before, after) {
+		t.Error("second write replaced the object instead of doing nothing")
 	}
 
 	// No temp files left behind.
@@ -102,6 +112,27 @@ func TestWriteBlobLayoutAndDedupe(t *testing.T) {
 	if len(entries) != 1 {
 		t.Errorf("expected 1 file in object dir, got %d", len(entries))
 	}
+}
+
+// plant replaces the object at path with data (objects are read-only, so remove first).
+func plant(t *testing.T, path string, data []byte) {
+	t.Helper()
+	os.Remove(path)
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func zlibBytes(t *testing.T, raw []byte) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	zw.Write(raw)
+	zw.Close()
+	return buf.Bytes()
 }
 
 func TestReadBlobErrors(t *testing.T) {
@@ -128,7 +159,7 @@ func TestReadBlobErrors(t *testing.T) {
 	})
 
 	t.Run("not zlib", func(t *testing.T) {
-		os.WriteFile(path, []byte("garbage"), 0o644)
+		plant(t, path, []byte("garbage"))
 		if _, err := ReadBlob(repo, id); !errors.Is(err, ErrCorrupt) {
 			t.Errorf("err = %v, want ErrCorrupt", err)
 		}
@@ -137,24 +168,24 @@ func TestReadBlobErrors(t *testing.T) {
 	t.Run("hash matches but header lies about size", func(t *testing.T) {
 		raw := []byte("blob 9\x00hello")
 		badID := hashBytes(raw)
-		var buf bytes.Buffer
-		zw := zlib.NewWriter(&buf)
-		zw.Write(raw)
-		zw.Close()
-		badPath := filepath.Join(repo, "objects", badID[:2], badID[2:])
-		os.MkdirAll(filepath.Dir(badPath), 0o755)
-		os.WriteFile(badPath, buf.Bytes(), 0o644)
+		plant(t, filepath.Join(repo, "objects", badID[:2], badID[2:]), zlibBytes(t, raw))
 		if _, err := ReadBlob(repo, badID); !errors.Is(err, ErrCorrupt) {
 			t.Errorf("err = %v, want ErrCorrupt", err)
 		}
 	})
 
+	t.Run("non-canonical size is rejected", func(t *testing.T) {
+		for _, raw := range []string{"blob 05\x00hello", "blob +5\x00hello"} {
+			badID := hashBytes([]byte(raw))
+			plant(t, filepath.Join(repo, "objects", badID[:2], badID[2:]), zlibBytes(t, []byte(raw)))
+			if _, err := ReadBlob(repo, badID); !errors.Is(err, ErrCorrupt) {
+				t.Errorf("%q: err = %v, want ErrCorrupt", raw, err)
+			}
+		}
+	})
+
 	t.Run("valid zlib but wrong content for the id", func(t *testing.T) {
-		var buf bytes.Buffer
-		zw := zlib.NewWriter(&buf)
-		zw.Write([]byte("blob 5\x00HELLO"))
-		zw.Close()
-		os.WriteFile(path, buf.Bytes(), 0o644)
+		plant(t, path, zlibBytes(t, []byte("blob 5\x00HELLO")))
 		if _, err := ReadBlob(repo, id); !errors.Is(err, ErrCorrupt) {
 			t.Errorf("err = %v, want ErrCorrupt", err)
 		}

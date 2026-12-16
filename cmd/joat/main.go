@@ -3,6 +3,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/priyanshupathak32/joat/internal/store"
@@ -16,27 +17,27 @@ const usage = `usage:
 const repoDir = ".joat"
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
+	if err := run(os.Args[1:], os.Stdout); err != nil {
 		fmt.Fprintln(os.Stderr, "joat:", err)
 		os.Exit(1)
 	}
 }
 
-func run(args []string) error {
+func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return fmt.Errorf("%s", usage)
 	}
 	switch args[0] {
 	case "hash-object":
-		return hashObject(args[1:])
+		return hashObject(args[1:], stdout)
 	case "cat-file":
-		return catFile(args[1:])
+		return catFile(args[1:], stdout)
 	default:
 		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
 	}
 }
 
-func hashObject(args []string) error {
+func hashObject(args []string, stdout io.Writer) error {
 	write := false
 	if len(args) > 0 && args[0] == "-w" {
 		write = true
@@ -50,18 +51,18 @@ func hashObject(args []string) error {
 		return err
 	}
 	if !write {
-		fmt.Println(store.HashBlob(content))
+		fmt.Fprintln(stdout, store.HashBlob(content))
 		return nil
 	}
 	id, err := store.WriteBlob(repoDir, content)
 	if err != nil {
 		return err
 	}
-	fmt.Println(id)
+	fmt.Fprintln(stdout, id)
 	return nil
 }
 
-func catFile(args []string) error {
+func catFile(args []string, stdout io.Writer) error {
 	if len(args) != 1 {
 		return fmt.Errorf("%s", usage)
 	}
@@ -69,6 +70,6 @@ func catFile(args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = os.Stdout.Write(content)
+	_, err = stdout.Write(content)
 	return err
 }

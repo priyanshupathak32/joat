@@ -101,14 +101,27 @@ func WriteBlob(repo string, content []byte) (string, error) {
 	}
 	tmpName := tmp.Name()
 	_, werr := tmp.Write(buf.Bytes())
+	// Sync forces the data to disk before the rename, so a power loss cannot
+	// leave an empty or truncated object at the final path.
+	serr := tmp.Sync()
 	cerr := tmp.Close()
-	if werr != nil || cerr != nil {
+	if werr != nil || serr != nil || cerr != nil {
 		os.Remove(tmpName)
-		return "", errors.Join(werr, cerr)
+		return "", fmt.Errorf("write object %s: %w", id, errors.Join(werr, serr, cerr))
+	}
+	// Objects are immutable: make them read-only like Git does.
+	if err := os.Chmod(tmpName, 0o444); err != nil {
+		os.Remove(tmpName)
+		return "", fmt.Errorf("write object %s: %w", id, err)
 	}
 	if err := os.Rename(tmpName, path); err != nil {
 		os.Remove(tmpName)
-		return "", err
+		// On Windows the rename fails if a concurrent writer or reader holds the
+		// target; the object being there is all we wanted.
+		if _, serr := os.Stat(path); serr == nil {
+			return id, nil
+		}
+		return "", fmt.Errorf("write object %s: %w", id, err)
 	}
 	return id, nil
 }
@@ -130,12 +143,12 @@ func ReadBlob(repo, id string) ([]byte, error) {
 
 	zr, err := zlib.NewReader(f)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", ErrCorrupt, id, err)
+		return nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
 	}
 	defer zr.Close()
 	raw, err := io.ReadAll(zr)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %v", ErrCorrupt, id, err)
+		return nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
 	}
 
 	if hashBytes(raw) != id {
@@ -147,7 +160,8 @@ func ReadBlob(repo, id string) ([]byte, error) {
 	}
 	sizeStr, found := bytes.CutPrefix(header, []byte("blob "))
 	size, convErr := strconv.Atoi(string(sizeStr))
-	if !found || convErr != nil || size != len(content) {
+	// Require the canonical decimal form, so "blob 05" or "blob +5" cannot be a second ID for the same content.
+	if !found || convErr != nil || size != len(content) || strconv.Itoa(size) != string(sizeStr) {
 		return nil, fmt.Errorf("%w: %s: bad header %q", ErrCorrupt, id, header)
 	}
 	return content, nil
