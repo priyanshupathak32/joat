@@ -14,6 +14,10 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-C3 | `joat ls-files` and `joat status` (staged, modified, deleted, untracked) | M | Todo |
 | M001-D | Trees and commits | L | Todo |
 | M001-E | History (`joat log`) | M | Todo |
+| M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Todo (end of sprint 1) |
+| M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
+| M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Planned (sprint 2) |
+| M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff); write its ADR and acceptance criteria | S | After M001 |
 
 Source of scope: M001 in the master plan. Keep the backlog in sync when the plan changes.
 

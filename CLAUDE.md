@@ -14,8 +14,11 @@ Every session starts with an empty context. Continuity lives in files, not in ch
 4. Update `README.md` (status table, setup, requirements) whenever what a visitor sees changes. It is public: no private plan text, no secrets, no claims beyond what is verified.
 5. Commit on a branch per story with a message naming the story ID.
 
+## Sprint end: study guide (ADR 0010)
+At the end of every sprint (and after a significant milestone) write `notes/study-guides/sprint-N.md`: the single source of truth for the project as of that sprint, for a reader who knows nothing. It must stand alone (short recap of earlier sprints, then the new material) and cover: project state, architecture, tech stack and why, a code tour per package, every decision with the alternatives not chosen, weaknesses and deferred work, a cumulative glossary, self-check questions with answers and exercises, commands to verify claims, and what comes next. Check facts against the code and the last eval; name the commit described; mark anything unverified. The sprint is not done until the learner has read it.
+
 ## Rules
-- Free-only tools. Go backend/CLI, TypeScript frontend. No paid APIs.
+- Free-only tools. Go backend/CLI (the default), TypeScript frontend, Rust only where it is the best tool and justified by its own ADR (ADR 0009). No paid APIs.
 - Claude may write project Go code, tooling, scripts and docs. The learner studies Go on their own time and writes some code themselves (e.g. M001-L2 `hexid`). For learner-authored code, the fix step gives hints and review, not a full rewrite, unless asked. Explain non-obvious Go in code Claude writes so the learner can follow and defend it.
 - Never commit secrets. No git stash, no `gh pr merge` (denied in user settings). No AI attribution lines in commits or PRs (user rule).
 - Do not claim a maturity level (Functional / Production-minded / Scale-tested) that has not been verified.

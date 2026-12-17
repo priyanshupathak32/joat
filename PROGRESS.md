@@ -12,7 +12,7 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - Repo, public GitHub repo, MIT license, README, CI, critic/fix/eval harness, Docker-on-demand eval.
 - M001-B object store (PR #1), M001-A `joat init` (PR #2), M001-C1 index package (PR #4): each merged with eval green and critic r2 free of blockers/majors; minors deferred in the sprint log.
 - M001-C2 `joat add`: built, eval green, critic r2 fixed (not merged).
-- ADRs 0001-0008 (0005 blob format, 0006 index format, 0007 private notes, 0008 `add` rules).
+- ADRs 0001-0010 (0005 blob format, 0006 index format, 0007 private notes, 0008 `add` rules, 0009 Rust where optimal, 0010 sprint study guide).
 - Not verified: anything the learner can "defend". No learning topic is marked verified; Windows-native behaviour (rename, chmod, junctions, file identity) has never run natively (tests run on Linux only).
 
 ## Blockers
@@ -27,6 +27,9 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - ARCH-1 (microservice boundaries, icebox): decide only after the local VCS works (modular monolith first).
 
 ## Session log (newest first, 5 lines max each)
+### 2026-12-17 (session 4)
+- Plan change: Rust only where optimal, each component its own ADR (0009; Rust learning starts sprint 2, backlog M002-R1..R3). Sprint-end study guide, a standalone document per sprint (0010; M001-G1 due end of sprint 1).
+- Pushed `story/M001-C2-add` and opened its PR (docs-only changes on top; eval skipped, no code changed).
 ### 2026-12-16 (session 3)
 - Learner studies Go on own time; Claude now writes project code (CLAUDE.md updated). ADR 0005 and 0006 decided with the learner; 0007 (private notes) and 0008 (`add` rules) recorded.
 - Built and merged M001-B, M001-A, M001-C1; built M001-C2 (unpushed). Critic found a Windows `.joat` bypass (C1) and a Windows junction bypass (C2), both fixed.

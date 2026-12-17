@@ -22,7 +22,7 @@ Git interoperability (import and export in both directions) is not in the first 
 Free tools only, local-first, correctness before optimisation, tests for failure paths, security as a design requirement, and every meaningful decision written down.
 
 ## Working on it
-- **Language:** Go (backend and CLI), TypeScript (later frontend).
+- **Language:** Go (backend and CLI), TypeScript (later frontend). Rust is planned only for components where it is the best fit (see ADR 0009); none exists yet.
 - **Process:** one-week agile sprints, roadmap in [`docs/agile/BACKLOG.md`](docs/agile/BACKLOG.md). Current state is in [`PROGRESS.md`](PROGRESS.md); decisions are in [`docs/decisions/`](docs/decisions/).
 - **Quality gate:** every story goes through critic -> fix -> eval. Run the eval locally with `powershell -File scripts/eval.ps1` (gofmt, vet, build, tests). On Windows machines that block freshly built executables, tests run in a Docker Go container that the script starts and stops itself. CI runs the same checks on every push.
 
