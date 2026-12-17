@@ -3,7 +3,7 @@ name: joat-loop
 description: Run the JoAT critic->fix->eval harness on the current story or diff. Use when a story is implemented and needs review, or when the user says "run the loop", "critic", or "eval".
 ---
 
-Inputs: the story file in `docs/agile/` (acceptance criteria) and the current diff (`git diff`, or the files named by the user if not yet a git repo).
+Inputs: the story entry in `docs/agile/BACKLOG.md` or the sprint file in `notes/sprints/` (acceptance criteria) and the current diff (`git diff`, or the files named by the user if not yet a git repo).
 
 Loop, max 3 rounds:
 1. **Critic**: spawn the `joat-critic` agent with the story's acceptance criteria and the changed files. Do not give it your own verdict.

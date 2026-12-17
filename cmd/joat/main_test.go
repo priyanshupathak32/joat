@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
 )
 
@@ -128,5 +129,49 @@ func TestInitRejectsBadArguments(t *testing.T) {
 	}
 	if _, err := os.Stat(repo.DirName); err == nil {
 		t.Error("a rejected init created a repository")
+	}
+}
+
+func TestAddStagesFilesAndReportsCounts(t *testing.T) {
+	inTempDir(t)
+	if err := run([]string{"init"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run([]string{"add", "hello.txt"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "staged 1 new, 0 modified, 0 unchanged" {
+		t.Errorf("output = %q", got)
+	}
+	ix, err := index.Read(repo.DirName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := ix.Get("hello.txt"); !ok || e.ID != helloID {
+		t.Errorf("index entry = %+v, ok=%v, want id %s", e, ok, helloID)
+	}
+
+	out.Reset()
+	if err := run([]string{"add", "hello.txt"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.TrimSpace(out.String()); got != "staged 0 new, 0 modified, 1 unchanged" {
+		t.Errorf("second add output = %q", got)
+	}
+}
+
+func TestAddErrors(t *testing.T) {
+	inTempDir(t)
+	if err := run([]string{"add", "hello.txt"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("add outside a repository: err = %v, want ErrNotRepo", err)
+	}
+	if err := run([]string{"init"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"add"}, {"add", "missing.txt"}, {"add", ".joat"}} {
+		if err := run(args, &bytes.Buffer{}); err == nil {
+			t.Errorf("run(%q) returned no error", args)
+		}
 	}
 }

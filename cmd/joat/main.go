@@ -8,11 +8,13 @@ import (
 	"strings"
 
 	"github.com/priyanshupathak32/joat/internal/repo"
+	"github.com/priyanshupathak32/joat/internal/stage"
 	"github.com/priyanshupathak32/joat/internal/store"
 )
 
 const usage = `usage:
   joat init [dir]                create a repository in dir (default: current directory)
+  joat add <path>...             stage files and folders (run from the repository root)
   joat hash-object [-w] <file>   print the object ID of a file; -w also stores it in the repository
   joat cat-file <id>             print the content of a stored object`
 
@@ -30,6 +32,8 @@ func run(args []string, stdout io.Writer) error {
 	switch args[0] {
 	case "init":
 		return initRepo(args[1:], stdout)
+	case "add":
+		return add(args[1:], stdout)
 	case "hash-object":
 		return hashObject(args[1:], stdout)
 	case "cat-file":
@@ -55,6 +59,19 @@ func initRepo(args []string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "Initialised empty joat repository in %s\n", root)
+	return nil
+}
+
+func add(args []string, stdout io.Writer) error {
+	res, err := stage.Add(".", args)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "staged %d new, %d modified, %d unchanged", res.New, res.Modified, res.Unchanged)
+	if res.Replaced > 0 {
+		fmt.Fprintf(stdout, ", %d replaced (file/folder change)", res.Replaced)
+	}
+	fmt.Fprintln(stdout)
 	return nil
 }
 

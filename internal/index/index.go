@@ -53,7 +53,7 @@ func New() *Index {
 const maxPathLen = 4096
 
 // ValidatePath reports whether p is an acceptable staged path: relative, forward
-// slashes, no empty, "." or ".." parts, not inside the repository directory, and
+// slashes, no empty, "." or ".." parts, not inside a repository directory (at any depth), and
 // no characters that break the line-based format or that Windows treats specially
 // (a colon names a drive or an NTFS data stream; Windows silently drops trailing
 // dots and spaces, so ".joat." would resolve to ".joat").
@@ -79,15 +79,20 @@ func ValidatePath(p string) error {
 			return fmt.Errorf("path %q has a part ending in a dot or space", p)
 		}
 	}
-	// EqualFold: on Windows and macOS ".JOAT" is the same folder as ".joat".
-	if strings.EqualFold(parts[0], repo.DirName) {
-		return fmt.Errorf("path %q is inside %s", p, repo.DirName)
+	// EqualFold: on Windows and macOS ".JOAT" is the same folder as ".joat". Any depth is
+	// refused, so a nested repository's internals can never be staged either.
+	for _, part := range parts {
+		if strings.EqualFold(part, repo.DirName) {
+			return fmt.Errorf("path %q is inside %s", p, repo.DirName)
+		}
 	}
 	// "JOAT~1" is how NTFS can abbreviate ".joat" (8.3 short name). Only "joat~<digits>"
 	// is blocked, so names like "joat~notes.txt" stay legal. Git's fix for this class
 	// (CVE-2019-1353) also covers hashed short names, which this does not.
-	if isShortNameOfRepoDir(parts[0]) {
-		return fmt.Errorf("path %q looks like the short (8.3) name of %s", p, repo.DirName)
+	for _, part := range parts {
+		if isShortNameOfRepoDir(part) {
+			return fmt.Errorf("path %q looks like the short (8.3) name of %s", p, repo.DirName)
+		}
 	}
 	return nil
 }

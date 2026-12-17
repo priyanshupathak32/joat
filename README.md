@@ -2,14 +2,14 @@
 
 An integrated developer platform built from scratch in Go, as a two-year, free-first learning project: build the infrastructure that builds, ships and operates software.
 
-> **Status:** early. The first VCS pieces work from the command line: `joat init`, `joat hash-object [-w]` and `joat cat-file` (blobs only; no staging, commits or history yet).
+> **Status:** early. The first VCS pieces work from the command line: `joat init`, `joat add`, `joat hash-object [-w]` and `joat cat-file` (staging works; no commits or history yet).
 
 ## Goal
 Learn backend, systems and infrastructure engineering by building the interesting parts of a developer platform, and integrate mature tools where rebuilding them teaches little.
 
 | Subsystem | Purpose | Status |
 |-----------|---------|--------|
-| JoAT VCS | Local version-control engine (content-addressed objects, index, commits, history) | In progress: repository init and blob object store (SHA-256) |
+| JoAT VCS | Local version-control engine (content-addressed objects, index, commits, history) | In progress: repository init, blob object store (SHA-256), staging index and `joat add` |
 | JoAT Hub | Remote repositories and collaboration | Planned |
 | JoAT CI | Workflows, runners, builds and tests | Planned |
 | JoAT Deploy | Container-based deployment | Planned |
@@ -22,8 +22,8 @@ Git interoperability (import and export in both directions) is not in the first 
 Free tools only, local-first, correctness before optimisation, tests for failure paths, security as a design requirement, and every meaningful decision written down.
 
 ## Working on it
-- **Language:** Go (backend and CLI), TypeScript (later frontend).
-- **Process:** one-week agile sprints, tracked in [`docs/agile/`](docs/agile/). Current state is in [`PROGRESS.md`](PROGRESS.md); decisions are in [`docs/decisions/`](docs/decisions/).
+- **Language:** Go (backend and CLI), TypeScript (later frontend). Rust is planned only for components where it is the best fit (see ADR 0009); none exists yet.
+- **Process:** one-week agile sprints, roadmap in [`docs/agile/BACKLOG.md`](docs/agile/BACKLOG.md). Current state is in [`PROGRESS.md`](PROGRESS.md); decisions are in [`docs/decisions/`](docs/decisions/).
 - **Quality gate:** every story goes through critic -> fix -> eval. Run the eval locally with `powershell -File scripts/eval.ps1` (gofmt, vet, build, tests). On Windows machines that block freshly built executables, tests run in a Docker Go container that the script starts and stops itself. CI runs the same checks on every push.
 
 ## Requirements

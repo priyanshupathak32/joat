@@ -9,11 +9,15 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-L2 | Learn Go basics: Tour of Go Basics and Flow control, then first tested function (`hexid.Short`) | M | Planned (sprint 1) |
 | M001-A | As a dev I can run `joat init` to create a repository directory | M | Merged (PR #2); awaiting learner defend (note 03) |
 | M001-B | Content-addressed object store (SHA-256 blobs) | M | Merged (PR #1); awaiting learner defend (note 02) |
-| M001-C1 | Index package: read, write and update the staging file | M | Built, critic r2 (no blocker/major) + eval green (branch `story/M001-C1-index`); awaiting learner defend (note 04) |
-| M001-C2 | `joat add <path>...` stages files and folders | M | Todo |
+| M001-C1 | Index package: read, write and update the staging file | M | Merged (PR #4); awaiting learner defend |
+| M001-C2 | `joat add <path>...` stages files and folders | M | Built, critic r2 + eval green (branch `story/M001-C2-add`, not pushed); awaiting push and defend |
 | M001-C3 | `joat ls-files` and `joat status` (staged, modified, deleted, untracked) | M | Todo |
 | M001-D | Trees and commits | L | Todo |
 | M001-E | History (`joat log`) | M | Todo |
+| M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Todo (end of sprint 1) |
+| M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
+| M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Planned (sprint 2) |
+| M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff); write its ADR and acceptance criteria | S | After M001 |
 
 Source of scope: M001 in the master plan. Keep the backlog in sync when the plan changes.
 
