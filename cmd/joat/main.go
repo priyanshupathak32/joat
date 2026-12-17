@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
@@ -26,7 +27,7 @@ const usage = `usage:
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, "joat:", err)
+		fmt.Fprintln(os.Stderr, "joat:", sanitize(err.Error()))
 		os.Exit(1)
 	}
 }
@@ -85,15 +86,43 @@ func add(args []string, stdout io.Writer) error {
 	return nil
 }
 
-// display returns p ready to print. A name containing a control character (for example
-// an ESC byte, which can move the cursor and overwrite earlier lines in a terminal) is
-// shown in Go quoted form ("a\x1b[2Kb") so a file name cannot rewrite the output.
-// Normal names, including spaces and non-ASCII letters, are printed as they are.
+// unsafeRune reports characters that can change what a terminal shows: control
+// characters (an ESC byte can move the cursor and overwrite earlier lines) and Unicode
+// format characters (such as the right-to-left override U+202E, which reverses text).
+func unsafeRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+}
+
+// display returns a file name ready to print. A name with an unsafe character or invalid
+// UTF-8 is shown in Go quoted form ("a\x1b[2Kb") so a file name cannot rewrite the
+// output. Normal names, including spaces and non-ASCII letters, are printed as they are.
 func display(p string) string {
-	if strings.ContainsFunc(p, unicode.IsControl) {
-		return strconv.Quote(p)
+	if !utf8.ValidString(p) || strings.ContainsFunc(p, unsafeRune) {
+		return strconv.QuoteToGraphic(p)
 	}
 	return p
+}
+
+// sanitize makes an error message safe to print: it keeps newlines and tabs (usage text
+// has them) and replaces every other unsafe character, and every invalid UTF-8 byte,
+// with an escape such as \x1b. Error messages can contain file names.
+func sanitize(s string) string {
+	var sb strings.Builder
+	for i := 0; i < len(s); {
+		r, size := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&sb, "\\x%02x", s[i])
+		case r == '\n' || r == '\t' || !unsafeRune(r):
+			sb.WriteRune(r)
+		case r < 0x10000:
+			fmt.Fprintf(&sb, "\\u%04x", r)
+		default:
+			fmt.Fprintf(&sb, "\\U%08x", r)
+		}
+		i += size
+	}
+	return sb.String()
 }
 
 func lsFiles(args []string, stdout io.Writer) error {

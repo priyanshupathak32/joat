@@ -168,20 +168,23 @@ func TestFolderReplacedByFileAndFileByFolder(t *testing.T) {
 }
 
 func TestStatusDoesNotChangeAnything(t *testing.T) {
-	project, repoDir := newProject(t)
+	project, _ := newProject(t)
 	write(t, project, "a.txt", "1")
 	add(t, project, ".")
 	write(t, project, "a.txt", "2")
 	write(t, project, "u.txt", "3")
-	// Move every timestamp into the past: a status that rewrote the index or an object
-	// (even with identical bytes) would bring its mtime back to now.
+	// Move every timestamp (working files, folders, index, objects) into the past: a status
+	// that rewrote anything, even with identical bytes, would bring its mtime back to now.
 	past := time.Now().Add(-time.Hour)
-	filepath.WalkDir(repoDir, func(p string, d os.DirEntry, err error) error {
-		if err == nil {
-			os.Chtimes(p, past, past)
+	err := filepath.WalkDir(project, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
-		return nil
+		return os.Chtimes(p, past, past)
 	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	before := snapshot(t, project)
 	compute(t, project)
 	compute(t, project)

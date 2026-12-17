@@ -47,11 +47,8 @@ func Compute(project string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	// If the project folder is itself a link (cd into a symlink or junction), WalkDir would
-	// see "not a folder" and scan nothing. The user chose this folder, so resolve it once;
-	// everything below it is still never followed.
-	if root, err = filepath.EvalSymlinks(root); err != nil {
-		return res, fmt.Errorf("resolve %s: %w", project, err)
+	if root, err = resolveRoot(root); err != nil {
+		return res, err
 	}
 	files, others, skipped, err := scan(root)
 	if err != nil {
@@ -70,7 +67,7 @@ func Compute(project string) (Result, error) {
 				continue
 			}
 			if err != nil && !errors.Is(err, errSwapped) {
-				return res, fmt.Errorf("read %s: %w", e.Path, err)
+				return res, fmt.Errorf("read %q: %w", e.Path, err)
 			}
 			if err != nil || id != e.ID { // swapped for another file or link since the scan, or changed
 				res.Modified = append(res.Modified, e.Path)
@@ -101,9 +98,34 @@ func Compute(project string) (Result, error) {
 	return res, nil
 }
 
+// resolveRoot makes sure the scan starts in a real folder. WalkDir does not enter a
+// link, so a project folder that is itself a symlink (the user cd'd into one) would scan
+// as empty and every staged file would look deleted. A symlink is resolved once, since
+// the user chose that folder; below it nothing is ever followed. A Windows junction (Go
+// reports it as ModeIrregular, and EvalSymlinks does not resolve it) is refused with a
+// clear message instead of giving a wrong answer. Links in the folders above the project
+// are left to the operating system, as they always were.
+func resolveRoot(root string) (string, error) {
+	fi, err := os.Lstat(root)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case fi.Mode()&fs.ModeSymlink != 0:
+		resolved, err := filepath.EvalSymlinks(root)
+		if err != nil {
+			return "", fmt.Errorf("resolve project folder %q: %w", root, err)
+		}
+		return resolved, nil
+	case isLinkOrSpecial(fi.Mode()):
+		return "", fmt.Errorf("project folder %q is a junction or other reparse point; run joat from its real path", root)
+	}
+	return root, nil
+}
+
 // scan walks the working folder without following links. It returns the plain files
-// (slash path -> OS path), the paths of links and special files, and a count of plain
-// files whose names "joat add" would refuse.
+// (slash path -> file and its identity), the paths of links and special files, and a
+// count of plain files whose names "joat add" would refuse.
 func scan(root string) (files map[string]candidate, others map[string]bool, skipped int, err error) {
 	files = make(map[string]candidate)
 	others = make(map[string]bool)
@@ -142,9 +164,19 @@ func scan(root string) (files map[string]candidate, others map[string]bool, skip
 			skipped++
 			return nil
 		}
-		info, err := d.Info()
+		// Lstat(p), not d.Info(): on some Windows volumes (FAT, exFAT, network shares) the
+		// entry from a folder listing has no file identity, which would make every file
+		// look swapped. A file that vanished since it was listed is simply not there.
+		info, err := os.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
 		if err != nil {
 			return err
+		}
+		if !info.Mode().IsRegular() { // replaced by a link or folder since it was listed
+			others[slash] = true
+			return nil
 		}
 		files[slash] = candidate{osPath: p, info: pin(info)}
 		return nil

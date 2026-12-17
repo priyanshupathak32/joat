@@ -10,8 +10,10 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-A | As a dev I can run `joat init` to create a repository directory | M | Merged (PR #2); awaiting learner defend (note 03) |
 | M001-B | Content-addressed object store (SHA-256 blobs) | M | Merged (PR #1); awaiting learner defend (note 02) |
 | M001-C1 | Index package: read, write and update the staging file | M | Merged (PR #4); awaiting learner defend |
-| M001-C2 | `joat add <path>...` stages files and folders | M | Built, critic r2 + eval green (branch `story/M001-C2-add`, not pushed); awaiting push and defend |
-| M001-C3 | `joat ls-files` and `joat status` (staged, modified, deleted, untracked) | M | Todo |
+| M001-C2 | `joat add <path>...` stages files and folders | M | Merged (PR #5); awaiting learner defend |
+| M001-C3 | `joat ls-files` and `joat status` (staged, modified, deleted, untracked) | M | Built on branch `story/M001-C3-status` (ADR 0011); critic r2 pending |
+| M001-F2 | Support a project folder reached through a symlink or junction in `add` (including absolute path arguments through the link); today `add` refuses and `status` handles only symlinks | S | Todo (needs a native Windows test run) |
+| M001-F1 | Fix: `add` stores the path in the case typed on Windows/macOS; canonicalise to the on-disk case (see ADR 0011 known gaps) | S | Todo (needs a native Windows test run) |
 | M001-D | Trees and commits | L | Todo |
 | M001-E | History (`joat log`) | M | Todo |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Todo (end of sprint 1) |

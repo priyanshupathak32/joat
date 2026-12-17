@@ -266,6 +266,42 @@ func TestDisplayQuotesControlCharactersOnly(t *testing.T) {
 	}
 }
 
+// The tricky characters are built from code points, never typed into this file, so the
+// source itself contains no invisible or direction-changing characters.
+var (
+	bidiOverride = string(rune(0x202e)) // right-to-left override
+	zeroWidth    = string(rune(0x200b)) // zero width space
+	esc          = string(rune(0x1b))
+)
+
+func TestDisplayQuotesBidiAndInvalidUTF8(t *testing.T) {
+	for _, in := range []string{"evil" + bidiOverride + "txt.exe", "bad\x9bbyte", "zero" + zeroWidth + "width"} {
+		got := display(in)
+		if got == in || !strings.HasPrefix(got, `"`) {
+			t.Errorf("display(%q) = %s, want it quoted", in, got)
+		}
+		if strings.ContainsAny(got, bidiOverride+"\x9b"+zeroWidth) {
+			t.Errorf("display(%q) = %q still contains the raw character", in, got)
+		}
+	}
+}
+
+func TestSanitizeErrorMessages(t *testing.T) {
+	const usageLike = "read \"a.txt\": no such file\nusage:\n\tjoat init"
+	tests := []struct{ in, want string }{
+		{usageLike, usageLike},
+		{"open x" + esc + "[2Ky: denied", `open x\u001b[2Ky: denied`},
+		{"open a" + bidiOverride + "b", `open a\u202eb`},
+		{"open a\x9bb", `open a\x9bb`},
+		{"\u00fcn\u00ef with space", "\u00fcn\u00ef with space"},
+	}
+	for _, tt := range tests {
+		if got := sanitize(tt.in); got != tt.want {
+			t.Errorf("sanitize(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
 func TestStatusOfAnEmptyRepository(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := run([]string{"init"}, &bytes.Buffer{}); err != nil {

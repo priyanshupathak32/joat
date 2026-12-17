@@ -438,24 +438,21 @@ func TestReadCheckedDetectsSwap(t *testing.T) {
 	}
 }
 
-// If the project folder is itself a symlink, add must still stage the files in it,
-// not silently stage nothing.
-func TestAddThroughASymlinkedProjectFolder(t *testing.T) {
+// If the project folder is itself a symlink, add refuses (loudly) and stages nothing:
+// it must never silently stage an empty set. Supporting a linked project folder is a
+// separate, deferred story.
+func TestAddThroughASymlinkedProjectFolderFailsLoudly(t *testing.T) {
 	project, repoDir := newProject(t)
 	write(t, project, "a.txt", "1")
 	link := filepath.Join(t.TempDir(), "proj")
 	if err := os.Symlink(project, link); err != nil {
 		t.Skipf("cannot create symlinks here: %v", err)
 	}
-	res, err := Add(link, []string{"."})
-	if err != nil {
-		t.Fatal(err)
+	if _, err := Add(link, []string{"."}); err == nil {
+		t.Error("add through a symlinked project folder returned no error")
 	}
-	if res.New != 1 {
-		t.Errorf("result = %+v, want 1 new", res)
-	}
-	if got := staged(t, repoDir); len(got) != 1 {
-		t.Errorf("index = %v, want a.txt", got)
+	if got := staged(t, repoDir); len(got) != 0 {
+		t.Errorf("index = %v, want empty", got)
 	}
 }
 
