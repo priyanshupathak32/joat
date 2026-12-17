@@ -247,9 +247,17 @@ func collect(root, arg string, seen map[string]candidate) error {
 		if err := index.ValidatePath(slash); err != nil {
 			return fmt.Errorf("cannot stage %s: %w", slash, err)
 		}
-		info, err := d.Info()
+		// Lstat(p), not d.Info(): on some Windows volumes (FAT, exFAT, network shares) the
+		// entry from a folder listing has no file identity, which would make readChecked
+		// reject every file as swapped.
+		info, err := os.Lstat(p)
 		if err != nil {
 			return err
+		}
+		// If the identity cannot be loaded now, Windows would retry later against whatever is at
+		// the path then, and readChecked would compare that with itself. Refuse instead.
+		if !os.SameFile(info, info) {
+			return fmt.Errorf("cannot identify %s (it changed or is locked); try again", slash)
 		}
 		seen[slash] = candidate{osPath: p, info: pin(info)}
 		return nil
