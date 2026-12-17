@@ -4,7 +4,10 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -438,21 +441,371 @@ func TestReadCheckedDetectsSwap(t *testing.T) {
 	}
 }
 
-// If the project folder is itself a symlink, add refuses (loudly) and stages nothing:
-// it must never silently stage an empty set. Supporting a linked project folder is a
-// separate, deferred story.
-func TestAddThroughASymlinkedProjectFolderFailsLoudly(t *testing.T) {
-	project, repoDir := newProject(t)
-	write(t, project, "a.txt", "1")
+// A project folder reached through a symlink (the user cd'd into one) must work for
+// every way of naming a file: ".", a relative path, an absolute path through the link and
+// an absolute path to the real folder. None may silently stage nothing or be refused as
+// "outside".
+func TestAddThroughASymlinkedProjectFolder(t *testing.T) {
+	cases := []struct {
+		name string
+		// args builds the arguments from the link path and the real project path.
+		args func(link, project string) []string
+		want []string // the only paths that may end up staged
+	}{
+		{"dot", func(l, p string) []string { return []string{"."} }, []string{"a.txt", "c.txt", "d/b.txt"}},
+		{"relative file", func(l, p string) []string { return []string{"a.txt"} }, []string{"a.txt"}},
+		{"relative folder", func(l, p string) []string { return []string{"d"} }, []string{"d/b.txt"}},
+		{"absolute via link", func(l, p string) []string { return []string{filepath.Join(l, "c.txt")} }, []string{"c.txt"}},
+		{"absolute real", func(l, p string) []string { return []string{filepath.Join(p, "d", "b.txt")} }, []string{"d/b.txt"}},
+		{"the project folder itself by its real path", func(l, p string) []string { return []string{p} }, []string{"a.txt", "c.txt", "d/b.txt"}},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			project, repoDir := newProject(t)
+			write(t, project, "a.txt", "1")
+			write(t, project, "d/b.txt", "2")
+			write(t, project, "c.txt", "3")
+			link := filepath.Join(t.TempDir(), "proj")
+			if err := os.Symlink(project, link); err != nil {
+				t.Skipf("cannot create symlinks here: %v", err)
+			}
+			if _, err := Add(link, tt.args(link, project)); err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for p := range staged(t, repoDir) {
+				got = append(got, p)
+			}
+			slices.Sort(got)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("staged %v, want exactly %v", got, tt.want)
+			}
+		})
+	}
+	// A path outside the project is still refused, also when the project is reached through a link.
+	project, _ := newProject(t)
 	link := filepath.Join(t.TempDir(), "proj")
 	if err := os.Symlink(project, link); err != nil {
 		t.Skipf("cannot create symlinks here: %v", err)
 	}
-	if _, err := Add(link, []string{"."}); err == nil {
-		t.Error("add through a symlinked project folder returned no error")
+	if _, err := Add(link, []string{filepath.Join(t.TempDir(), "x.txt")}); err == nil || !strings.Contains(err.Error(), "outside the repository") {
+		t.Errorf("outside path: err = %v, want 'outside the repository'", err)
+	}
+}
+
+// An absolute argument may spell the project folder differently from the path joat was
+// given: here through a symlink in a folder above the project (the situation of macOS
+// /var -> /private/var and of Windows short names such as RUNNER~1).
+func TestAddAbsolutePathThroughALinkAboveTheProject(t *testing.T) {
+	parent := t.TempDir()
+	project := filepath.Join(parent, "real", "proj")
+	if _, err := repo.Init(project); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "a.txt", "1")
+	if err := os.Symlink(filepath.Join(parent, "real"), filepath.Join(parent, "alias")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	res, err := Add(project, []string{filepath.Join(parent, "alias", "proj", "a.txt")})
+	if err != nil || res.New != 1 {
+		t.Errorf("result = %+v, err = %v, want 1 new", res, err)
+	}
+	// Still refused: a sibling of the project reached through the same link.
+	write(t, parent, "real/other.txt", "2")
+	if _, err := Add(project, []string{filepath.Join(parent, "alias", "other.txt")}); err == nil || !strings.Contains(err.Error(), "outside the repository") {
+		t.Errorf("sibling: err = %v, want 'outside the repository'", err)
+	}
+}
+
+func TestCanonicalName(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "Real.txt", "1")
+	write(t, dir, "exact.txt", "2")
+	write(t, dir, "Exact.txt", "3") // only a separate file on a case-sensitive filesystem
+	write(t, dir, "X.txt", "4")
+	write(t, dir, "E.txt", "5")
+	other := t.TempDir()
+	write(t, other, "stranger.txt", "6")
+	info := func(d, name string) fs.FileInfo {
+		fi, err := os.Lstat(filepath.Join(d, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return pin(fi)
+	}
+
+	// Exact match wins, even when a name that differs only in case exists too.
+	if got, err := canonicalName(dirCache{}, dir, "exact.txt", info(dir, "exact.txt")); err != nil || got != "exact.txt" {
+		t.Errorf("exact: got %q, %v", got, err)
+	}
+	// Differs only in case: the stored name is returned (what a case-insensitive
+	// filesystem would hand us for "real.txt"), because it is the same file.
+	if got, err := canonicalName(dirCache{}, dir, "real.txt", info(dir, "Real.txt")); err != nil || got != "Real.txt" {
+		t.Errorf("case: got %q, %v", got, err)
+	}
+	// A case-folded name that is a DIFFERENT file than the one found must not be trusted:
+	// "e.txt" folds to E.txt, but the file that was found is X.txt, so X.txt is the answer.
+	if got, err := canonicalName(dirCache{}, dir, "e.txt", info(dir, "X.txt")); err != nil || got != "X.txt" {
+		t.Errorf("fold to another file: got %q, %v, want X.txt", got, err)
+	}
+	// Not a case difference (a different spelling of the same file, as with Unicode forms
+	// or 8.3 names): found by file identity.
+	if got, err := canonicalName(dirCache{}, dir, "REAL~1.TXT", info(dir, "Real.txt")); err != nil || got != "Real.txt" {
+		t.Errorf("same file: got %q, %v", got, err)
+	}
+	// Nothing in this folder is the file that was found: an error, not a guess.
+	if got, err := canonicalName(dirCache{}, dir, "stranger.TXT", info(other, "stranger.txt")); err == nil || !strings.Contains(err.Error(), "cannot tell") {
+		t.Errorf("no match: got %q, err %v, want a 'cannot tell' error", got, err)
+	}
+	// A folder that cannot be listed keeps the typed spelling.
+	if got, err := canonicalName(dirCache{}, filepath.Join(dir, "missing"), "A.txt", info(dir, "Real.txt")); err != nil || got != "A.txt" {
+		t.Errorf("unlistable folder: got %q, %v", got, err)
+	}
+}
+
+// Two names for one file (hard links) and a typed name matching neither: ambiguous, an error.
+func TestCanonicalNameAmbiguousHardLinks(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "Real.txt", "1")
+	if err := os.Link(filepath.Join(dir, "Real.txt"), filepath.Join(dir, "Alias.txt")); err != nil {
+		t.Skipf("cannot create hard links here: %v", err)
+	}
+	fi, err := os.Lstat(filepath.Join(dir, "Real.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := canonicalName(dirCache{}, dir, "other-spelling", pin(fi)); err == nil {
+		t.Errorf("got %q, want an ambiguity error", got)
+	}
+}
+
+// A folder is listed once however many files of it are added.
+func TestDirCacheListsAFolderOnce(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "a.txt", "1")
+	c := dirCache{}
+	first := c.list(dir)
+	write(t, dir, "b.txt", "2") // created after the first listing
+	if second := c.list(dir); second != first || second.set["b.txt"] {
+		t.Error("the folder was listed again")
+	}
+}
+
+// An absolute argument that reaches the project by another spelling must still be checked
+// component by component below the project: a symlink inside the project is refused, not
+// followed, whatever the spelling of the project path.
+func TestAddAbsolutePathOtherSpellingStillRefusesLinksInsideTheProject(t *testing.T) {
+	parent := t.TempDir()
+	project := filepath.Join(parent, "real", "proj")
+	if _, err := repo.Init(project); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "b/f.txt", "1")
+	if err := os.Symlink(filepath.Join(parent, "real"), filepath.Join(parent, "alias")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	if err := os.Symlink("b", filepath.Join(project, "a")); err != nil { // a -> b, inside the project
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	for _, arg := range []string{
+		filepath.Join(project, "a", "f.txt"),                 // spelling 1: the real path
+		filepath.Join(parent, "alias", "proj", "a", "f.txt"), // spelling 2: through a link above the project
+		filepath.Join(parent, "alias", "proj", "a"),          // the link itself
+	} {
+		if _, err := Add(project, []string{arg}); err == nil || !strings.Contains(err.Error(), "symbolic links") {
+			t.Errorf("Add(%q): err = %v, want a refusal because a is a symlink", arg, err)
+		}
+	}
+	// The same file through the real folder b is fine.
+	if res, err := Add(project, []string{filepath.Join(parent, "alias", "proj", "b", "f.txt")}); err != nil || res.New != 1 {
+		t.Errorf("through b: %+v, %v", res, err)
+	}
+}
+
+// A link inside the project that points back at the project (self -> .) must be refused in
+// every spelling of the project path. A walk that took the DEEPEST folder equal to the
+// project would resolve it silently when the project is typed through another spelling.
+func TestAddLinkBackToTheProjectIsRefusedInEverySpelling(t *testing.T) {
+	parent := t.TempDir()
+	project := filepath.Join(parent, "real", "proj")
+	if _, err := repo.Init(project); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "f.txt", "1")
+	if err := os.Symlink(filepath.Join(parent, "real"), filepath.Join(parent, "alias")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	if err := os.Symlink(".", filepath.Join(project, "self")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	sep := string(filepath.Separator)
+	for _, arg := range []string{
+		filepath.Join(project, "self", "f.txt"),
+		filepath.Join(parent, "alias", "proj", "self", "f.txt"),
+		filepath.Join(parent, "alias", "proj", "self"),
+		filepath.Join(parent, "alias", "proj", "self") + sep, // trailing separator must not make the link be followed
+	} {
+		if _, err := Add(project, []string{arg}); err == nil || !strings.Contains(err.Error(), "symbolic links") {
+			t.Errorf("Add(%q): err = %v, want a refusal because self is a symlink", arg, err)
+		}
+	}
+}
+
+// The project folder itself, named by an absolute path in another spelling, stages the
+// whole project: it is the same folder.
+func TestAddProjectFolderByAnotherSpelling(t *testing.T) {
+	parent := t.TempDir()
+	project := filepath.Join(parent, "real", "proj")
+	if _, err := repo.Init(project); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "f.txt", "1")
+	if err := os.Symlink(filepath.Join(parent, "real"), filepath.Join(parent, "alias")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	res, err := Add(project, []string{filepath.Join(parent, "alias", "proj")})
+	if err != nil || res.New != 1 {
+		t.Errorf("result = %+v, err = %v, want 1 new", res, err)
+	}
+}
+
+// On Windows a long name has an 8.3 short name; adding by the short name must stage the long one.
+// Skipped where short names do not exist (non-Windows, or generation switched off on the volume).
+func TestAddByWindowsShortName(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("8.3 short names exist only on Windows")
+	}
+	project, repoDir := newProject(t)
+	write(t, project, "LongFileName.txt", "x")
+	if _, err := os.Lstat(filepath.Join(project, "LONGFI~1.TXT")); err != nil {
+		t.Skip("8.3 short names are not generated on this volume")
+	}
+	if _, err := Add(project, []string{"LONGFI~1.TXT"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := staged(t, repoDir); len(got) != 1 || got["LongFileName.txt"] == "" {
+		t.Errorf("index = %v, want only LongFileName.txt", got)
+	}
+}
+
+// caseInsensitive reports whether dir's filesystem treats names that differ in case as one.
+func caseInsensitive(t *testing.T, dir string) bool {
+	t.Helper()
+	write(t, dir, "CaseProbe.tmp", "x")
+	_, err := os.Lstat(filepath.Join(dir, "caseprobe.tmp"))
+	os.Remove(filepath.Join(dir, "CaseProbe.tmp"))
+	return err == nil
+}
+
+// On Windows and macOS, "joat add a.txt" for a file stored as "A.txt" must stage "A.txt",
+// so status and a later add of the real name agree. Runs only where the filesystem is
+// case-insensitive (the Windows and macOS CI jobs); elsewhere it is skipped.
+func TestAddStagesTheOnDiskSpellingNotTheTypedOne(t *testing.T) {
+	project, repoDir := newProject(t)
+	if !caseInsensitive(t, project) {
+		t.Skip("filesystem is case-sensitive")
+	}
+	write(t, project, "Src/Main.go", "package main")
+	if _, err := Add(project, []string{"src/main.GO"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := staged(t, repoDir); len(got) != 1 || got["Src/Main.go"] == "" {
+		t.Errorf("index = %v, want only Src/Main.go", got)
+	}
+	res, err := Add(project, []string{"Src/Main.go"})
+	if err != nil || res != (Result{Unchanged: 1}) {
+		t.Errorf("second add under the real name: %+v, %v; want 1 unchanged", res, err)
+	}
+	// Typed in another case, the project's own .joat folder is still refused.
+	if _, err := Add(project, []string{".JOAT"}); err == nil {
+		t.Error("adding .JOAT was not refused")
+	}
+}
+
+// macOS treats the composed and the decomposed spelling of an accented name as one file.
+// Runs only where the filesystem does (the macOS CI job). The characters are built from
+// code points so the source holds no invisible or look-alike characters.
+func TestAddStagesTheOnDiskUnicodeForm(t *testing.T) {
+	project, repoDir := newProject(t)
+	composed := "cafe" + string(rune(0x301)) // e + combining acute accent
+	onDisk := "caf" + string(rune(0xe9)) + ".txt"
+	write(t, project, onDisk, "x")
+	if _, err := os.Lstat(filepath.Join(project, composed+".txt")); err != nil {
+		t.Skip("filesystem distinguishes Unicode forms")
+	}
+	if _, err := Add(project, []string{composed + ".txt"}); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want string
+	for _, e := range entries {
+		if e.Name() != repo.DirName {
+			want = e.Name()
+		}
+	}
+	if got := staged(t, repoDir); len(got) != 1 || got[want] == "" {
+		t.Errorf("index = %v, want the on-disk name %q", got, want)
+	}
+}
+
+// Names are quoted in error messages, so a newline in a name cannot add a fake line.
+func TestErrorMessagesQuoteFileNames(t *testing.T) {
+	project, _ := newProject(t)
+	name := "x\ny.txt"
+	if err := os.WriteFile(filepath.Join(project, name), []byte("1"), 0o644); err != nil {
+		t.Skipf("cannot create a file name with a newline here: %v", err)
+	}
+	_, err := Add(project, []string{"."})
+	if err == nil {
+		t.Fatal("expected an error for a name with a newline")
+	}
+	if strings.Contains(err.Error(), "\n") {
+		t.Errorf("error message contains a raw newline: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), `x\ny.txt`) {
+		t.Errorf("error message does not show the quoted name: %q", err.Error())
+	}
+}
+
+// Real Windows junctions: only the Windows CI job can create and test them.
+func makeJunction(t *testing.T, link, target string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Skip("junctions exist only on Windows")
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Skipf("cannot create a junction here: %v: %s", err, out)
+	}
+}
+
+func TestAddRefusesAJunctionInsideTheProject(t *testing.T) {
+	project, repoDir := newProject(t)
+	outside := t.TempDir()
+	write(t, outside, "secret.txt", "outside")
+	write(t, project, "ok.txt", "1")
+	makeJunction(t, filepath.Join(project, "jl"), outside)
+	for _, args := range [][]string{{"jl"}, {"jl/secret.txt"}, {"."}} {
+		_, err := Add(project, args)
+		if err == nil || !strings.Contains(err.Error(), "junctions") {
+			t.Errorf("Add(%q): err = %v, want a refusal mentioning junctions", args, err)
+		}
 	}
 	if got := staged(t, repoDir); len(got) != 0 {
 		t.Errorf("index = %v, want empty", got)
+	}
+}
+
+func TestAddWithAJunctionAsProjectFolderFailsClearly(t *testing.T) {
+	project, _ := newProject(t)
+	write(t, project, "a.txt", "1")
+	link := filepath.Join(t.TempDir(), "projjunction")
+	makeJunction(t, link, project)
+	_, err := Add(link, []string{"a.txt"})
+	if err == nil || !strings.Contains(err.Error(), "junction") {
+		t.Errorf("err = %v, want a clear junction message", err)
 	}
 }
 

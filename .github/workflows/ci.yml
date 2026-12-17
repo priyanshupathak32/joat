@@ -40,4 +40,8 @@ jobs:
         run: go build ./...
       - name: test
         if: steps.has_go.outputs.present == 'true'
-        run: go test -race -count=1 ./...
+        # -v so that the log shows which tests were skipped on this OS (a skipped test proves nothing)
+        run: |
+          go test -race -count=1 -v ./... 2>&1 | tee test.log
+          echo "== skipped tests on this OS"
+          grep -E -- '--- SKIP' test.log || echo "(none)"

@@ -4,9 +4,11 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -324,6 +326,38 @@ func TestProjectFolderThatIsASymlink(t *testing.T) {
 		t.Skipf("cannot create symlinks here: %v", err)
 	}
 	check(t, compute(t, link), Result{Staged: []string{"a.txt"}, Untracked: []string{"b.txt"}})
+}
+
+// Real Windows junctions: only the Windows CI job can create and test them.
+func makeJunction(t *testing.T, link, target string) {
+	t.Helper()
+	if runtime.GOOS != "windows" {
+		t.Skip("junctions exist only on Windows")
+	}
+	if out, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+		t.Skipf("cannot create a junction here: %v: %s", err, out)
+	}
+}
+
+func TestJunctionInsideTheProjectIsNeverEnteredOrListed(t *testing.T) {
+	project, _ := newProject(t)
+	outside := t.TempDir()
+	write(t, outside, "secret.txt", "outside")
+	write(t, project, "tracked.txt", "t")
+	add(t, project, ".")
+	makeJunction(t, filepath.Join(project, "jl"), outside)
+	check(t, compute(t, project), Result{Staged: []string{"tracked.txt"}, Skipped: 1})
+}
+
+func TestJunctionAsProjectFolderIsRefusedClearly(t *testing.T) {
+	project, _ := newProject(t)
+	write(t, project, "a.txt", "1")
+	add(t, project, ".")
+	link := filepath.Join(t.TempDir(), "projjunction")
+	makeJunction(t, link, project)
+	if _, err := Compute(link); err == nil || !strings.Contains(err.Error(), "junction") {
+		t.Errorf("err = %v, want a clear junction message", err)
+	}
 }
 
 func TestUnreadableStagedFileIsAnError(t *testing.T) {
