@@ -484,6 +484,30 @@ func TestAddThroughASymlinkedProjectFolder(t *testing.T) {
 	}
 }
 
+// An absolute argument may spell the project folder differently from the path joat was
+// given: here through a symlink in a folder above the project (the situation of macOS
+// /var -> /private/var and of Windows short names such as RUNNER~1).
+func TestAddAbsolutePathThroughALinkAboveTheProject(t *testing.T) {
+	parent := t.TempDir()
+	project := filepath.Join(parent, "real", "proj")
+	if _, err := repo.Init(project); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "a.txt", "1")
+	if err := os.Symlink(filepath.Join(parent, "real"), filepath.Join(parent, "alias")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	res, err := Add(project, []string{filepath.Join(parent, "alias", "proj", "a.txt")})
+	if err != nil || res.New != 1 {
+		t.Errorf("result = %+v, err = %v, want 1 new", res, err)
+	}
+	// Still refused: a sibling of the project reached through the same link.
+	write(t, parent, "real/other.txt", "2")
+	if _, err := Add(project, []string{filepath.Join(parent, "alias", "other.txt")}); err == nil || !strings.Contains(err.Error(), "outside the repository") {
+		t.Errorf("sibling: err = %v, want 'outside the repository'", err)
+	}
+}
+
 func TestCanonicalName(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "Real.txt", "1")

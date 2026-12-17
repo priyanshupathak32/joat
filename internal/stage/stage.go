@@ -184,15 +184,37 @@ func readChecked(c candidate) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-// underRoot returns abs rewritten to live under root if it lies under rawRoot, and
-// reports whether it did. It lets an absolute argument typed through a symlinked
-// project folder (rawRoot) name the real folder (root) that is actually read.
-func underRoot(rawRoot, root, abs string) (string, bool) {
-	rel, err := filepath.Rel(rawRoot, abs)
+// inside returns the path of abs relative to base, and whether abs is base or below it.
+func inside(base, abs string) (string, bool) {
+	rel, err := filepath.Rel(base, abs)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		return abs, false
+		return "", false
 	}
-	return filepath.Join(root, rel), true
+	return rel, true
+}
+
+// underRoot returns abs rewritten to live under root, and reports whether it does. An
+// absolute argument can name the project in several spellings: through a symlinked project
+// folder (rawRoot), by the real path (root), or through links or short names in the folders
+// above it (macOS /var is /private/var; a Windows temp folder is RUNNER~1 for runneradmin).
+// The last form is found by resolving root and the folder the argument sits in, best effort:
+// if resolving fails the argument is simply not recognised and is refused as outside. The
+// result is always rebuilt from root plus a relative path without "..", and collect still
+// checks every component below root, so this cannot lead outside the project.
+func underRoot(rawRoot, root, abs string) (string, bool) {
+	for _, base := range []string{rawRoot, root} {
+		if rel, ok := inside(base, abs); ok {
+			return filepath.Join(root, rel), true
+		}
+	}
+	realRoot, err1 := filepath.EvalSymlinks(root)
+	realDir, err2 := filepath.EvalSymlinks(filepath.Dir(abs))
+	if err1 == nil && err2 == nil {
+		if rel, ok := inside(realRoot, filepath.Join(realDir, filepath.Base(abs))); ok {
+			return filepath.Join(root, rel), true
+		}
+	}
+	return abs, false
 }
 
 // canonicalName returns the name under which the filesystem stores the entry that the
