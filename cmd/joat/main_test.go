@@ -161,6 +161,161 @@ func TestAddStagesFilesAndReportsCounts(t *testing.T) {
 	}
 }
 
+func TestLsFiles(t *testing.T) {
+	inTempDir(t)
+	if err := run([]string{"ls-files"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("ls-files outside a repository: err = %v, want ErrNotRepo", err)
+	}
+	if err := run([]string{"init"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run([]string{"ls-files"}, &out); err != nil || out.Len() != 0 {
+		t.Errorf("empty index: err = %v, output %q, want nothing", err, out.String())
+	}
+
+	if err := os.WriteFile("b.txt", []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"add", "hello.txt", "b.txt"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run([]string{"ls-files"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "b.txt\nhello.txt\n"; out.String() != want {
+		t.Errorf("ls-files = %q, want %q", out.String(), want)
+	}
+	out.Reset()
+	if err := run([]string{"ls-files", "-s"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "100644 " + helloID + " b.txt\n100644 " + helloID + " hello.txt\n"
+	if out.String() != want {
+		t.Errorf("ls-files -s = %q, want %q", out.String(), want)
+	}
+	for _, args := range [][]string{{"ls-files", "-x"}, {"ls-files", "-s", "extra"}, {"ls-files", "a.txt"}} {
+		if err := run(args, &bytes.Buffer{}); err == nil {
+			t.Errorf("run(%q) returned no error", args)
+		}
+	}
+}
+
+func TestStatusCommand(t *testing.T) {
+	inTempDir(t)
+	if err := run([]string{"status"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("status outside a repository: err = %v, want ErrNotRepo", err)
+	}
+	if err := run([]string{"init"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	// hello.txt exists but is not staged.
+	var out bytes.Buffer
+	if err := run([]string{"status"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Untracked (1):\n  hello.txt\n"; out.String() != want {
+		t.Errorf("status = %q, want %q", out.String(), want)
+	}
+
+	if err := run([]string{"add", "hello.txt"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("hello.txt", []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("new.txt", []byte("n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run([]string{"status"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "Staged (1):\n  hello.txt\nModified since staging (1):\n  hello.txt\nUntracked (1):\n  new.txt\n"
+	if out.String() != want {
+		t.Errorf("status = %q, want %q", out.String(), want)
+	}
+
+	os.Remove("hello.txt")
+	os.Remove("new.txt")
+	out.Reset()
+	if err := run([]string{"status"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	want = "Staged (1):\n  hello.txt\nDeleted since staging (1):\n  hello.txt\n"
+	if out.String() != want {
+		t.Errorf("status = %q, want %q", out.String(), want)
+	}
+
+	if err := run([]string{"status", "extra"}, &bytes.Buffer{}); err == nil {
+		t.Error("status with an argument returned no error")
+	}
+}
+
+func TestDisplayQuotesControlCharactersOnly(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain.txt":          "plain.txt",
+		"with space/ünï.txt": "with space/ünï.txt",
+		"x\x1b[2Ky":          `"x\x1b[2Ky"`,
+		"tab\there":          `"tab\there"`,
+	} {
+		if got := display(in); got != want {
+			t.Errorf("display(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// The tricky characters are built from code points, never typed into this file, so the
+// source itself contains no invisible or direction-changing characters.
+var (
+	bidiOverride = string(rune(0x202e)) // right-to-left override
+	zeroWidth    = string(rune(0x200b)) // zero width space
+	esc          = string(rune(0x1b))
+)
+
+func TestDisplayQuotesBidiAndInvalidUTF8(t *testing.T) {
+	for _, in := range []string{"evil" + bidiOverride + "txt.exe", "bad\x9bbyte", "zero" + zeroWidth + "width"} {
+		got := display(in)
+		if got == in || !strings.HasPrefix(got, `"`) {
+			t.Errorf("display(%q) = %s, want it quoted", in, got)
+		}
+		if strings.ContainsAny(got, bidiOverride+"\x9b"+zeroWidth) {
+			t.Errorf("display(%q) = %q still contains the raw character", in, got)
+		}
+	}
+}
+
+func TestSanitizeErrorMessages(t *testing.T) {
+	const usageLike = "read \"a.txt\": no such file\nusage:\n\tjoat init"
+	tests := []struct{ in, want string }{
+		{usageLike, usageLike},
+		{"open x" + esc + "[2Ky: denied", `open x\u001b[2Ky: denied`},
+		{"open a" + bidiOverride + "b", `open a\u202eb`},
+		{"open a\x9bb", `open a\x9bb`},
+		{"\u00fcn\u00ef with space", "\u00fcn\u00ef with space"},
+	}
+	for _, tt := range tests {
+		if got := sanitize(tt.in); got != tt.want {
+			t.Errorf("sanitize(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
+func TestStatusOfAnEmptyRepository(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := run([]string{"init"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run([]string{"status"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if want := "Nothing staged, no untracked files.\n"; out.String() != want {
+		t.Errorf("status = %q, want %q", out.String(), want)
+	}
+}
+
 func TestAddErrors(t *testing.T) {
 	inTempDir(t)
 	if err := run([]string{"add", "hello.txt"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
