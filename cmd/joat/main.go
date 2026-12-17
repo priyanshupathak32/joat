@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -27,14 +28,20 @@ const usage = `usage:
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
-		fmt.Fprintln(os.Stderr, "joat:", sanitize(err.Error()))
+		var ue usageError
+		if errors.As(err, &ue) {
+			// Fixed help text plus names already quoted by textsafe.Quote: safe as it is.
+			fmt.Fprintln(os.Stderr, "joat:", string(ue))
+		} else {
+			fmt.Fprintln(os.Stderr, "joat:", sanitize(err.Error()))
+		}
 		os.Exit(1)
 	}
 }
 
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%s", usage)
+		return usageError(usage)
 	}
 	switch args[0] {
 	case "init":
@@ -50,19 +57,19 @@ func run(args []string, stdout io.Writer) error {
 	case "cat-file":
 		return catFile(args[1:], stdout)
 	default:
-		return fmt.Errorf("unknown command %q\n%s", args[0], usage)
+		return usageError(fmt.Sprintf("unknown command %s\n%s", textsafe.Quote(args[0]), usage))
 	}
 }
 
 func initRepo(args []string, stdout io.Writer) error {
 	dir := "."
 	if len(args) > 1 {
-		return fmt.Errorf("%s", usage)
+		return usageError(usage)
 	}
 	if len(args) == 1 {
 		dir = args[0]
 		if dir == "" || strings.HasPrefix(dir, "-") {
-			return fmt.Errorf("invalid directory %q\n%s", dir, usage)
+			return usageError(fmt.Sprintf("invalid directory %s\n%s", textsafe.Quote(dir), usage))
 		}
 	}
 	root, err := repo.Init(dir)
@@ -96,11 +103,16 @@ func display(p string) string {
 	return p
 }
 
-// sanitize makes an error message safe to print: it keeps newlines and tabs (usage text
-// has them) and replaces every other unsafe character with \uXXXX (or \UXXXXXXXX), and
-// every invalid UTF-8 byte with \xNN. Error messages can contain file names. A name that
-// itself contains a newline can still add a line to an error message from add (known gap,
-// ADR 0011).
+// usageError is an error whose text is the help message (fixed text, plus argument names
+// already quoted with textsafe.Quote). main prints it as it is, newlines included.
+type usageError string
+
+func (e usageError) Error() string { return string(e) }
+
+// sanitize makes the text of any other error safe to print. Such errors can contain file
+// names, including names inside wrapped operating-system errors (a *fs.PathError prints the
+// raw path), so every unsafe character, newlines and tabs included, is replaced by an escape:
+// \n and \t, \uXXXX (or \UXXXXXXXX) for other characters, \xNN for invalid UTF-8 bytes.
 func sanitize(s string) string {
 	var sb strings.Builder
 	for i := 0; i < len(s); {
@@ -108,7 +120,11 @@ func sanitize(s string) string {
 		switch {
 		case r == utf8.RuneError && size == 1:
 			fmt.Fprintf(&sb, "\\x%02x", s[i])
-		case r == '\n' || r == '\t' || !textsafe.Unsafe(r):
+		case r == '\n':
+			sb.WriteString(`\n`)
+		case r == '\t':
+			sb.WriteString(`\t`)
+		case !textsafe.Unsafe(r):
 			sb.WriteRune(r)
 		case r < 0x10000:
 			fmt.Fprintf(&sb, "\\u%04x", r)
@@ -127,7 +143,7 @@ func lsFiles(args []string, stdout io.Writer) error {
 		args = nil
 	}
 	if len(args) != 0 {
-		return fmt.Errorf("%s", usage)
+		return usageError(usage)
 	}
 	root, err := repo.Check(".")
 	if err != nil {
@@ -149,7 +165,7 @@ func lsFiles(args []string, stdout io.Writer) error {
 
 func showStatus(args []string, stdout io.Writer) error {
 	if len(args) != 0 {
-		return fmt.Errorf("%s", usage)
+		return usageError(usage)
 	}
 	res, err := status.Compute(".")
 	if err != nil {
@@ -191,7 +207,7 @@ func hashObject(args []string, stdout io.Writer) error {
 		args = args[1:]
 	}
 	if len(args) != 1 {
-		return fmt.Errorf("%s", usage)
+		return usageError(usage)
 	}
 	content, err := os.ReadFile(args[0])
 	if err != nil {
@@ -215,7 +231,7 @@ func hashObject(args []string, stdout io.Writer) error {
 
 func catFile(args []string, stdout io.Writer) error {
 	if len(args) != 1 {
-		return fmt.Errorf("%s", usage)
+		return usageError(usage)
 	}
 	root, err := repo.Check(".")
 	if err != nil {

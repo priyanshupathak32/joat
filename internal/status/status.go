@@ -19,6 +19,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/store"
+	"github.com/priyanshupathak32/joat/internal/textsafe"
 )
 
 // Result lists paths (forward slashes, sorted in byte order) by state. A path can be in
@@ -67,7 +68,7 @@ func Compute(project string) (Result, error) {
 				continue
 			}
 			if err != nil && !errors.Is(err, errSwapped) {
-				return res, fmt.Errorf("read %q: %w", e.Path, err)
+				return res, fmt.Errorf("read %s: %w", textsafe.Quote(e.Path), err)
 			}
 			if err != nil || id != e.ID { // swapped for another file or link since the scan, or changed
 				res.Modified = append(res.Modified, e.Path)

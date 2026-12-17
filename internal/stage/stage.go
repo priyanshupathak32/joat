@@ -205,7 +205,10 @@ func inside(base, abs string) (string, bool) {
 // root; the rest of the path is kept as typed. Shallowest matters: a link inside the project
 // that points back at the project (self -> .) lies below that first match, so it stays in the
 // remainder, where collect refuses it, instead of being silently resolved. The argument itself
-// is checked without following a link. The result is always root plus a relative path without
+// is checked without following a link. Limit: if the typed path goes first through a link
+// OUTSIDE the project that points into it, a link inside the project that comes after can be
+// resolved by the Stat of that earlier part, so "refused in every spelling" holds for spellings of
+// the project path itself, not for such mixed paths; nothing outside root is read. The result is always root plus a relative path without
 // "..", and collect checks every component below root with Lstat. Limit: on a volume whose
 // server reports no usable file identity (some network shares), os.SameFile can be wrong and
 // an outside argument could map onto root; nothing outside root is ever read.
@@ -215,8 +218,9 @@ func underRoot(rawRoot, root, abs string) (string, bool) {
 			return filepath.Join(root, rel), true
 		}
 	}
-	// Different volume or drive: cannot be the same folder, and asking the filesystem about
-	// it (for example a network share) is not worth it just to refuse the argument.
+	// Different volume or drive name: treated as outside, without asking the filesystem (it
+	// could be a network share). Windows can name one folder through two drive spellings (subst
+	// or mapped drives, \\?\C:\, \\localhost\c$\); those are refused as outside, which is safe.
 	if !strings.EqualFold(filepath.VolumeName(abs), filepath.VolumeName(root)) {
 		return abs, false
 	}

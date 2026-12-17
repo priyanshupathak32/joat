@@ -287,9 +287,11 @@ func TestDisplayQuotesBidiAndInvalidUTF8(t *testing.T) {
 }
 
 func TestSanitizeErrorMessages(t *testing.T) {
-	const usageLike = "read \"a.txt\": no such file\nusage:\n\tjoat init"
 	tests := []struct{ in, want string }{
-		{usageLike, usageLike},
+		{"read \"a.txt\": no such file", "read \"a.txt\": no such file"},
+		// A newline inside a wrapped OS error (a name with a newline) must not add a line.
+		{"open /p/d" + "\n" + "FAKE: done: permission denied", `open /p/d\nFAKE: done: permission denied`},
+		{"tab" + "\t" + "here", `tab\there`},
 		{"open x" + esc + "[2Ky: denied", `open x\u001b[2Ky: denied`},
 		{"open a" + bidiOverride + "b", `open a\u202eb`},
 		{"open a\x9bb", `open a\x9bb`},
@@ -299,6 +301,22 @@ func TestSanitizeErrorMessages(t *testing.T) {
 		if got := sanitize(tt.in); got != tt.want {
 			t.Errorf("sanitize(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func TestUsageErrorsAreTypedAndKeepTheirNewlines(t *testing.T) {
+	for _, args := range [][]string{nil, {"bogus"}, {"init", ""}, {"status", "x"}, {"ls-files", "-x"}} {
+		err := run(args, &bytes.Buffer{})
+		var ue usageError
+		if !errors.As(err, &ue) || !strings.Contains(string(ue), "usage:") {
+			t.Errorf("run(%q): err = %v, want a usageError containing the help text", args, err)
+		}
+	}
+	// The argument that is echoed back is quoted, so it cannot inject lines.
+	err := run([]string{"bad" + "\n" + "command"}, &bytes.Buffer{})
+	var ue usageError
+	if !errors.As(err, &ue) || !strings.Contains(string(ue), `"bad\ncommand"`) {
+		t.Errorf("err = %v, want the command name quoted", err)
 	}
 }
 
