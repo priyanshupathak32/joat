@@ -7,7 +7,6 @@ import (
 	"os"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/priyanshupathak32/joat/internal/index"
@@ -15,6 +14,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/stage"
 	"github.com/priyanshupathak32/joat/internal/status"
 	"github.com/priyanshupathak32/joat/internal/store"
+	"github.com/priyanshupathak32/joat/internal/textsafe"
 )
 
 const usage = `usage:
@@ -86,18 +86,11 @@ func add(args []string, stdout io.Writer) error {
 	return nil
 }
 
-// unsafeRune reports characters that can change what a terminal shows: control
-// characters (an ESC byte can move the cursor and overwrite earlier lines) and Unicode
-// format characters (such as the right-to-left override U+202E, which reverses text).
-func unsafeRune(r rune) bool {
-	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
-}
-
 // display returns a file name ready to print. A name with an unsafe character or invalid
 // UTF-8 is shown in Go quoted form ("a\x1b[2Kb") so a file name cannot rewrite the
 // output. Normal names, including spaces and non-ASCII letters, are printed as they are.
 func display(p string) string {
-	if !utf8.ValidString(p) || strings.ContainsFunc(p, unsafeRune) {
+	if !textsafe.Clean(p) {
 		return strconv.QuoteToGraphic(p)
 	}
 	return p
@@ -115,7 +108,7 @@ func sanitize(s string) string {
 		switch {
 		case r == utf8.RuneError && size == 1:
 			fmt.Fprintf(&sb, "\\x%02x", s[i])
-		case r == '\n' || r == '\t' || !unsafeRune(r):
+		case r == '\n' || r == '\t' || !textsafe.Unsafe(r):
 			sb.WriteRune(r)
 		case r < 0x10000:
 			fmt.Fprintf(&sb, "\\u%04x", r)
