@@ -25,7 +25,7 @@ import (
 // Staged and in Modified or Deleted at the same time: it was staged, then changed.
 type Result struct {
 	Staged    []string // every path in the index
-	Modified  []string // staged, but the working file differs (or is no longer a plain file)
+	Modified  []string // staged, but the working file differs, or a link or special file is there now
 	Deleted   []string // staged, but no longer in the working folder
 	Untracked []string // plain files in the working folder that are not staged
 	Skipped   int      // items that "joat add" would refuse: links, special files, unstageable names
@@ -118,7 +118,7 @@ func resolveRoot(root string) (string, error) {
 		}
 		return resolved, nil
 	case isLinkOrSpecial(fi.Mode()):
-		return "", fmt.Errorf("project folder %q is a junction or other reparse point; run joat from its real path", root)
+		return "", fmt.Errorf("project folder %q is a junction or other reparse point (for example a OneDrive or mounted folder), which joat does not support yet; if it is a junction, run joat from its real path", root)
 	}
 	return root, nil
 }
@@ -174,8 +174,14 @@ func scan(root string) (files map[string]candidate, others map[string]bool, skip
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() { // replaced by a link or folder since it was listed
+		if !info.Mode().IsRegular() { // replaced by something else since it was listed
 			others[slash] = true
+			return nil
+		}
+		// If the identity cannot be loaded now (the file vanished or is locked), Windows would
+		// retry later against whatever is at the path then, and the swap check would compare
+		// that with itself. Treat such a file as absent.
+		if !os.SameFile(info, info) {
 			return nil
 		}
 		files[slash] = candidate{osPath: p, info: pin(info)}

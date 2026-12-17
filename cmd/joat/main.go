@@ -104,8 +104,10 @@ func display(p string) string {
 }
 
 // sanitize makes an error message safe to print: it keeps newlines and tabs (usage text
-// has them) and replaces every other unsafe character, and every invalid UTF-8 byte,
-// with an escape such as \x1b. Error messages can contain file names.
+// has them) and replaces every other unsafe character with \uXXXX (or \UXXXXXXXX), and
+// every invalid UTF-8 byte with \xNN. Error messages can contain file names. A name that
+// itself contains a newline can still add a line to an error message from add (known gap,
+// ADR 0011).
 func sanitize(s string) string {
 	var sb strings.Builder
 	for i := 0; i < len(s); {

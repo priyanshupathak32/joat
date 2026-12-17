@@ -254,6 +254,11 @@ func collect(root, arg string, seen map[string]candidate) error {
 		if err != nil {
 			return err
 		}
+		// If the identity cannot be loaded now, Windows would retry later against whatever is at
+		// the path then, and readChecked would compare that with itself. Refuse instead.
+		if !os.SameFile(info, info) {
+			return fmt.Errorf("cannot identify %s (it changed or is locked); try again", slash)
+		}
 		seen[slash] = candidate{osPath: p, info: pin(info)}
 		return nil
 	})
