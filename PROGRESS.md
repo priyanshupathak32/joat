@@ -4,9 +4,9 @@ Single source of truth for "where are we". A new session reads this first. Updat
 
 ## Now
 - **Sprint:** 1 (2026-12-14 to 2026-12-20), sprint file `notes/sprints/sprint-1.md`
-- **Story:** M001-C2 `joat add` built on branch `story/M001-C2-add` (3 commits ahead of `main`, **not pushed**; critic r2 and eval green on `b630f40`). Merged and awaiting learner defend: M001-B (object store), M001-A (`init`), M001-C1 (index). Learning stories M001-L1 (Git objects) and M001-L2 (Go basics, `hexid.Short`) still open on the learner's side.
+- **Story:** M001-C2 `joat add` built on branch `story/M001-C2-add` (3 commits ahead of `main`, pushed, PR #5; critic r2 and eval green on `b630f40`). Merged and awaiting learner defend: M001-B (object store), M001-A (`init`), M001-C1 (index). Learning stories M001-L1 (Git objects) and M001-L2 (Go basics, `hexid.Short`) still open on the learner's side.
 - **Last verified checkpoint:** `scripts/eval.ps1` green (gofmt, vet, build, `go test -race` in Docker) on `b630f40`: packages cmd/joat, index, repo, stage, store. CLI works: `init`, `add`, `hash-object [-w]`, `cat-file`.
-- **Next action:** Learner merges the M001-C2 PR once it is pushed (ask Claude to push). Then Claude starts M001-C3 (`joat ls-files`, `joat status`). Learner, in own time: continue Tour of Go, then M001-L2 (`internal/hexid`), and restate the defend answers (answer keys in `notes/learning/01`-`04`) when ready.
+- **Next action:** Learner merges PR #5 (M001-C2). Then Claude starts M001-C3 (`joat ls-files`, `joat status`). Learner, in own time: continue Tour of Go, then M001-L2 (`internal/hexid`), and restate the defend answers (answer keys in `notes/learning/01`-`04`) when ready.
 
 ## Done (verified only)
 - Repo, public GitHub repo, MIT license, README, CI, critic/fix/eval harness, Docker-on-demand eval.
