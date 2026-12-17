@@ -7,7 +7,19 @@ permissions:
   contents: read
 jobs:
   eval:
-    runs-on: ubuntu-latest
+    # The same checks on every OS: the code has Windows- and macOS-specific paths (junctions,
+    # case-insensitive names, file identity) that Linux alone cannot exercise. Local tests run
+    # in a Linux container because Windows Application Control blocks native test binaries on
+    # the developer's machine; GitHub's runners are not blocked.
+    name: eval (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false # a failure on one OS must not hide the result on the others
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
