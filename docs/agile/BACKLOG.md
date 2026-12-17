@@ -12,8 +12,8 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-C1 | Index package: read, write and update the staging file | M | Merged (PR #4); awaiting learner defend |
 | M001-C2 | `joat add <path>...` stages files and folders | M | Merged (PR #5); awaiting learner defend |
 | M001-C3 | `joat ls-files` and `joat status` (staged, modified, deleted, untracked) | M | Merged (PR #6, ADR 0011); awaiting learner defend |
-| M001-F2 | Support a project folder reached through a symlink in `add`, including absolute path arguments through the link or short names above the project (junction project folders are refused clearly) | S | Built, CI green on three OSes (PR #8, awaiting merge) |
-| M001-F1 | Fix: `add` stores the on-disk spelling of a typed path (case, Unicode form, 8.3 names) | S | Built, case/Unicode/8.3 verified natively in CI (PR #8, awaiting merge) |
+| M001-F2 | Support a project folder reached through a symlink in `add`, including absolute path arguments through the link or short names above the project (junction project folders are refused clearly) | S | Merged (PR #8), CI green on three OSes |
+| M001-F1 | Fix: `add` stores the on-disk spelling of a typed path (case, Unicode form, 8.3 names) | S | Merged (PR #8), case/Unicode/8.3 verified natively in CI |
 | M001-X1 | CI runs gofmt, vet, build and `go test -race` on Linux, Windows and macOS (first native run of the Windows/macOS-specific code); fix what it finds | S | Done (PR #7): first run green on all three OS, all 6 packages natively on Windows |
 | M001-D | Trees and commits | L | Todo |
 | M001-E | History (`joat log`) | M | Todo |
@@ -21,6 +21,12 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
 | M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Planned (sprint 2) |
 | M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff); write its ADR and acceptance criteria | S | After M001 |
+| M003 | Hub: HTTP hosting, push/pull, tokens, Postgres metadata (ADR 0012) | L | Icebox, after M001/M002 |
+| M004 | CI: push-triggered jobs, separate runner in containers, logs and status (ADR 0012) | L | Icebox |
+| M005 | Web UI in TypeScript over an OpenAPI contract (ADR 0012) | L | Icebox |
+| M006 | Observability: logs, metrics, traces, SLOs, dashboard (ADR 0012) | L | Icebox (instrument from M003) |
+| M007 | Artifact registry and deploy controller with rollback (ADR 0012) | L | Icebox |
+| ARCH-2 | Roadmap and depth bar per phase: ADR 0012 accepted; split only for trust boundary, language, scaling or release cycle | S | Done (ADR 0012) |
 
 Source of scope: M001 in the master plan. Keep the backlog in sync when the plan changes.
 
