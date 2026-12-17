@@ -54,6 +54,12 @@ func Add(project string, args []string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	// If the project folder is itself a link (the user cd'd into a symlink or junction),
+	// WalkDir would see "not a folder" and stage nothing, silently. The user chose this
+	// folder, so resolve it once; everything below it is still never followed.
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		return res, fmt.Errorf("resolve %s: %w", project, err)
+	}
 
 	// Step 1: collect and validate every file before touching the disk.
 	seen := make(map[string]candidate) // slash path -> file

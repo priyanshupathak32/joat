@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
@@ -83,6 +85,17 @@ func add(args []string, stdout io.Writer) error {
 	return nil
 }
 
+// display returns p ready to print. A name containing a control character (for example
+// an ESC byte, which can move the cursor and overwrite earlier lines in a terminal) is
+// shown in Go quoted form ("a\x1b[2Kb") so a file name cannot rewrite the output.
+// Normal names, including spaces and non-ASCII letters, are printed as they are.
+func display(p string) string {
+	if strings.ContainsFunc(p, unicode.IsControl) {
+		return strconv.Quote(p)
+	}
+	return p
+}
+
 func lsFiles(args []string, stdout io.Writer) error {
 	long := false
 	if len(args) == 1 && args[0] == "-s" {
@@ -102,9 +115,9 @@ func lsFiles(args []string, stdout io.Writer) error {
 	}
 	for _, e := range ix.Entries() {
 		if long {
-			fmt.Fprintf(stdout, "%s %s %s\n", e.Mode, e.ID, e.Path)
+			fmt.Fprintf(stdout, "%s %s %s\n", e.Mode, e.ID, display(e.Path))
 		} else {
-			fmt.Fprintln(stdout, e.Path)
+			fmt.Fprintln(stdout, display(e.Path))
 		}
 	}
 	return nil
@@ -135,7 +148,7 @@ func showStatus(args []string, stdout io.Writer) error {
 		printed = true
 		fmt.Fprintf(stdout, "%s (%d):\n", s.title, len(s.paths))
 		for _, p := range s.paths {
-			fmt.Fprintf(stdout, "  %s\n", p)
+			fmt.Fprintf(stdout, "  %s\n", display(p))
 		}
 	}
 	if !printed {

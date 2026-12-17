@@ -47,26 +47,32 @@ func Compute(project string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	// If the project folder is itself a link (cd into a symlink or junction), WalkDir would
+	// see "not a folder" and scan nothing. The user chose this folder, so resolve it once;
+	// everything below it is still never followed.
+	if root, err = filepath.EvalSymlinks(root); err != nil {
+		return res, fmt.Errorf("resolve %s: %w", project, err)
+	}
 	files, others, skipped, err := scan(root)
 	if err != nil {
-		return res, err
+		return res, fmt.Errorf("scan working folder: %w", err)
 	}
 	res.Skipped = skipped
 
 	for _, e := range ix.Entries() {
 		res.Staged = append(res.Staged, e.Path)
-		osPath, isFile := files[e.Path]
+		c, isFile := files[e.Path]
 		switch {
 		case isFile:
-			id, err := hashFile(osPath)
+			id, err := hashFile(c)
 			if errors.Is(err, fs.ErrNotExist) { // removed since the scan
 				res.Deleted = append(res.Deleted, e.Path)
 				continue
 			}
-			if err != nil && !errors.Is(err, errNotRegular) {
+			if err != nil && !errors.Is(err, errSwapped) {
 				return res, fmt.Errorf("read %s: %w", e.Path, err)
 			}
-			if err != nil || id != e.ID { // swapped for a link or special file since the scan, or changed
+			if err != nil || id != e.ID { // swapped for another file or link since the scan, or changed
 				res.Modified = append(res.Modified, e.Path)
 			}
 		case others[e.Path]:
@@ -98,8 +104,8 @@ func Compute(project string) (Result, error) {
 // scan walks the working folder without following links. It returns the plain files
 // (slash path -> OS path), the paths of links and special files, and a count of plain
 // files whose names "joat add" would refuse.
-func scan(root string) (files map[string]string, others map[string]bool, skipped int, err error) {
-	files = make(map[string]string)
+func scan(root string) (files map[string]candidate, others map[string]bool, skipped int, err error) {
+	files = make(map[string]candidate)
 	others = make(map[string]bool)
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -120,31 +126,62 @@ func scan(root string) (files map[string]string, others map[string]bool, skipped
 			return nil
 		}
 		slash := filepath.ToSlash(rel)
-		switch {
-		case d.IsDir():
-			return nil
-		case !d.Type().IsRegular():
-			// Symlinks, Windows junctions (ModeIrregular), pipes, sockets, devices.
-			// WalkDir does not descend into them.
+		// The link check comes before the folder check, as in add: on Windows an entry can be
+		// a folder and a reparse point at once (ModeDir|ModeIrregular), and it must not be entered.
+		if isLinkOrSpecial(d.Type()) {
 			others[slash] = true
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
 			return nil
 		}
 		if index.ValidatePath(slash) != nil {
 			skipped++
 			return nil
 		}
-		files[slash] = p
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		files[slash] = candidate{osPath: p, info: pin(info)}
 		return nil
 	})
 	return files, others, skipped, err
 }
 
-var errNotRegular = errors.New("not a regular file")
+// candidate is a plain file found by the scan, and what it looked like at that moment.
+type candidate struct {
+	osPath string
+	info   fs.FileInfo
+}
+
+// isLinkOrSpecial reports whether mode is a symlink, a Windows junction or other reparse
+// point (Go reports these as ModeIrregular), or a special file (pipe, socket, device).
+// It is the same rule as stage.refuseMode.
+func isLinkOrSpecial(mode fs.FileMode) bool {
+	return mode&(fs.ModeSymlink|fs.ModeIrregular) != 0 || mode&fs.ModeType&^fs.ModeDir != 0
+}
+
+// pin forces the file's identity (device and file number) to be read now. On Windows, Go
+// loads it lazily, which would be after a swap.
+func pin(fi fs.FileInfo) fs.FileInfo {
+	os.SameFile(fi, fi)
+	return fi
+}
+
+// errSwapped means the file opened is not the plain file the scan saw.
+var errSwapped = errors.New("file changed during the scan")
 
 // hashFile returns the object ID the file's current content would have. It opens the
-// file once and checks that what was opened is a plain file.
-func hashFile(path string) (string, error) {
-	f, err := os.Open(path)
+// file once and checks that what was opened is the same plain file the scan saw (same
+// device and file number), so a file or folder swapped for a link after the scan is not
+// read through (ADR 0008 rule 3). Opening a pipe swapped in at that moment can still
+// block; that is a known gap shared with add.
+func hashFile(c candidate) (string, error) {
+	f, err := os.Open(c.osPath)
 	if err != nil {
 		return "", err
 	}
@@ -153,8 +190,8 @@ func hashFile(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if !fi.Mode().IsRegular() {
-		return "", errNotRegular
+	if !fi.Mode().IsRegular() || !os.SameFile(fi, c.info) {
+		return "", errSwapped
 	}
 	content, err := io.ReadAll(f)
 	if err != nil {

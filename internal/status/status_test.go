@@ -2,15 +2,18 @@ package status
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"testing"
 	"time"
 
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/stage"
+	"github.com/priyanshupathak32/joat/internal/store"
 )
 
 func newProject(t *testing.T) (project, repoDir string) {
@@ -165,11 +168,20 @@ func TestFolderReplacedByFileAndFileByFolder(t *testing.T) {
 }
 
 func TestStatusDoesNotChangeAnything(t *testing.T) {
-	project, _ := newProject(t)
+	project, repoDir := newProject(t)
 	write(t, project, "a.txt", "1")
 	add(t, project, ".")
 	write(t, project, "a.txt", "2")
 	write(t, project, "u.txt", "3")
+	// Move every timestamp into the past: a status that rewrote the index or an object
+	// (even with identical bytes) would bring its mtime back to now.
+	past := time.Now().Add(-time.Hour)
+	filepath.WalkDir(repoDir, func(p string, d os.DirEntry, err error) error {
+		if err == nil {
+			os.Chtimes(p, past, past)
+		}
+		return nil
+	})
 	before := snapshot(t, project)
 	compute(t, project)
 	compute(t, project)
@@ -226,6 +238,9 @@ func TestStagedFileInsideReplacedFolderIsDeletedNotReadThroughLink(t *testing.T)
 }
 
 func TestNamesThatCannotBeStagedAreSkippedAndCounted(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows drops the trailing dot and JOAT~1 can be the short name of .joat, so these files cannot be created as named")
+	}
 	project, _ := newProject(t)
 	write(t, project, "ok.txt", "1")
 	write(t, project, "trailing.", "2") // Windows would silently drop the dot
@@ -233,9 +248,84 @@ func TestNamesThatCannotBeStagedAreSkippedAndCounted(t *testing.T) {
 	check(t, compute(t, project), Result{Untracked: []string{"ok.txt"}, Skipped: 2})
 }
 
+// The same table as stage's TestRefuseMode: status and add must treat the same entries as links.
+// Linux cannot create a junction, so ModeIrregular is tested here as a plain mode value.
+func TestIsLinkOrSpecial(t *testing.T) {
+	tests := []struct {
+		name string
+		mode fs.FileMode
+		want bool
+	}{
+		{"regular file", 0o644, false},
+		{"folder", fs.ModeDir | 0o755, false},
+		{"symlink", fs.ModeSymlink, true},
+		{"windows junction or reparse point", fs.ModeIrregular, true},
+		{"folder that is also irregular", fs.ModeDir | fs.ModeIrregular, true},
+		{"named pipe", fs.ModeNamedPipe, true},
+		{"device", fs.ModeDevice, true},
+		{"socket", fs.ModeSocket, true},
+	}
+	for _, tt := range tests {
+		if got := isLinkOrSpecial(tt.mode); got != tt.want {
+			t.Errorf("%s: isLinkOrSpecial = %v, want %v", tt.name, got, tt.want)
+		}
+	}
+}
+
+// hashFile must refuse a file that is not the one the scan saw: here a.txt is replaced
+// by another file, and then by a link to one, after being scanned.
+func TestHashFileDetectsSwap(t *testing.T) {
+	project := t.TempDir()
+	write(t, project, "a.txt", "original")
+	write(t, project, "b.txt", "replacement")
+	aPath := filepath.Join(project, "a.txt")
+	info, err := os.Lstat(aPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := candidate{osPath: aPath, info: pin(info)}
+
+	if id, err := hashFile(c); err != nil || id != store.HashBlob([]byte("original")) {
+		t.Errorf("unswapped hash = %q, %v", id, err)
+	}
+	if err := os.Rename(filepath.Join(project, "b.txt"), aPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hashFile(c); !errors.Is(err, errSwapped) {
+		t.Errorf("after swapping in another file: err = %v, want errSwapped", err)
+	}
+	// Replace by a link to the original content's twin: opening follows the link, but the
+	// identity differs, so it is still refused.
+	other := filepath.Join(t.TempDir(), "x.txt")
+	if err := os.WriteFile(other, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(aPath)
+	if err := os.Symlink(other, aPath); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	if _, err := hashFile(c); !errors.Is(err, errSwapped) {
+		t.Errorf("after swapping in a link: err = %v, want errSwapped", err)
+	}
+}
+
+// If the project folder is itself a symlink, status must still see the files in it.
+func TestProjectFolderThatIsASymlink(t *testing.T) {
+	project, _ := newProject(t)
+	write(t, project, "a.txt", "1")
+	write(t, project, "b.txt", "2")
+	add(t, project, "a.txt")
+	linkParent := t.TempDir()
+	link := filepath.Join(linkParent, "proj")
+	if err := os.Symlink(project, link); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	check(t, compute(t, link), Result{Staged: []string{"a.txt"}, Untracked: []string{"b.txt"}})
+}
+
 func TestUnreadableStagedFileIsAnError(t *testing.T) {
-	if os.Getuid() == 0 {
-		t.Skip("root can read everything")
+	if os.Getuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("root can read everything, and chmod 0 does not block reads on Windows")
 	}
 	project, _ := newProject(t)
 	write(t, project, "a.txt", "1")
@@ -273,16 +363,19 @@ func snapshot(t *testing.T, dir string) map[string]string {
 			return err
 		}
 		rel, _ := filepath.Rel(dir, p)
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
 		if d.IsDir() {
-			out[rel] = "dir"
+			out[rel] = "dir " + fi.ModTime().String()
 			return nil
 		}
 		data, err := os.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		fi, _ := d.Info()
-		out[rel] = fi.Mode().String() + ":" + string(data)
+		out[rel] = fi.Mode().String() + " " + fi.ModTime().String() + ":" + string(data)
 		return nil
 	})
 	if err != nil {

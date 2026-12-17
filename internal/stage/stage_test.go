@@ -438,6 +438,27 @@ func TestReadCheckedDetectsSwap(t *testing.T) {
 	}
 }
 
+// If the project folder is itself a symlink, add must still stage the files in it,
+// not silently stage nothing.
+func TestAddThroughASymlinkedProjectFolder(t *testing.T) {
+	project, repoDir := newProject(t)
+	write(t, project, "a.txt", "1")
+	link := filepath.Join(t.TempDir(), "proj")
+	if err := os.Symlink(project, link); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	res, err := Add(link, []string{"."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.New != 1 {
+		t.Errorf("result = %+v, want 1 new", res)
+	}
+	if got := staged(t, repoDir); len(got) != 1 {
+		t.Errorf("index = %v, want a.txt", got)
+	}
+}
+
 func TestAddSkipsDotJoatThatIsNotAFolder(t *testing.T) {
 	project, repoDir := newProject(t)
 	write(t, project, "docs/.joat", "a stray file")

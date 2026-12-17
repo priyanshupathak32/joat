@@ -253,6 +253,19 @@ func TestStatusCommand(t *testing.T) {
 	}
 }
 
+func TestDisplayQuotesControlCharactersOnly(t *testing.T) {
+	for in, want := range map[string]string{
+		"plain.txt":          "plain.txt",
+		"with space/ünï.txt": "with space/ünï.txt",
+		"x\x1b[2Ky":          `"x\x1b[2Ky"`,
+		"tab\there":          `"tab\there"`,
+	} {
+		if got := display(in); got != want {
+			t.Errorf("display(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
 func TestStatusOfAnEmptyRepository(t *testing.T) {
 	t.Chdir(t.TempDir())
 	if err := run([]string{"init"}, &bytes.Buffer{}); err != nil {
