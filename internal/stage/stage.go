@@ -50,7 +50,13 @@ func Add(project string, args []string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	root, err := filepath.Abs(project)
+	// rawRoot is the project path as the user reached it; root is the real folder to read.
+	// They differ only when the project folder is itself a symlink (see repo.ResolveRoot).
+	rawRoot, err := filepath.Abs(project)
+	if err != nil {
+		return res, err
+	}
+	root, err := repo.ResolveRoot(rawRoot)
 	if err != nil {
 		return res, err
 	}
@@ -58,7 +64,7 @@ func Add(project string, args []string) (Result, error) {
 	// Step 1: collect and validate every file before touching the disk.
 	seen := make(map[string]candidate) // slash path -> file
 	for _, arg := range args {
-		if err := collect(root, arg, seen); err != nil {
+		if err := collect(rawRoot, root, arg, seen); err != nil {
 			return res, err
 		}
 	}
@@ -80,11 +86,11 @@ func Add(project string, args []string) (Result, error) {
 	for _, rel := range slices.Sorted(maps.Keys(seen)) {
 		content, err := readChecked(seen[rel])
 		if err != nil {
-			return res, fmt.Errorf("read %s: %w", rel, err)
+			return res, fmt.Errorf("read %q: %w", rel, err)
 		}
 		id, err := store.WriteBlob(repoDir, content)
 		if err != nil {
-			return res, fmt.Errorf("store %s: %w", rel, err)
+			return res, fmt.Errorf("store %q: %w", rel, err)
 		}
 		old, had := ix.Get(rel)
 		if had && old.ID == id {
@@ -98,7 +104,7 @@ func Add(project string, args []string) (Result, error) {
 			res.Replaced += dropConflicts(ix, prior, rel)
 		}
 		if err := ix.Set(index.Entry{Path: rel, Mode: index.ModeFile, ID: id}); err != nil {
-			return res, fmt.Errorf("stage %s: %w", rel, err)
+			return res, fmt.Errorf("stage %q: %w", rel, err)
 		}
 		changed = true
 	}
@@ -144,9 +150,9 @@ func dropConflicts(ix *index.Index, prior []string, rel string) int {
 func refuseMode(name string, mode fs.FileMode) error {
 	switch {
 	case mode&(fs.ModeSymlink|fs.ModeIrregular) != 0:
-		return fmt.Errorf("%s: symbolic links, junctions and other reparse points (including cloud-sync placeholders such as OneDrive files) are not supported", name)
+		return fmt.Errorf("%q: symbolic links, junctions and other reparse points (including cloud-sync placeholders such as OneDrive files) are not supported", name)
 	case mode&fs.ModeType&^fs.ModeDir != 0:
-		return fmt.Errorf("%s: not a regular file or folder", name)
+		return fmt.Errorf("%q: not a regular file or folder", name)
 	}
 	return nil
 }
@@ -178,45 +184,105 @@ func readChecked(c candidate) ([]byte, error) {
 	return io.ReadAll(f)
 }
 
-// collect resolves one argument and adds the regular files it names to seen.
-func collect(root, arg string, seen map[string]candidate) error {
+// underRoot returns abs rewritten to live under root if it lies under rawRoot, and
+// reports whether it did. It lets an absolute argument typed through a symlinked
+// project folder (rawRoot) name the real folder (root) that is actually read.
+func underRoot(rawRoot, root, abs string) (string, bool) {
+	rel, err := filepath.Rel(rawRoot, abs)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return abs, false
+	}
+	return filepath.Join(root, rel), true
+}
+
+// canonicalName returns the name under which the filesystem stores the entry that the
+// user typed as typed inside dir. Case-insensitive filesystems (Windows, macOS) accept
+// "a.txt" for a file stored as "A.txt", and macOS also treats different Unicode
+// spellings of one name as equal; staging the typed spelling would give the same file
+// two index paths. info is the Lstat result for the typed path. Order: an exact match;
+// else the one name that differs only in case; else the one entry that is the same file
+// (this also covers Unicode forms and Windows 8.3 short names and trailing dots).
+func canonicalName(dir, typed string, info fs.FileInfo) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	var folded []string
+	for _, e := range entries {
+		switch {
+		case e.Name() == typed:
+			return typed, nil
+		case strings.EqualFold(e.Name(), typed):
+			folded = append(folded, e.Name())
+		}
+	}
+	if len(folded) == 1 {
+		return folded[0], nil
+	}
+	var same []string
+	for _, e := range entries {
+		if ei, err := os.Lstat(filepath.Join(dir, e.Name())); err == nil && os.SameFile(ei, info) {
+			same = append(same, e.Name())
+		}
+	}
+	if len(same) == 1 {
+		return same[0], nil
+	}
+	return "", fmt.Errorf("cannot tell which name on disk %q refers to (%d candidates)", typed, len(folded)+len(same))
+}
+
+// collect resolves one argument and adds the regular files it names to seen. rawRoot is
+// the project path as typed or reached by the user, root the real folder to read.
+func collect(rawRoot, root, arg string, seen map[string]candidate) error {
 	if arg == "" {
 		return errors.New("empty path")
 	}
 	abs := arg
-	if !filepath.IsAbs(abs) {
+	if filepath.IsAbs(abs) {
+		abs, _ = underRoot(rawRoot, root, abs)
+	} else {
 		abs = filepath.Join(root, arg)
 	}
 	abs = filepath.Clean(abs)
 
 	relOS, err := filepath.Rel(root, abs)
 	if err != nil || relOS == ".." || strings.HasPrefix(relOS, ".."+string(filepath.Separator)) {
-		return fmt.Errorf("%s is outside the repository", arg)
+		return fmt.Errorf("%q is outside the repository", arg)
 	}
 
-	// Every part of the path must be a plain folder (the last may be a plain file).
+	// Every part of the path must be a plain folder (the last may be a plain file). While
+	// walking down, each part is replaced by the name the filesystem stores (canonicalName),
+	// so the staged path never depends on how the user spelled it.
 	if relOS != "." {
 		parts := strings.Split(relOS, string(filepath.Separator))
 		cur := root
+		canon := make([]string, 0, len(parts))
 		for i, part := range parts {
-			cur = filepath.Join(cur, part)
-			fi, err := os.Lstat(cur)
+			fi, err := os.Lstat(filepath.Join(cur, part))
 			if errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("%s: no such file or folder", arg)
+				return fmt.Errorf("%q: no such file or folder", arg)
 			}
 			if err != nil {
-				return fmt.Errorf("%s: %w", arg, err)
+				return fmt.Errorf("%q: %w", arg, err)
 			}
 			if err := refuseMode(arg, fi.Mode()); err != nil {
 				return err
 			}
 			if i < len(parts)-1 && !fi.IsDir() {
-				return fmt.Errorf("%s: %s is not a folder", arg, filepath.ToSlash(strings.Join(parts[:i+1], "/")))
+				return fmt.Errorf("%q: %q is not a folder", arg, filepath.ToSlash(strings.Join(parts[:i+1], "/")))
 			}
+			name, err := canonicalName(cur, part, fi)
+			if err != nil {
+				return fmt.Errorf("%q: %w", arg, err)
+			}
+			canon = append(canon, name)
+			cur = filepath.Join(cur, name)
 		}
+		relOS = filepath.Join(canon...)
+		abs = filepath.Join(root, relOS)
 		// An explicit argument must itself be a stageable path (e.g. not inside .joat).
 		if err := index.ValidatePath(filepath.ToSlash(relOS)); err != nil {
-			return fmt.Errorf("%s: %w", arg, err)
+			return fmt.Errorf("%q: %w", arg, err)
 		}
 	}
 
@@ -245,7 +311,7 @@ func collect(root, arg string, seen map[string]candidate) error {
 			return nil
 		}
 		if err := index.ValidatePath(slash); err != nil {
-			return fmt.Errorf("cannot stage %s: %w", slash, err)
+			return fmt.Errorf("cannot stage %q: %w", slash, err)
 		}
 		// Lstat(p), not d.Info(): on some Windows volumes (FAT, exFAT, network shares) the
 		// entry from a folder listing has no file identity, which would make readChecked
@@ -257,13 +323,13 @@ func collect(root, arg string, seen map[string]candidate) error {
 		// If the identity cannot be loaded now, Windows would retry later against whatever is at
 		// the path then, and readChecked would compare that with itself. Refuse instead.
 		if !os.SameFile(info, info) {
-			return fmt.Errorf("cannot identify %s (it changed or is locked); try again", slash)
+			return fmt.Errorf("cannot identify %q (it changed or is locked); try again", slash)
 		}
 		seen[slash] = candidate{osPath: p, info: pin(info)}
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("add %s: %w", arg, err)
+		return fmt.Errorf("add %q: %w", arg, err)
 	}
 	return nil
 }

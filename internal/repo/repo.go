@@ -9,6 +9,7 @@ package repo
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -63,4 +64,29 @@ func Check(project string) (string, error) {
 		return "", err
 	}
 	return root, nil
+}
+
+// ResolveRoot returns the real folder to scan for an absolute project path. Go's directory
+// walk does not enter a link, so a project folder that is itself a symlink (the user cd'd
+// into one) would look empty and every file would seem to be missing. A symlink is
+// therefore resolved once, since the user chose that folder; below it nothing is ever
+// followed. A Windows junction (Go reports it as ModeIrregular, and EvalSymlinks does not
+// resolve it) is refused with a clear message instead of a wrong answer. Links in the
+// folders above the project are left to the operating system, as they always were.
+func ResolveRoot(abs string) (string, error) {
+	fi, err := os.Lstat(abs)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case fi.Mode()&fs.ModeSymlink != 0:
+		resolved, err := filepath.EvalSymlinks(abs)
+		if err != nil {
+			return "", fmt.Errorf("resolve project folder %q: %w", abs, err)
+		}
+		return resolved, nil
+	case fi.Mode()&fs.ModeIrregular != 0:
+		return "", fmt.Errorf("project folder %q is a junction or other reparse point (for example a OneDrive or mounted folder), which joat does not support; if it is a junction, run joat from its real path", abs)
+	}
+	return abs, nil
 }

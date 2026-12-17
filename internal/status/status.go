@@ -47,7 +47,7 @@ func Compute(project string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	if root, err = resolveRoot(root); err != nil {
+	if root, err = repo.ResolveRoot(root); err != nil {
 		return res, err
 	}
 	files, others, skipped, err := scan(root)
@@ -96,31 +96,6 @@ func Compute(project string) (Result, error) {
 		}
 	}
 	return res, nil
-}
-
-// resolveRoot makes sure the scan starts in a real folder. WalkDir does not enter a
-// link, so a project folder that is itself a symlink (the user cd'd into one) would scan
-// as empty and every staged file would look deleted. A symlink is resolved once, since
-// the user chose that folder; below it nothing is ever followed. A Windows junction (Go
-// reports it as ModeIrregular, and EvalSymlinks does not resolve it) is refused with a
-// clear message instead of giving a wrong answer. Links in the folders above the project
-// are left to the operating system, as they always were.
-func resolveRoot(root string) (string, error) {
-	fi, err := os.Lstat(root)
-	if err != nil {
-		return "", err
-	}
-	switch {
-	case fi.Mode()&fs.ModeSymlink != 0:
-		resolved, err := filepath.EvalSymlinks(root)
-		if err != nil {
-			return "", fmt.Errorf("resolve project folder %q: %w", root, err)
-		}
-		return resolved, nil
-	case isLinkOrSpecial(fi.Mode()):
-		return "", fmt.Errorf("project folder %q is a junction or other reparse point (for example a OneDrive or mounted folder), which joat does not support yet; if it is a junction, run joat from its real path", root)
-	}
-	return root, nil
 }
 
 // scan walks the working folder without following links. It returns the plain files
