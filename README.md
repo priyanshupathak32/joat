@@ -27,7 +27,7 @@ Free tools only, local-first, correctness before optimisation, tests for failure
 - **Quality gate:** every story goes through critic -> fix -> eval. Run the eval locally with `powershell -File scripts/eval.ps1` (gofmt, vet, build, tests). On Windows machines that block freshly built executables, tests run in a Docker Go container that the script starts and stops itself. CI runs the same checks (gofmt, vet, build, tests with the race detector) on Linux, Windows and macOS for every push and pull request.
 
 ## Roadmap (planned, not built)
-Local version control first, then a hosting service, CI with a separate runner, a web UI, observability, and artifacts/deploy. Each phase must meet a written depth bar (tests, a measured result, failure-mode tests) before the next starts; see [ADR 0012](docs/decisions/0012-platform-roadmap-and-service-boundaries.md). Only the local version-control commands listed above exist today.
+Local version control first, then a hosting service, pull requests, CI with a separate runner, a web UI, security gates, observability, and artifacts/deploy. Each phase resembles a familiar tool (Git, GitHub, GitHub Actions, Prometheus, Terraform and so on) and must meet a written depth bar (tests, a measured result, failure-mode tests) before the next starts; see [ADR 0012](docs/decisions/0012-platform-roadmap-and-service-boundaries.md). Only the local version-control commands listed above exist today.
 
 ## Requirements
 Go 1.27+. Docker Desktop is optional (only for running tests on locked-down Windows machines).

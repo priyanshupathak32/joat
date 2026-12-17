@@ -21,11 +21,13 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
 | M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Planned (sprint 2) |
 | M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff); write its ADR and acceptance criteria | S | After M001 |
-| M003 | Hub: HTTP hosting, push/pull, tokens, Postgres metadata (ADR 0012) | L | Icebox, after M001/M002 |
-| M004 | CI: push-triggered jobs, separate runner in containers, logs and status (ADR 0012) | L | Icebox |
-| M005 | Web UI in TypeScript over an OpenAPI contract (ADR 0012) | L | Icebox |
-| M006 | Observability: logs, metrics, traces, SLOs, dashboard (ADR 0012) | L | Icebox (instrument from M003) |
-| M007 | Artifact registry and deploy controller with rollback (ADR 0012) | L | Icebox |
+| M003 | Hub: HTTP hosting, push/pull, tokens, Postgres metadata, rate limiting and ref cache (ADR 0012) | L | Icebox, after M001/M002 |
+| M004 | Code review: pull requests, reviews, required checks, branch protection, CODEOWNERS (ADR 0012) | L | Icebox |
+| M005 | CI: push-triggered jobs, separate runner in containers, build and dependency caches, logs and status (ADR 0012) | L | Icebox |
+| M006 | Web UI in TypeScript over an OpenAPI contract (ADR 0012) | L | Icebox |
+| M007 | Supply-chain and security gates: secret, dependency and static scanning, SBOM, signing, policy gate (ADR 0012) | L | Icebox |
+| M008 | Observability and alerting: logs, metrics, traces, SLOs, alert rules, runbooks (ADR 0012) | L | Icebox (instrument from M003) |
+| M009 | Artifact registry, deploy, infrastructure as code, GitOps reconciler, feature flags (ADR 0012) | L | Icebox |
 | ARCH-2 | Roadmap and depth bar per phase: ADR 0012 accepted; split only for trust boundary, language, scaling or release cycle | S | Done (ADR 0012) |
 
 Source of scope: M001 in the master plan. Keep the backlog in sync when the plan changes.
