@@ -14,7 +14,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-C3 | `joat ls-files` and `joat status` (staged, modified, deleted, untracked) | M | Merged (PR #6, ADR 0011); awaiting learner defend |
 | M001-F2 | Support a project folder reached through a symlink or junction in `add` (including absolute path arguments through the link); today `add` refuses and `status` handles only symlinks | S | Todo (needs a native Windows test run) |
 | M001-F1 | Fix: `add` stores the path in the case typed on Windows/macOS; canonicalise to the on-disk case (see ADR 0011 known gaps) | S | Todo (needs a native Windows test run) |
-| M001-X1 | CI runs gofmt, vet, build and `go test -race` on Linux, Windows and macOS (first native run of the Windows/macOS-specific code); fix what it finds | S | In progress (branch `story/M001-X1-ci-matrix`) |
+| M001-X1 | CI runs gofmt, vet, build and `go test -race` on Linux, Windows and macOS (first native run of the Windows/macOS-specific code); fix what it finds | S | Done (PR #7): first run green on all three OS, all 6 packages natively on Windows |
 | M001-D | Trees and commits | L | Todo |
 | M001-E | History (`joat log`) | M | Todo |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Todo (end of sprint 1) |
