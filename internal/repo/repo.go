@@ -12,6 +12,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"github.com/priyanshupathak32/joat/internal/textsafe"
 )
 
 // DirName is the name of the repository directory inside a project.
@@ -82,11 +84,11 @@ func ResolveRoot(abs string) (string, error) {
 	case fi.Mode()&fs.ModeSymlink != 0:
 		resolved, err := filepath.EvalSymlinks(abs)
 		if err != nil {
-			return "", fmt.Errorf("resolve project folder %q: %w", abs, err)
+			return "", fmt.Errorf("resolve project folder %s: %w", textsafe.Quote(abs), err)
 		}
 		return resolved, nil
 	case fi.Mode()&fs.ModeIrregular != 0:
-		return "", fmt.Errorf("project folder %q is a junction or other reparse point (for example a OneDrive or mounted folder), which joat does not support; if it is a junction, run joat from its real path", abs)
+		return "", fmt.Errorf("project folder %s is a junction or other reparse point (for example a OneDrive or mounted folder), which joat does not support; if it is a junction, run joat from its real path", textsafe.Quote(abs))
 	}
 	return abs, nil
 }

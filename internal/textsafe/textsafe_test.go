@@ -14,6 +14,7 @@ func TestQuote(t *testing.T) {
 		{"bidi override", "evil" + bidi + "txt", `"evil\u202etxt"`},
 		{"invalid utf-8", "bad\x9bbyte", `"bad\x9bbyte"`},
 		{"embedded quote", `a"b`, `"a\"b"`},
+		{"line separator", "a" + string(rune(0x2028)) + "b", `"a\u2028b"`},
 	}
 	for _, tt := range tests {
 		if got := Quote(tt.in); got != tt.want {

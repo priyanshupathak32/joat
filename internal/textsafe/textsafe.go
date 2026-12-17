@@ -11,10 +11,12 @@ import (
 	"unicode/utf8"
 )
 
-// Unsafe reports characters that can change what a terminal shows: control characters
-// and Unicode format characters (category Cf).
+// Unsafe reports characters that can change what a terminal shows: control characters,
+// Unicode format characters (category Cf) and the line and paragraph separators U+2028
+// and U+2029. Known limit: a clean name that contains a literal backslash followed by "n"
+// prints like an escaped name with a real newline; the two cannot be told apart in a message.
 func Unsafe(r rune) bool {
-	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r)
 }
 
 // Clean reports whether s is valid UTF-8 without any unsafe character.

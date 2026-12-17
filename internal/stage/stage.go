@@ -195,15 +195,20 @@ func inside(base, abs string) (string, bool) {
 	return rel, true
 }
 
-// underRoot returns abs rewritten to live under root, and reports whether it does. An
-// absolute argument can name the project in several spellings: through a symlinked project
-// folder (rawRoot), by the real path (root), or through links, junctions, short names or
-// other letter case in the folders above it (macOS /var is /private/var; a Windows temp
-// folder is RUNNER~1 for runneradmin). The last form is recognised by identity: walk up the
-// argument's own path, as typed and without resolving any link, until a folder is the same
-// folder as root; the rest of the path is kept as typed. The result is always root plus a
-// relative path without "..", and collect checks every component below root with Lstat,
-// so a link inside the project is still refused whatever the spelling of the root.
+// underRoot returns abs (which must already be cleaned) rewritten to live under root, and
+// reports whether it does. An absolute argument can name the project in several spellings:
+// through a symlinked project folder (rawRoot), by the real path (root), or through links,
+// junctions, short names or other letter case in the folders above it (macOS /var is
+// /private/var; a Windows temp folder is RUNNER~1 for runneradmin). The last form is
+// recognised by identity: look at the argument's own path, as typed and without resolving
+// any link, from the top down, and take the SHALLOWEST folder that is the same folder as
+// root; the rest of the path is kept as typed. Shallowest matters: a link inside the project
+// that points back at the project (self -> .) lies below that first match, so it stays in the
+// remainder, where collect refuses it, instead of being silently resolved. The argument itself
+// is checked without following a link. The result is always root plus a relative path without
+// "..", and collect checks every component below root with Lstat. Limit: on a volume whose
+// server reports no usable file identity (some network shares), os.SameFile can be wrong and
+// an outside argument could map onto root; nothing outside root is ever read.
 func underRoot(rawRoot, root, abs string) (string, bool) {
 	for _, base := range []string{rawRoot, root} {
 		if rel, ok := inside(base, abs); ok {
@@ -219,26 +224,31 @@ func underRoot(rawRoot, root, abs string) (string, bool) {
 	if err != nil {
 		return abs, false
 	}
+	// Prefixes of abs from the top down: "/", "/a", "/a/b", ..., abs.
+	var prefixes []string
 	for dir := abs; ; {
-		// The argument itself is looked at without following a link: a link to the project
-		// folder is a link, and is refused later. Folders above it may be links; that is the point.
-		var fi fs.FileInfo
-		if dir == abs {
-			fi, err = os.Lstat(dir)
-		} else {
-			fi, err = os.Stat(dir)
-		}
-		if err == nil && os.SameFile(fi, rootInfo) {
-			if rel, err := filepath.Rel(dir, abs); err == nil {
-				return filepath.Join(root, rel), true
-			}
-			break
-		}
+		prefixes = append(prefixes, dir)
 		parent := filepath.Dir(dir)
 		if parent == dir {
 			break
 		}
 		dir = parent
+	}
+	for i := len(prefixes) - 1; i >= 0; i-- {
+		dir := prefixes[i]
+		var fi fs.FileInfo
+		if dir == abs {
+			fi, err = os.Lstat(dir) // the argument itself: never follow a link here
+		} else {
+			fi, err = os.Stat(dir) // folders above it may be links; that is the point
+		}
+		if err != nil || !os.SameFile(fi, rootInfo) {
+			continue
+		}
+		if rel, err := filepath.Rel(dir, abs); err == nil {
+			return filepath.Join(root, rel), true
+		}
+		break
 	}
 	return abs, false
 }
@@ -326,7 +336,7 @@ func collect(rawRoot, root, arg string, seen map[string]candidate, cache dirCach
 	}
 	abs := arg
 	if filepath.IsAbs(abs) {
-		abs, _ = underRoot(rawRoot, root, abs)
+		abs, _ = underRoot(rawRoot, root, filepath.Clean(abs))
 	} else {
 		abs = filepath.Join(root, arg)
 	}

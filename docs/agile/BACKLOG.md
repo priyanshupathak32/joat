@@ -13,7 +13,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-C2 | `joat add <path>...` stages files and folders | M | Merged (PR #5); awaiting learner defend |
 | M001-C3 | `joat ls-files` and `joat status` (staged, modified, deleted, untracked) | M | Merged (PR #6, ADR 0011); awaiting learner defend |
 | M001-F2 | Support a project folder reached through a symlink in `add`, including absolute path arguments through the link or short names above the project (junction project folders are refused clearly) | S | Done (branch `story/M001-F-add-hardening`, verified on Windows, macOS and Linux CI) |
-| M001-F1 | Fix: `add` stores the on-disk spelling of a typed path (case, Unicode form, 8.3 names) | S | Done (same branch, verified natively on Windows and macOS CI) |
+| M001-F1 | Fix: `add` stores the on-disk spelling of a typed path (case, Unicode form, 8.3 names) | S | Done (same branch; verified natively on Windows and macOS CI for case and Unicode spelling; 8.3 short names below the root have a Windows-only test that skips if the volume has none) |
 | M001-X1 | CI runs gofmt, vet, build and `go test -race` on Linux, Windows and macOS (first native run of the Windows/macOS-specific code); fix what it finds | S | Done (PR #7): first run green on all three OS, all 6 packages natively on Windows |
 | M001-D | Trees and commits | L | Todo |
 | M001-E | History (`joat log`) | M | Todo |

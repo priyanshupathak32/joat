@@ -557,15 +557,25 @@ func TestCanonicalName(t *testing.T) {
 	if got, err := canonicalName(dirCache{}, dir, "stranger.TXT", info(other, "stranger.txt")); err == nil || !strings.Contains(err.Error(), "cannot tell") {
 		t.Errorf("no match: got %q, err %v, want a 'cannot tell' error", got, err)
 	}
-	// Two names for one file (hard links) and a typed name matching neither: ambiguous.
-	if err := os.Link(filepath.Join(dir, "Real.txt"), filepath.Join(dir, "Alias.txt")); err != nil {
-		t.Logf("cannot create hard links here, skipping the ambiguity case: %v", err)
-	} else if got, err := canonicalName(dirCache{}, dir, "other-spelling", info(dir, "Real.txt")); err == nil {
-		t.Errorf("ambiguous: got %q, want an error", got)
-	}
 	// A folder that cannot be listed keeps the typed spelling.
 	if got, err := canonicalName(dirCache{}, filepath.Join(dir, "missing"), "A.txt", info(dir, "Real.txt")); err != nil || got != "A.txt" {
 		t.Errorf("unlistable folder: got %q, %v", got, err)
+	}
+}
+
+// Two names for one file (hard links) and a typed name matching neither: ambiguous, an error.
+func TestCanonicalNameAmbiguousHardLinks(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "Real.txt", "1")
+	if err := os.Link(filepath.Join(dir, "Real.txt"), filepath.Join(dir, "Alias.txt")); err != nil {
+		t.Skipf("cannot create hard links here: %v", err)
+	}
+	fi, err := os.Lstat(filepath.Join(dir, "Real.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := canonicalName(dirCache{}, dir, "other-spelling", pin(fi)); err == nil {
+		t.Errorf("got %q, want an ambiguity error", got)
 	}
 }
 
@@ -609,6 +619,72 @@ func TestAddAbsolutePathOtherSpellingStillRefusesLinksInsideTheProject(t *testin
 	// The same file through the real folder b is fine.
 	if res, err := Add(project, []string{filepath.Join(parent, "alias", "proj", "b", "f.txt")}); err != nil || res.New != 1 {
 		t.Errorf("through b: %+v, %v", res, err)
+	}
+}
+
+// A link inside the project that points back at the project (self -> .) must be refused in
+// every spelling of the project path. A walk that took the DEEPEST folder equal to the
+// project would resolve it silently when the project is typed through another spelling.
+func TestAddLinkBackToTheProjectIsRefusedInEverySpelling(t *testing.T) {
+	parent := t.TempDir()
+	project := filepath.Join(parent, "real", "proj")
+	if _, err := repo.Init(project); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "f.txt", "1")
+	if err := os.Symlink(filepath.Join(parent, "real"), filepath.Join(parent, "alias")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	if err := os.Symlink(".", filepath.Join(project, "self")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	sep := string(filepath.Separator)
+	for _, arg := range []string{
+		filepath.Join(project, "self", "f.txt"),
+		filepath.Join(parent, "alias", "proj", "self", "f.txt"),
+		filepath.Join(parent, "alias", "proj", "self"),
+		filepath.Join(parent, "alias", "proj", "self") + sep, // trailing separator must not make the link be followed
+	} {
+		if _, err := Add(project, []string{arg}); err == nil || !strings.Contains(err.Error(), "symbolic links") {
+			t.Errorf("Add(%q): err = %v, want a refusal because self is a symlink", arg, err)
+		}
+	}
+}
+
+// The project folder itself, named by an absolute path in another spelling, stages the
+// whole project: it is the same folder.
+func TestAddProjectFolderByAnotherSpelling(t *testing.T) {
+	parent := t.TempDir()
+	project := filepath.Join(parent, "real", "proj")
+	if _, err := repo.Init(project); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "f.txt", "1")
+	if err := os.Symlink(filepath.Join(parent, "real"), filepath.Join(parent, "alias")); err != nil {
+		t.Skipf("cannot create symlinks here: %v", err)
+	}
+	res, err := Add(project, []string{filepath.Join(parent, "alias", "proj")})
+	if err != nil || res.New != 1 {
+		t.Errorf("result = %+v, err = %v, want 1 new", res, err)
+	}
+}
+
+// On Windows a long name has an 8.3 short name; adding by the short name must stage the long one.
+// Skipped where short names do not exist (non-Windows, or generation switched off on the volume).
+func TestAddByWindowsShortName(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("8.3 short names exist only on Windows")
+	}
+	project, repoDir := newProject(t)
+	write(t, project, "LongFileName.txt", "x")
+	if _, err := os.Lstat(filepath.Join(project, "LONGFI~1.TXT")); err != nil {
+		t.Skip("8.3 short names are not generated on this volume")
+	}
+	if _, err := Add(project, []string{"LONGFI~1.TXT"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := staged(t, repoDir); len(got) != 1 || got["LongFileName.txt"] == "" {
+		t.Errorf("index = %v, want only LongFileName.txt", got)
 	}
 }
 
