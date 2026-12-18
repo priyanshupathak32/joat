@@ -18,7 +18,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-D1 | Tree objects, `tree.Build`, `joat write-tree`, `cat-file` lists trees (ADR 0013) | M | Done (merged #11); learner defend pending |
 | M001-D2 | Commit objects, HEAD and branch file with a lock-protected update, `joat commit -m`, `cat-file` for commits (ADR 0014) | M | Done (merged #12); learner defend pending |
 | M001-D3 | `status` compares the index with the HEAD tree (flatten a tree to path -> blob); amend ADR 0011 | M | Done (merged #13); learner defend pending |
-| M001-E | History (`joat log`) | M | Todo |
+| M001-E | History (`joat log [--oneline] [-n N]`, `commit.Walk`) (ADR 0015) | M | ADR 0015 proposed; awaiting learner decision |
 | M001-V1 | Mermaid architecture diagrams in `docs/architecture.md`, linked from the README | S | Done (merged #10); check rendering on GitHub |
 | M001-V2 | `joat viz`: print the object graph and index as Mermaid (later also DOT), a learning and debugging aid, not the product UI | M | Todo, after M001-D (needs commits and trees to be worth drawing) |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
