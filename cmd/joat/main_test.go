@@ -889,6 +889,9 @@ func TestStatusShowsADeletionInTheIndex(t *testing.T) {
 
 // Branch names and paths are made terminal-safe in the status header and lists.
 func TestStatusOutputIsTerminalSafe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("an escape character cannot be part of a file name on Windows, so such a branch cannot exist there")
+	}
 	t.Chdir(t.TempDir())
 	if err := run([]string{"init"}, &bytes.Buffer{}); err != nil {
 		t.Fatal(err)

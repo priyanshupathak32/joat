@@ -409,7 +409,10 @@ func snapshot(t *testing.T, dir string) map[string]string {
 			return err
 		}
 		if d.IsDir() {
-			out[rel] = "dir " + fi.ModTime().String()
+			// No modification time for folders: NTFS updates it lazily after a delete, so it can
+			// differ between two snapshots with nothing written in between. A created or removed
+			// file still shows, because its path is a key in this map.
+			out[rel] = "dir"
 			return nil
 		}
 		data, err := os.ReadFile(p)
