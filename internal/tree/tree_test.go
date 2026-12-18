@@ -464,14 +464,25 @@ func TestBuildReusesTreesLeftByAnInterruptedRun(t *testing.T) {
 func TestBuildRefusesAnOverlongNameBeforeWritingAnything(t *testing.T) {
 	repo := t.TempDir()
 	long := strings.Repeat("n", maxNameLen+1)
-	ix := setIndex(t, repo, map[string]string{"a/ok.txt": "ok", "z/" + long: "x"})
-	blobs := countObjects(t, repo)
-	_, err := Build(repo, ix)
-	if err == nil || !strings.Contains(err.Error(), "z/") || !strings.Contains(err.Error(), "longer than") {
-		t.Fatalf("err = %v, want it to name the staged path and the length rule", err)
-	}
-	if got := countObjects(t, repo); got != blobs {
-		t.Errorf("%d tree objects written before the refusal", got-blobs)
+	// Two shapes. With the long name at the root, a check done late (inside Write) would
+	// always write the "a" tree first, so this case fails deterministically on such code;
+	// the nested case checks that the error names the staged path.
+	for _, tc := range []struct {
+		files map[string]string
+		want  string
+	}{
+		{map[string]string{"a/ok.txt": "ok", long: "x"}, "longer than"},
+		{map[string]string{"a/ok.txt": "ok", "z/" + long: "x"}, "z/"},
+	} {
+		ix := setIndex(t, repo, tc.files)
+		blobs := countObjects(t, repo)
+		_, err := Build(repo, ix)
+		if err == nil || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "longer than") {
+			t.Fatalf("err = %v, want it to mention %q and the length rule", err, tc.want)
+		}
+		if got := countObjects(t, repo); got != blobs {
+			t.Errorf("%d tree objects written before the refusal", got-blobs)
+		}
 	}
 	// A name exactly at the cap is fine.
 	ok := setIndex(t, repo, map[string]string{strings.Repeat("n", maxNameLen): "x"})

@@ -8,7 +8,7 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - **Last verified checkpoint:** `bddd8b4` (main; code identical to `a7c273d`, eval re-run green 2026-12-17): `scripts/eval.ps1` green (gofmt, vet, build, `go test -race` in Docker; packages cmd/joat, index, repo, stage, status, store, textsafe) and the CI matrix green natively on Linux, Windows and macOS. CLI works: `init`, `add`, `ls-files [-s]`, `status`, `hash-object [-w]`, `cat-file` (a captured session is in the study guide).
 - **Study guide:** `notes/study-guides/sprint-1.md` written (ADR 0010, story M001-G1); the learner has **not read it yet** (sprint review pending).
 - **Visualization:** none in the product yet (web UI is M006). Mermaid diagrams written in `docs/architecture.md` (M001-V1, branch `docs/visual-architecture`, stacked on the ADR 0012 branch, docs only, not rendered locally, check on GitHub). `joat viz` planned as M001-V2 after M001-D. Draft Sprint 1 review and draft Sprint 2 plan (`notes/sprints/sprint-2.md`, goal: first commit) written; learner has not approved.
-- **PR #10** (diagrams) open, stacked on #9. **ADR 0013 (tree format, proposed)** written on branch `docs/ADR-0013-tree-format` for story M001-D1; learner approves or changes its recommendations before any code. Sprint 2 decisions: hours not a constraint, Rust hello crate in Sprint 3, D1/D2 split approved.
+- **PR #10** (diagrams) open, stacked on #9. **M001-D1 (trees) built** on `story/M001-D1-trees` (stacked on `docs/ADR-0013-tree-format` and `docs/visual-architecture`, nothing pushed yet): ADR 0013 accepted by the learner, new `internal/tree` package, kind-aware `store`, `joat write-tree`, `cat-file` lists trees. Critic r1 1 major, r2 2 major, r3 none; eval green (8 packages, `-race`) on the last commit. Deferred gaps are listed in ADR 0013 (child kind unchecked, Unicode/case duplicates, HFS+, reserved names). Not run on CI yet. Learner has not defended it. Sprint 2 decisions: hours not a constraint, Rust hello crate in Sprint 3, D1/D2 split approved.
 - **Next action:** Learner merges PR #9 (ADR 0012 roadmap), reads the Sprint 1 study guide (full or sprint-1-short.pdf) and does its self-check; then Sprint 1 review, retro and Sprint 2 planning (M001-D trees and commits, split first; M001-L2 hexid; Rust track M002-R1..R3). Learner decides: Rust timing (Sprint 2 all Go with Rust reading, or hello crate in week 1) and weekly hours. Learner backs up notes/.
 
 ## Done (verified only)
@@ -36,6 +36,7 @@ Single source of truth for "where are we". A new session reads this first. Updat
 
 ## Session log (newest first, 5 lines max each)
 ### 2026-12-18 (session 5)
+- Built M001-D1 (ADR 0013 accepted, trees, `write-tree`): 3 critic rounds, eval green. Two bugs worth remembering: printf `\0` followed by digits is an octal escape (wrong test vectors; use `\x00`), and a 255-byte name cap would have rejected legal NTFS names.
 - Learner asked how to get visualization. Agreed: diagrams now, `joat viz` after commits exist, web UI stays M006.
 - Wrote `docs/architecture.md` (7 Mermaid diagrams, built vs planned labelled), README link, backlog M001-V1/V2. Drafted Sprint 1 review and Sprint 2 plan (private). Docs only, eval not run.
 ### 2026-12-17 (session 4, later)

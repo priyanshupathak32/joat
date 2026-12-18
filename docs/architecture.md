@@ -1,6 +1,6 @@
 # JoAT architecture at a glance
 
-Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the browser. Everything under "Built" matches the code at the time of writing (checked against the imports and functions in `cmd/joat` and `internal/`). Everything under "Planned" is a map from [ADR 0012](decisions/0012-platform-roadmap-and-service-boundaries.md), not built.
+Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the browser. Everything under "Built" matches the code at the time of writing (checked against the imports and functions in `cmd/joat` and `internal/`). Diagram 5 mixes both and colours each part. Everything else under "Planned" is a map from [ADR 0012](decisions/0012-platform-roadmap-and-service-boundaries.md), not built.
 
 ## Built
 
@@ -102,7 +102,7 @@ stateDiagram-v2
     Staged --> Committed: M001-D (not built)
 ```
 
-## Planned (not built)
+## Built and planned
 
 ### 5. Today and the next object types
 Blobs and trees exist (`joat write-tree`, [ADR 0013](decisions/0013-tree-object-format.md)). M001-D2 adds commits (a snapshot plus parent), and then `refs/` holds branch names. This is the picture a future `joat viz` would draw from real data (see the backlog).
@@ -125,7 +125,7 @@ flowchart LR
 
 Green: exists. Yellow: planned. Note `b.txt` is one blob shared by both snapshots; that sharing is what content addressing buys.
 
-### 6. Phase order (ADR 0012)
+### 6. Phase order (ADR 0012, planned)
 Each phase must meet the depth bar before the next starts. Only M001 is under way, and only its first half.
 
 ```mermaid
@@ -144,7 +144,7 @@ flowchart LR
     class M2,M3,M4,M5,M6,M7,M8,M9 todo
 ```
 
-### 7. Where the service boundaries would fall
+### 7. Where the service boundaries would fall (planned)
 Modular monolith until a component has a different trust boundary, language, scaling need or release cycle. The first two splits are the CI runner (runs untrusted code) and the Rust pack tool. Nothing here exists yet.
 
 ```mermaid
@@ -173,4 +173,4 @@ flowchart TB
 ## How to check these against the code
 - Package graph: `grep -rn "joat/internal" cmd internal --include=*.go | grep -v _test` lists every import used in diagram 1.
 - On-disk layout: run `joat init` in an empty folder, then `joat add` a file, and list `.joat/`.
-- Diagrams 5 to 7 are plans; they are not evidence of anything built.
+- Diagram 5 is built only where green (blobs and trees, in `internal/store` and `internal/tree`); commits and refs are plans. Diagrams 6 and 7 are plans; they are not evidence of anything built.
