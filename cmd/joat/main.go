@@ -16,6 +16,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/status"
 	"github.com/priyanshupathak32/joat/internal/store"
 	"github.com/priyanshupathak32/joat/internal/textsafe"
+	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
 const usage = `usage:
@@ -24,7 +25,8 @@ const usage = `usage:
   joat ls-files [-s]             list staged paths; -s adds mode and object ID
   joat status                    show staged, modified, deleted and untracked files
   joat hash-object [-w] <file>   print the object ID of a file; -w also stores it in the repository
-  joat cat-file <id>             print the content of a stored object`
+  joat write-tree                store the staged files as tree objects and print the root tree ID
+  joat cat-file <id>             print a stored blob, or list the entries of a stored tree`
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -54,6 +56,8 @@ func run(args []string, stdout io.Writer) error {
 		return showStatus(args[1:], stdout)
 	case "hash-object":
 		return hashObject(args[1:], stdout)
+	case "write-tree":
+		return writeTree(args[1:], stdout)
 	case "cat-file":
 		return catFile(args[1:], stdout)
 	default:
@@ -238,9 +242,48 @@ func catFile(args []string, stdout io.Writer) error {
 		return err
 	}
 	content, err := store.ReadBlob(root, args[0])
+	if errors.Is(err, store.ErrWrongType) {
+		return catTree(root, args[0], stdout)
+	}
 	if err != nil {
 		return err
 	}
 	_, err = stdout.Write(content)
 	return err
+}
+
+// catTree prints one line per entry: mode, kind, ID, then the name (made safe to print).
+func catTree(root, id string, stdout io.Writer) error {
+	entries, err := tree.Read(root, id)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		kind := store.KindBlob
+		if e.Mode == tree.ModeDir {
+			kind = store.KindTree
+		}
+		fmt.Fprintf(stdout, "%s %s %s %s\n", e.Mode, kind, e.ID, display(e.Name))
+	}
+	return nil
+}
+
+func writeTree(args []string, stdout io.Writer) error {
+	if len(args) != 0 {
+		return usageError(usage)
+	}
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	ix, err := index.Read(root)
+	if err != nil {
+		return err
+	}
+	id, err := tree.Build(root, ix)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, id)
+	return nil
 }

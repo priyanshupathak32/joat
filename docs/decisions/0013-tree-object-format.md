@@ -1,6 +1,6 @@
 # 0013 - Tree object format
 
-- **Status:** proposed (2026-12-18), waiting for the learner's decision on the open points. Recommendations are marked **Recommended**. Story: M001-D1.
+- **Status:** accepted (2026-12-18). Learner accepted every recommendation (marked **Recommended**). Story: M001-D1.
 - **Context:** a blob is the content of one file. A commit needs to say "the whole project looked like this", including folders. A **tree** is that: the listing of one folder, where each entry is a file (pointing to a blob) or a subfolder (pointing to another tree). A tree's ID is the hash of its listing, so it changes if and only if something inside it changes, and an unchanged subfolder keeps the same ID in every snapshot (that sharing is why Git is cheap to store). The format fixes tree IDs, so changing it later changes every ID, like ADR 0005 did for blobs. Today `store` knows only blobs, and `ReadBlob` already rejects any object whose header is not `blob `, so a tree can never be returned as file content by mistake.
 - **Options and choices:**
   1. **Hashed bytes.** Same scheme as blobs: `sha256("tree <size>\0" + body)`, stored as zlib of that same header and body at `objects/xx/rest`. The type word in the header keeps a tree and a blob with identical bytes from sharing an ID. **Recommended** (nothing new to learn, one storage path for every object type).

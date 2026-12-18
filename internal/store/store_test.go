@@ -221,3 +221,85 @@ func TestConcurrentWritesSameContent(t *testing.T) {
 		t.Errorf("read back: %q, %v", got, err)
 	}
 }
+
+// Objects of different kinds never share an ID, even with identical bytes (ADR 0013).
+func TestKindIsPartOfTheID(t *testing.T) {
+	blobID := HashBlob([]byte("same"))
+	treeID, err := HashObject(KindTree, []byte("same"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if blobID == treeID {
+		t.Errorf("a blob and a tree with identical bytes got the same ID %s", blobID)
+	}
+	// Independent vector: printf 'tree 0\x00' | sha256sum
+	empty, _ := HashObject(KindTree, nil)
+	if want := "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"; empty != want {
+		t.Errorf("empty tree ID = %s, want %s", empty, want)
+	}
+	if _, err := HashObject("commit", nil); err == nil {
+		t.Error("HashObject accepted an unknown kind")
+	}
+}
+
+func TestReadObjectChecksTheKind(t *testing.T) {
+	repo := t.TempDir()
+	blobID, err := WriteBlob(repo, []byte("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	treeID, err := WriteObject(repo, KindTree, []byte("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadBlob(repo, treeID); !errors.Is(err, ErrWrongType) {
+		t.Errorf("ReadBlob of a tree: err = %v, want ErrWrongType", err)
+	}
+	if _, err := ReadObject(repo, KindTree, blobID); !errors.Is(err, ErrWrongType) {
+		t.Errorf("ReadObject(tree) of a blob: err = %v, want ErrWrongType", err)
+	}
+	if got, err := ReadObject(repo, KindTree, treeID); err != nil || string(got) != "hello" {
+		t.Errorf("ReadObject(tree) = %q, %v", got, err)
+	}
+	if _, err := WriteObject(repo, "commit", nil); err == nil {
+		t.Error("WriteObject accepted an unknown kind")
+	}
+	if _, err := ReadObject(repo, "commit", blobID); err == nil {
+		t.Error("ReadObject accepted an unknown kind")
+	}
+}
+
+func TestUnknownKindInStoredHeaderIsCorrupt(t *testing.T) {
+	repo := t.TempDir()
+	raw := []byte("widget 3\x00abc")
+	id := hashBytes(raw)
+	plant(t, filepath.Join(repo, "objects", id[:2], id[2:]), zlibBytes(t, raw))
+	if _, err := ReadBlob(repo, id); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("err = %v, want ErrCorrupt (a wrong kind word is not a wrong-type object we know)", err)
+	}
+}
+
+func TestExists(t *testing.T) {
+	repo := t.TempDir()
+	id, err := WriteBlob(repo, []byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := Exists(repo, id); err != nil || !ok {
+		t.Errorf("Exists(stored) = %v, %v", ok, err)
+	}
+	if ok, err := Exists(repo, strings.Repeat("0", 64)); err != nil || ok {
+		t.Errorf("Exists(absent) = %v, %v", ok, err)
+	}
+	if _, err := Exists(repo, "../x"); err == nil {
+		t.Error("Exists accepted an invalid ID")
+	}
+	// A folder where an object file should be does not count as stored.
+	other := strings.Repeat("1", 64)
+	if err := os.MkdirAll(filepath.Join(repo, "objects", other[:2], other[2:]), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := Exists(repo, other); err != nil || ok {
+		t.Errorf("Exists(folder) = %v, %v, want false", ok, err)
+	}
+}

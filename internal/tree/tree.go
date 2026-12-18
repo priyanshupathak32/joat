@@ -1,0 +1,186 @@
+// Package tree implements JoAT's tree objects: the listing of one folder, where every
+// entry is a file (pointing at a blob) or a subfolder (pointing at another tree).
+//
+// The format is specified in docs/decisions/0013-tree-object-format.md. The body of a
+// tree object is one line per entry, sorted by name (raw bytes), no duplicates:
+//
+//	<mode> <id> <name>\n
+//
+// stored through package store as an object of kind "tree".
+package tree
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/store"
+)
+
+const (
+	// ModeFile is a file entry; it is the only file mode the index records (ADR 0006).
+	ModeFile = index.ModeFile
+	// ModeDir is a subfolder entry. Always six digits so the field width is fixed.
+	ModeDir = "040000"
+)
+
+// ErrCorrupt is returned when a tree object's body does not follow the format.
+var ErrCorrupt = errors.New("tree is corrupt")
+
+// Entry is one line of a tree.
+type Entry struct {
+	Mode string // ModeFile or ModeDir
+	ID   string // blob ID for a file, tree ID for a folder
+	Name string // a single path component, never containing "/"
+}
+
+func validateEntry(e Entry) error {
+	if e.Mode != ModeFile && e.Mode != ModeDir {
+		return fmt.Errorf("unsupported mode %q for %q", e.Mode, e.Name)
+	}
+	if !store.ValidID(e.ID) {
+		return fmt.Errorf("invalid object id %q for %q", e.ID, e.Name)
+	}
+	if err := index.ValidateComponent(e.Name); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Encode returns the body of a tree object for entries. It validates every entry, sorts
+// a copy by name, and rejects duplicate names, so the same set of entries always gives
+// the same bytes (and therefore the same ID) whatever order it was given in.
+func Encode(entries []Entry) ([]byte, error) {
+	sorted := slices.Clone(entries)
+	slices.SortFunc(sorted, func(a, b Entry) int { return strings.Compare(a.Name, b.Name) })
+	var sb strings.Builder
+	for i, e := range sorted {
+		if err := validateEntry(e); err != nil {
+			return nil, err
+		}
+		if i > 0 && sorted[i-1].Name == e.Name {
+			return nil, fmt.Errorf("duplicate name %q", e.Name)
+		}
+		sb.WriteString(e.Mode + " " + e.ID + " " + e.Name + "\n")
+	}
+	return []byte(sb.String()), nil
+}
+
+// Decode parses the body of a tree object. It is strict: an entry that is not valid, a
+// body that does not end in a newline, or names that are not strictly increasing (which
+// covers both unsorted and duplicate names) return an error wrapping ErrCorrupt.
+func Decode(body []byte) ([]Entry, error) {
+	if len(body) == 0 {
+		return nil, nil // the empty tree
+	}
+	text, ok := strings.CutSuffix(string(body), "\n")
+	if !ok {
+		return nil, fmt.Errorf("%w: body does not end with a newline (truncated?)", ErrCorrupt)
+	}
+	var entries []Entry
+	for i, line := range strings.Split(text, "\n") {
+		// SplitN with 3 keeps spaces inside the name intact.
+		fields := strings.SplitN(line, " ", 3)
+		if len(fields) != 3 {
+			return nil, fmt.Errorf("%w: line %d: want \"<mode> <id> <name>\"", ErrCorrupt, i+1)
+		}
+		e := Entry{Mode: fields[0], ID: fields[1], Name: fields[2]}
+		if err := validateEntry(e); err != nil {
+			return nil, fmt.Errorf("%w: line %d: %v", ErrCorrupt, i+1, err)
+		}
+		if i > 0 && e.Name <= entries[i-1].Name {
+			return nil, fmt.Errorf("%w: line %d: name %q is duplicated or out of order", ErrCorrupt, i+1, e.Name)
+		}
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
+// Write stores a tree object for entries in the repository at repo (the .joat directory)
+// and returns its ID. Every child object must already be stored: a tree is never created
+// pointing at nothing. Writing a tree that is already stored does nothing.
+func Write(repo string, entries []Entry) (string, error) {
+	body, err := Encode(entries)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range entries {
+		ok, err := store.Exists(repo, e.ID)
+		if err != nil {
+			return "", err
+		}
+		if !ok {
+			return "", fmt.Errorf("%q points to object %s, which is not in the store", e.Name, e.ID)
+		}
+	}
+	return store.WriteObject(repo, store.KindTree, body)
+}
+
+// Read returns the entries of the tree with the given ID. It does not follow the
+// children. A body that does not follow the format wraps ErrCorrupt; asking for an ID
+// that is not a tree wraps store.ErrWrongType.
+func Read(repo, id string) ([]Entry, error) {
+	body, err := store.ReadObject(repo, store.KindTree, id)
+	if err != nil {
+		return nil, err
+	}
+	entries, err := Decode(body)
+	if err != nil {
+		return nil, fmt.Errorf("tree %s: %w", id, err)
+	}
+	return entries, nil
+}
+
+// node is a folder being assembled from index paths.
+type node struct {
+	files map[string]string // name -> blob ID
+	dirs  map[string]*node  // name -> subfolder
+}
+
+func newNode() *node { return &node{files: map[string]string{}, dirs: map[string]*node{}} }
+
+// Build writes one tree per folder in ix, deepest folders first, and returns the ID of
+// the root tree. The index must not name a path as both a file and a folder. Trees
+// written before a later step fails stay in the store; they are unreferenced and
+// harmless, and a retry reuses them.
+func Build(repo string, ix *index.Index) (string, error) {
+	root := newNode()
+	for _, e := range ix.Entries() {
+		parts := strings.Split(e.Path, "/")
+		n := root
+		for _, dir := range parts[:len(parts)-1] {
+			if _, clash := n.files[dir]; clash {
+				return "", fmt.Errorf("the index has %q as both a file and a folder", e.Path)
+			}
+			next, ok := n.dirs[dir]
+			if !ok {
+				next = newNode()
+				n.dirs[dir] = next
+			}
+			n = next
+		}
+		name := parts[len(parts)-1]
+		if _, clash := n.dirs[name]; clash {
+			return "", fmt.Errorf("the index has %q as both a file and a folder", e.Path)
+		}
+		n.files[name] = e.ID
+	}
+	return writeNode(repo, root)
+}
+
+func writeNode(repo string, n *node) (string, error) {
+	entries := make([]Entry, 0, len(n.files)+len(n.dirs))
+	for name, id := range n.files {
+		entries = append(entries, Entry{Mode: ModeFile, ID: id, Name: name})
+	}
+	for name, sub := range n.dirs {
+		id, err := writeNode(repo, sub)
+		if err != nil {
+			return "", err
+		}
+		entries = append(entries, Entry{Mode: ModeDir, ID: id, Name: name})
+	}
+	return Write(repo, entries)
+}

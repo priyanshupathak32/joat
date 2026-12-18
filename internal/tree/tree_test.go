@@ -1,0 +1,446 @@
+package tree
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/store"
+)
+
+// ID of the blob "hello" (see package store tests).
+const helloID = "8aec4e4876f854f688d0ebfc8f37598f38e5fd6903cccc850ca36591175aeb60"
+
+// Vectors computed independently of this code, with printf and sha256sum:
+//
+//	empty:  printf 'tree 0\x00' | sha256sum
+//	one:    printf 'tree 78\x00100644 <helloID> a.txt\n' | sha256sum
+//	nested: printf 'tree <n>\x00040000 <one> d\n' | sha256sum
+//
+// (Use \x00, not \0: printf reads "\0100644" as an octal escape.)
+const (
+	emptyTreeID  = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+	oneEntryID   = "1e7f3b7682a836bd768b43577b3ab737b7c15f27209e84dccfe9733d28d68027"
+	nestedRootID = "947a5b3e529ee10c6ca6c0c856d95d60c272d4917d3aeaa755865c47af40f69d"
+)
+
+func blob(t *testing.T, repo, content string) string {
+	t.Helper()
+	id, err := store.WriteBlob(repo, []byte(content))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func countObjects(t *testing.T, repo string) int {
+	t.Helper()
+	n := 0
+	filepath.WalkDir(filepath.Join(repo, "objects"), func(_ string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			n++
+		}
+		return nil
+	})
+	return n
+}
+
+func TestKnownVectors(t *testing.T) {
+	repo := t.TempDir()
+	blob(t, repo, "hello")
+
+	got, err := Write(repo, nil)
+	if err != nil || got != emptyTreeID {
+		t.Errorf("empty tree = %s, %v; want %s", got, err, emptyTreeID)
+	}
+	one, err := Write(repo, []Entry{{ModeFile, helloID, "a.txt"}})
+	if err != nil || one != oneEntryID {
+		t.Fatalf("one-entry tree = %s, %v; want %s", one, err, oneEntryID)
+	}
+	root, err := Write(repo, []Entry{{ModeDir, one, "d"}})
+	if err != nil || root != nestedRootID {
+		t.Errorf("nested tree = %s, %v; want %s", root, err, nestedRootID)
+	}
+}
+
+func TestIDDoesNotDependOnEntryOrder(t *testing.T) {
+	repo := t.TempDir()
+	h := blob(t, repo, "hello")
+	w := blob(t, repo, "world")
+	a := []Entry{{ModeFile, h, "a"}, {ModeFile, w, "b"}, {ModeFile, h, "c d"}}
+	b := []Entry{a[2], a[0], a[1]}
+	ida, err := Write(repo, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idb, err := Write(repo, b)
+	if err != nil || ida != idb {
+		t.Errorf("ids differ: %s vs %s (%v)", ida, idb, err)
+	}
+	// The caller's slice is not reordered.
+	if b[0].Name != "c d" {
+		t.Error("Write reordered the caller's slice")
+	}
+}
+
+func TestRoundTripWithAwkwardNames(t *testing.T) {
+	repo := t.TempDir()
+	h := blob(t, repo, "hello")
+	in := []Entry{
+		{ModeFile, h, "with space.txt"},
+		{ModeFile, h, "ünïcode"},
+		{ModeFile, h, "joat~notes.txt"}, // legal: only joat~<digits> is refused
+		{ModeFile, h, "UPPER"},
+		{ModeFile, h, "lower"},
+	}
+	id, err := Write(repo, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := Read(repo, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != len(in) {
+		t.Fatalf("read %d entries, wrote %d", len(out), len(in))
+	}
+	for i := 1; i < len(out); i++ {
+		if out[i-1].Name >= out[i].Name {
+			t.Errorf("entries not sorted by raw bytes: %q before %q", out[i-1].Name, out[i].Name)
+		}
+	}
+	if out[0].Name != "UPPER" { // 'U' (0x55) sorts before lowercase
+		t.Errorf("first entry = %q, want UPPER (byte order)", out[0].Name)
+	}
+}
+
+func TestEncodeRejectsBadEntries(t *testing.T) {
+	good := Entry{ModeFile, helloID, "a"}
+	tests := []struct {
+		name string
+		es   []Entry
+	}{
+		{"duplicate name", []Entry{good, good}},
+		{"duplicate name, different kind", []Entry{good, {ModeDir, helloID, "a"}}},
+		{"bad mode", []Entry{{"100755", helloID, "a"}}},
+		{"short mode", []Entry{{"40000", helloID, "a"}}},
+		{"short id", []Entry{{ModeFile, "abc", "a"}}},
+		{"uppercase id", []Entry{{ModeFile, strings.ToUpper(helloID), "a"}}},
+		{"empty name", []Entry{{ModeFile, helloID, ""}}},
+		{"dot", []Entry{{ModeFile, helloID, "."}}},
+		{"dotdot", []Entry{{ModeFile, helloID, ".."}}},
+		{"slash", []Entry{{ModeFile, helloID, "a/b"}}},
+		{"backslash", []Entry{{ModeFile, helloID, `a\b`}}},
+		{"colon", []Entry{{ModeFile, helloID, "a:b"}}},
+		{"newline", []Entry{{ModeFile, helloID, "a\nb"}}},
+		{"carriage return", []Entry{{ModeFile, helloID, "a\rb"}}},
+		{"NUL", []Entry{{ModeFile, helloID, "a\x00b"}}},
+		{"trailing dot", []Entry{{ModeFile, helloID, "a."}}},
+		{"trailing space", []Entry{{ModeFile, helloID, "a "}}},
+		{"repository folder", []Entry{{ModeDir, helloID, ".joat"}}},
+		{"repository folder, other case", []Entry{{ModeDir, helloID, ".JOAT"}}},
+		{"short name of repository folder", []Entry{{ModeDir, helloID, "JOAT~1"}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := Encode(tt.es); err == nil {
+				t.Errorf("Encode accepted %+v", tt.es)
+			}
+		})
+	}
+}
+
+func TestDecodeRejectsCorruptBodies(t *testing.T) {
+	a := "100644 " + helloID + " a\n"
+	b := "100644 " + helloID + " b\n"
+	tests := []struct {
+		name string
+		body string
+	}{
+		{"missing final newline", strings.TrimSuffix(a, "\n")},
+		{"unsorted", b + a},
+		{"duplicate", a + a},
+		{"blank line", a + "\n" + b},
+		{"two fields", "100644 " + helloID + "\n"},
+		{"bad mode", "100755 " + helloID + " a\n"},
+		{"short id", "100644 abc a\n"},
+		{"uppercase id", "100644 " + strings.ToUpper(helloID) + " a\n"},
+		{"bad name", "100644 " + helloID + " ..\n"},
+		{"slash in name", "100644 " + helloID + " a/b\n"},
+		{"carriage return", "100644 " + helloID + " a\r\n"},
+		{"just a newline", "\n"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Decode([]byte(tt.body))
+			if !errors.Is(err, ErrCorrupt) {
+				t.Errorf("Decode(%q) err = %v, want ErrCorrupt", tt.body, err)
+			}
+		})
+	}
+	if es, err := Decode(nil); err != nil || len(es) != 0 {
+		t.Errorf("Decode(empty) = %v, %v; want no entries and no error", es, err)
+	}
+}
+
+func TestReadChecksKindAndFormat(t *testing.T) {
+	repo := t.TempDir()
+	h := blob(t, repo, "hello")
+	if _, err := Read(repo, h); !errors.Is(err, store.ErrWrongType) {
+		t.Errorf("Read of a blob: err = %v, want ErrWrongType", err)
+	}
+	// An intact tree object whose body breaks the format (unsorted).
+	bad := "100644 " + helloID + " b\n100644 " + helloID + " a\n"
+	id, err := store.WriteObject(repo, store.KindTree, []byte(bad))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Read(repo, id); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Read of an unsorted tree: err = %v, want ErrCorrupt", err)
+	}
+	if _, err := Read(repo, strings.Repeat("0", 64)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("Read of an absent tree: err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestWriteRefusesMissingChildrenAndWritesNothing(t *testing.T) {
+	repo := t.TempDir()
+	h := blob(t, repo, "hello")
+	before := countObjects(t, repo)
+	_, err := Write(repo, []Entry{{ModeFile, h, "ok"}, {ModeFile, strings.Repeat("0", 64), "gone"}})
+	if err == nil || !strings.Contains(err.Error(), "not in the store") {
+		t.Fatalf("err = %v, want a missing-object error", err)
+	}
+	if after := countObjects(t, repo); after != before {
+		t.Errorf("object count %d -> %d: a tree was written despite the failure", before, after)
+	}
+}
+
+func setIndex(t *testing.T, repo string, files map[string]string) *index.Index {
+	t.Helper()
+	ix := index.New()
+	for p, content := range files {
+		if err := ix.Set(index.Entry{Path: p, Mode: index.ModeFile, ID: blob(t, repo, content)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return ix
+}
+
+// treeIDs returns every tree ID reachable from root, root included.
+func treeIDs(t *testing.T, repo, root string) map[string]bool {
+	t.Helper()
+	seen := map[string]bool{}
+	var walk func(id string)
+	walk = func(id string) {
+		seen[id] = true
+		es, err := Read(repo, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range es {
+			if e.Mode == ModeDir {
+				walk(e.ID)
+			}
+		}
+	}
+	walk(root)
+	return seen
+}
+
+func TestBuildEmptyIndexIsTheEmptyTree(t *testing.T) {
+	repo := t.TempDir()
+	id, err := Build(repo, index.New())
+	if err != nil || id != emptyTreeID {
+		t.Errorf("Build(empty) = %s, %v; want %s", id, err, emptyTreeID)
+	}
+}
+
+func TestBuildMatchesTheKnownNestedVector(t *testing.T) {
+	repo := t.TempDir()
+	id, err := Build(repo, setIndex(t, repo, map[string]string{"d/a.txt": "hello"}))
+	if err != nil || id != nestedRootID {
+		t.Errorf("Build = %s, %v; want %s", id, err, nestedRootID)
+	}
+}
+
+func TestBuildNestedFolders(t *testing.T) {
+	repo := t.TempDir()
+	ix := setIndex(t, repo, map[string]string{
+		"top.txt":     "t",
+		"a/b/c.txt":   "c",
+		"a/b/d.txt":   "d",
+		"a/e.txt":     "e",
+		"a.txt":       "sorts between a and a/ in path order",
+		"x/same1.txt": "same",
+	})
+	root, err := Build(repo, ix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// root, a, a/b, x
+	if got := len(treeIDs(t, repo, root)); got != 4 {
+		t.Errorf("reachable trees = %d, want 4 (root, a, a/b, x)", got)
+	}
+	es, err := Read(repo, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"a", "a.txt", "top.txt", "x"}
+	for i, e := range es {
+		if e.Name != want[i] {
+			t.Errorf("root entry %d = %q, want %q", i, e.Name, want[i])
+		}
+	}
+	if es[0].Mode != ModeDir || es[1].Mode != ModeFile {
+		t.Errorf("modes = %s, %s; want folder then file", es[0].Mode, es[1].Mode)
+	}
+}
+
+func TestIdenticalFoldersShareOneTreeAndBuildIsIdempotent(t *testing.T) {
+	repo := t.TempDir()
+	files := map[string]string{"one/f.txt": "same", "two/f.txt": "same", "two/g.txt": "other"}
+	ix := setIndex(t, repo, files)
+	first, err := Build(repo, ix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := countObjects(t, repo)
+	second, err := Build(repo, ix)
+	if err != nil || second != first {
+		t.Fatalf("second Build = %s, %v; want %s", second, err, first)
+	}
+	if countObjects(t, repo) != n {
+		t.Error("a repeated Build wrote new objects")
+	}
+
+	// "one" and a folder with identical content share an ID: add "three/f.txt".
+	files["three/f.txt"] = "same"
+	root, err := Build(repo, setIndex(t, repo, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	es, _ := Read(repo, root)
+	ids := map[string]string{}
+	for _, e := range es {
+		ids[e.Name] = e.ID
+	}
+	if ids["one"] != ids["three"] {
+		t.Error("folders with identical content have different tree IDs")
+	}
+	if ids["one"] == ids["two"] {
+		t.Error("folders with different content have the same tree ID")
+	}
+}
+
+func TestChangingOneFileChangesExactlyTheTreesOnItsPath(t *testing.T) {
+	repo := t.TempDir()
+	files := map[string]string{"a/b/c.txt": "v1", "a/other.txt": "o", "z/z.txt": "z"}
+	before, err := Build(repo, setIndex(t, repo, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["a/b/c.txt"] = "v2"
+	after, err := Build(repo, setIndex(t, repo, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, now := treeIDs(t, repo, before), treeIDs(t, repo, after)
+	if len(old) != 4 || len(now) != 4 { // root, a, a/b, z
+		t.Fatalf("tree counts = %d and %d, want 4 and 4", len(old), len(now))
+	}
+	common := 0
+	for id := range now {
+		if old[id] {
+			common++
+		}
+	}
+	// Root, a and a/b change (3 new IDs); z is untouched and shared (1 common).
+	if common != 1 {
+		t.Errorf("%d trees unchanged, want exactly 1 (the z folder)", common)
+	}
+}
+
+func TestBuildRefusesFileAndFolderWithTheSameName(t *testing.T) {
+	repo := t.TempDir()
+	for _, files := range []map[string]string{
+		{"a": "file", "a/b": "inside"},
+		{"x/a": "file", "x/a/b": "inside"},
+	} {
+		before := countObjects(t, repo)
+		_, err := Build(repo, setIndex(t, repo, files))
+		if err == nil || !strings.Contains(err.Error(), "both a file and a folder") {
+			t.Errorf("Build(%v) err = %v", files, err)
+		}
+		// setIndex wrote the blobs (2 each); no tree may have been written.
+		if got := countObjects(t, repo) - before; got > 2 {
+			t.Errorf("Build wrote %d extra objects despite the conflict", got-2)
+		}
+	}
+}
+
+func TestBuildWithAMissingBlobWritesNoTree(t *testing.T) {
+	repo := t.TempDir()
+	ix := index.New()
+	if err := ix.Set(index.Entry{Path: "d/x.txt", Mode: index.ModeFile, ID: strings.Repeat("a", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Build(repo, ix); err == nil || !strings.Contains(err.Error(), "not in the store") {
+		t.Errorf("err = %v, want a missing-object error", err)
+	}
+	if n := countObjects(t, repo); n != 0 {
+		t.Errorf("%d objects written, want 0", n)
+	}
+}
+
+// A failure part-way leaves only unreferenced, harmless trees, and a retry succeeds with
+// the same ID as an uninterrupted run.
+func TestRetryAfterAPartialFailure(t *testing.T) {
+	repo := t.TempDir()
+	good := setIndex(t, repo, map[string]string{"a/ok.txt": "ok"})
+	if err := good.Set(index.Entry{Path: "b/late.txt", Mode: index.ModeFile, ID: store.HashBlob([]byte("late"))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Build(repo, good); err == nil {
+		t.Fatal("Build succeeded with a missing blob")
+	}
+	blob(t, repo, "late") // the missing object appears
+	retry, err := Build(repo, good)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clean := t.TempDir()
+	want, err := Build(clean, setIndex(t, clean, map[string]string{"a/ok.txt": "ok", "b/late.txt": "late"}))
+	if err != nil || retry != want {
+		t.Errorf("retry = %s, clean run = %s (%v)", retry, want, err)
+	}
+}
+
+func TestConcurrentBuildsAgree(t *testing.T) {
+	repo := t.TempDir()
+	ix := setIndex(t, repo, map[string]string{"a/b/c.txt": "c", "a/d.txt": "d", "e.txt": "e"})
+	const workers = 8
+	ids := make([]string, workers)
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			ids[i], errs[i] = Build(repo, ix)
+		}()
+	}
+	wg.Wait()
+	for i := range workers {
+		if errs[i] != nil {
+			t.Fatalf("worker %d: %v", i, errs[i])
+		}
+		if ids[i] != ids[0] {
+			t.Errorf("worker %d got %s, worker 0 got %s", i, ids[i], ids[0])
+		}
+	}
+}
