@@ -347,7 +347,7 @@ func logCmd(args []string, stdout io.Writer) error {
 	err = commit.Walk(root, tip.Commit, limit, func(id string, c commit.Commit) error {
 		if oneline {
 			subject, _, _ := strings.Cut(strings.TrimSpace(c.Message), "\n")
-			fmt.Fprintf(out, "%s %s\n", shortID(id), display(subject))
+			fmt.Fprintf(out, "%s %s\n", shortID(id), displayLine(subject))
 			return out.err
 		}
 		if !first {
@@ -364,14 +364,17 @@ func logCmd(args []string, stdout io.Writer) error {
 			if line == "" {
 				fmt.Fprintln(out)
 			} else {
-				// A tab is a control character, but ordinary in pasted code: show it as four spaces.
-				fmt.Fprintf(out, "    %s\n", display(strings.ReplaceAll(line, "\t", "    ")))
+				fmt.Fprintf(out, "    %s\n", displayLine(line))
 			}
 		}
 		return out.err
 	})
 	return logResult(err)
 }
+
+// displayLine is display for one line of a commit message. A tab is a control character, but
+// ordinary in pasted code, so it is shown as four spaces instead of getting the line quoted.
+func displayLine(line string) string { return display(strings.ReplaceAll(line, "\t", "    ")) }
 
 // shortID is the abbreviated form of an object ID used by "log --oneline": its first 12 hex
 // characters. M001-L2 (hexid.Short) is meant to replace it.

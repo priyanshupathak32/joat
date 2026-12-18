@@ -1188,4 +1188,11 @@ func TestLogShowsTabsAsSpaces(t *testing.T) {
 	if !strings.Contains(out, "\n        indented\n") || strings.Contains(out, `\t`) {
 		t.Errorf("log = %q, want the tab shown as four spaces after the indent", out)
 	}
+	runOK(t, "add", "hello.txt")
+	os.WriteFile("hello.txt", []byte("v2"), 0o644)
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "fix\tthing")
+	if one := runOK(t, "log", "--oneline", "-n", "1"); !strings.HasSuffix(one, " fix    thing\n") {
+		t.Errorf("log --oneline = %q, want the tab shown as four spaces", one)
+	}
 }
