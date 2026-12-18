@@ -1,6 +1,6 @@
 # 0014 - Commit objects, branch references and HEAD
 
-- **Status:** proposed (2026-12-18), waiting for the learner's decision on the open points. Recommendations are marked **Recommended**. Stories: M001-D2 (this ADR), then M001-D3 and M001-E (see Scope).
+- **Status:** accepted (2026-12-18). Learner accepted every recommendation (marked **Recommended**). Stories: M001-D2 (this ADR), then M001-D3 and M001-E (see Scope).
 - **Context:** a tree (ADR 0013) is a snapshot of the folders. A **commit** adds the meaning: "this snapshot, made by this person at this time, with this message, on top of that earlier commit". Following the parent links gives history. A commit is stored as an object like blobs and trees, so its ID is the hash of its bytes and changing anything (the message, the time, the parent) gives a different ID. Something also has to say *which commit is the latest*: a **reference** (a small file holding a commit ID) and **HEAD** (a file saying which reference is current). Unlike objects, a reference is the one place where JoAT changes a file in place, so it is where concurrency matters: two commits at the same moment must not silently lose one.
 - **Options and choices:**
   1. **Commit body format.**
