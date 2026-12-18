@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -513,5 +514,165 @@ func TestConcurrentBuildsAgree(t *testing.T) {
 		if ids[i] != ids[0] {
 			t.Errorf("worker %d got %s, worker 0 got %s", i, ids[i], ids[0])
 		}
+	}
+}
+
+func setFile(t *testing.T, ix *index.Index, path, id string) {
+	t.Helper()
+	if err := ix.Set(index.Entry{Path: path, Mode: index.ModeFile, ID: id}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFlatten(t *testing.T) {
+	repo := t.TempDir()
+	ix := index.New()
+	a := blob(t, repo, "a")
+	b := blob(t, repo, "b")
+	c := blob(t, repo, "c")
+	setFile(t, ix, "top.txt", a)
+	setFile(t, ix, "d/mid.txt", b)
+	setFile(t, ix, "d/e/deep.txt", c)
+	root, err := Build(repo, ix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Flatten(repo, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"top.txt": a, "d/mid.txt": b, "d/e/deep.txt": c}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Flatten = %v, want %v", got, want)
+	}
+}
+
+func TestFlattenEmptyTreeAndWrongKind(t *testing.T) {
+	repo := t.TempDir()
+	empty, err := Write(repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Flatten(repo, empty); err != nil || len(got) != 0 {
+		t.Errorf("Flatten(empty) = %v, %v; want no files", got, err)
+	}
+	if _, err := Flatten(repo, blob(t, repo, "x")); !errors.Is(err, store.ErrWrongType) {
+		t.Errorf("Flatten(blob) err = %v, want ErrWrongType", err)
+	}
+	// A blob in a folder slot.
+	bad, err := store.WriteObject(repo, store.KindTree, []byte(ModeDir+" "+blob(t, repo, "y")+" d\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Flatten(repo, bad); !errors.Is(err, store.ErrWrongType) {
+		t.Errorf("Flatten(tree with a blob as folder) err = %v, want ErrWrongType", err)
+	}
+}
+
+// Decode already refuses such a name, so this checks the end result (an error) rather than
+// which layer refused it; the path-length limit that only Flatten enforces is tested below.
+func TestFlattenRefusesUnstageableNames(t *testing.T) {
+	repo := t.TempDir()
+	// ".joat" is refused already by Decode (via ValidateComponent), so Flatten never sees it.
+	body := []byte(ModeFile + " " + blob(t, repo, "z") + " .joat\n")
+	id, err := store.WriteObject(repo, store.KindTree, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Flatten(repo, id); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Flatten(tree naming .joat) err = %v, want ErrCorrupt", err)
+	}
+}
+
+func TestFlattenStopsAtTheEntryLimit(t *testing.T) {
+	repo := t.TempDir()
+	ix := index.New()
+	for _, n := range []string{"a", "b", "c", "d", "e"} {
+		setFile(t, ix, n+".txt", blob(t, repo, n))
+	}
+	root, err := Build(repo, ix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := maxFlatEntries
+	maxFlatEntries = 4
+	defer func() { maxFlatEntries = old }()
+	if _, err := Flatten(repo, root); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Flatten over the limit err = %v, want ErrCorrupt", err)
+	}
+	maxFlatEntries = 5
+	if _, err := Flatten(repo, root); err != nil {
+		t.Errorf("Flatten at exactly the limit: %v", err)
+	}
+}
+
+// One tree named many times in a row must not expand without bound.
+func TestFlattenSharedSubtreeBlowUpIsCapped(t *testing.T) {
+	repo := t.TempDir()
+	leaf, err := Write(repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := leaf
+	for level := 0; level < 12; level++ { // 12 levels, 4 names each: 4^12 visits if not capped
+		var es []Entry
+		for _, n := range []string{"a", "b", "c", "d"} {
+			es = append(es, Entry{Mode: ModeDir, ID: id, Name: n})
+		}
+		if id, err = Write(repo, es); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := maxFlatEntries
+	maxFlatEntries = 10_000
+	defer func() { maxFlatEntries = old }()
+	if _, err := Flatten(repo, id); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Flatten of a shared-subtree blow-up err = %v, want ErrCorrupt", err)
+	}
+}
+
+// Each name is legal alone (under 1024 bytes) but the combined path is over 4096 bytes: only
+// Flatten's total-path check stops this, and it is what bounds the depth of the walk.
+func TestFlattenRefusesPathsOverTheLengthLimit(t *testing.T) {
+	repo := t.TempDir()
+	id, err := Write(repo, []Entry{{Mode: ModeFile, ID: blob(t, repo, "leaf"), Name: "f.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := strings.Repeat("n", 1000)
+	for level := 0; level < 5; level++ { // 5 x 1001 bytes plus "f.txt" is over 4096
+		if id, err = Write(repo, []Entry{{Mode: ModeDir, ID: id, Name: name}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Flatten(repo, id); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Flatten of a 5000-byte path err = %v, want ErrCorrupt", err)
+	}
+}
+
+// Few entries but long paths: the byte budget stops it where the entry cap would not.
+func TestFlattenStopsAtThePathByteBudget(t *testing.T) {
+	repo := t.TempDir()
+	leaf, err := Write(repo, []Entry{{Mode: ModeFile, ID: blob(t, repo, "x"), Name: strings.Repeat("f", 500)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var es []Entry
+	for _, n := range []string{"a", "b", "c", "d"} {
+		es = append(es, Entry{Mode: ModeDir, ID: leaf, Name: n})
+	}
+	root, err := Write(repo, es)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := maxFlatBytes
+	defer func() { maxFlatBytes = old }()
+	maxFlatBytes = 4*502 - 1 // four paths of 502 bytes each, one byte short
+	if _, err := Flatten(repo, root); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Flatten over the byte budget err = %v, want ErrCorrupt", err)
+	}
+	maxFlatBytes = 4 * 502
+	if got, err := Flatten(repo, root); err != nil || len(got) != 4 {
+		t.Errorf("Flatten at exactly the budget = %d files, %v; want 4, nil", len(got), err)
 	}
 }

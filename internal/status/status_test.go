@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/stage"
 	"github.com/priyanshupathak32/joat/internal/store"
+	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
 func newProject(t *testing.T) (project, repoDir string) {
@@ -72,7 +74,9 @@ func check(t *testing.T, got, want Result) {
 		return s
 	}
 	for name, pair := range map[string][2][]string{
-		"Staged":    {got.Staged, want.Staged},
+		"Added":     {got.Added, want.Added},
+		"Changed":   {got.Changed, want.Changed},
+		"Removed":   {got.Removed, want.Removed},
 		"Modified":  {got.Modified, want.Modified},
 		"Deleted":   {got.Deleted, want.Deleted},
 		"Untracked": {got.Untracked, want.Untracked},
@@ -101,12 +105,12 @@ func TestUntrackedFilesAreListedSortedAndRepoDirIsIgnored(t *testing.T) {
 	check(t, compute(t, project), Result{Untracked: []string{"a.txt", "b.txt", "src/deep/c.txt"}})
 }
 
-func TestStagedAndUnchangedIsCleanApartFromStaged(t *testing.T) {
+func TestStagedAndUnchangedIsCleanApartFromAdded(t *testing.T) {
 	project, _ := newProject(t)
 	write(t, project, "a.txt", "1")
 	write(t, project, "dir/b.txt", "2")
 	add(t, project, ".")
-	check(t, compute(t, project), Result{Staged: []string{"a.txt", "dir/b.txt"}})
+	check(t, compute(t, project), Result{Added: []string{"a.txt", "dir/b.txt"}})
 }
 
 func TestModifiedIsDetectedByContentNotTimestamp(t *testing.T) {
@@ -124,7 +128,7 @@ func TestModifiedIsDetectedByContentNotTimestamp(t *testing.T) {
 	// Different content, same length: modified.
 	write(t, project, "a.txt", "two")
 
-	check(t, compute(t, project), Result{Staged: []string{"a.txt", "b.txt"}, Modified: []string{"a.txt"}})
+	check(t, compute(t, project), Result{Added: []string{"a.txt", "b.txt"}, Modified: []string{"a.txt"}})
 }
 
 func TestDeletedFile(t *testing.T) {
@@ -133,7 +137,7 @@ func TestDeletedFile(t *testing.T) {
 	write(t, project, "b.txt", "2")
 	add(t, project, ".")
 	remove(t, project, "a.txt")
-	check(t, compute(t, project), Result{Staged: []string{"a.txt", "b.txt"}, Deleted: []string{"a.txt"}})
+	check(t, compute(t, project), Result{Added: []string{"a.txt", "b.txt"}, Deleted: []string{"a.txt"}})
 }
 
 func TestAllFourStatesTogether(t *testing.T) {
@@ -146,7 +150,7 @@ func TestAllFourStatesTogether(t *testing.T) {
 	remove(t, project, "gone.txt")
 	write(t, project, "new.txt", "n")
 	check(t, compute(t, project), Result{
-		Staged:    []string{"edit.txt", "gone.txt", "keep.txt"},
+		Added:     []string{"edit.txt", "gone.txt", "keep.txt"},
 		Modified:  []string{"edit.txt"},
 		Deleted:   []string{"gone.txt"},
 		Untracked: []string{"new.txt"},
@@ -163,7 +167,7 @@ func TestFolderReplacedByFileAndFileByFolder(t *testing.T) {
 	remove(t, project, "b")
 	write(t, project, "b/y.txt", "now a folder")
 	check(t, compute(t, project), Result{
-		Staged:    []string{"a/x.txt", "b"},
+		Added:     []string{"a/x.txt", "b"},
 		Deleted:   []string{"a/x.txt", "b"},
 		Untracked: []string{"a", "b/y.txt"},
 	})
@@ -216,7 +220,7 @@ func TestLinksAreNeverFollowedOrListedAsUntracked(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, compute(t, project), Result{
-		Staged:   []string{"tracked.txt"},
+		Added:    []string{"tracked.txt"},
 		Modified: []string{"tracked.txt"},
 		Skipped:  2, // linkdir, linkfile
 	})
@@ -236,7 +240,7 @@ func TestStagedFileInsideReplacedFolderIsDeletedNotReadThroughLink(t *testing.T)
 	}
 	// d/x.txt would hash the same through the link, but status must not look through it.
 	check(t, compute(t, project), Result{
-		Staged:  []string{"d/x.txt"},
+		Added:   []string{"d/x.txt"},
 		Deleted: []string{"d/x.txt"},
 		Skipped: 1,
 	})
@@ -325,7 +329,7 @@ func TestProjectFolderThatIsASymlink(t *testing.T) {
 	if err := os.Symlink(project, link); err != nil {
 		t.Skipf("cannot create symlinks here: %v", err)
 	}
-	check(t, compute(t, link), Result{Staged: []string{"a.txt"}, Untracked: []string{"b.txt"}})
+	check(t, compute(t, link), Result{Added: []string{"a.txt"}, Untracked: []string{"b.txt"}})
 }
 
 // Real Windows junctions: only the Windows CI job can create and test them.
@@ -346,7 +350,7 @@ func TestJunctionInsideTheProjectIsNeverEnteredOrListed(t *testing.T) {
 	write(t, project, "tracked.txt", "t")
 	add(t, project, ".")
 	makeJunction(t, filepath.Join(project, "jl"), outside)
-	check(t, compute(t, project), Result{Staged: []string{"tracked.txt"}, Skipped: 1})
+	check(t, compute(t, project), Result{Added: []string{"tracked.txt"}, Skipped: 1})
 }
 
 func TestJunctionAsProjectFolderIsRefusedClearly(t *testing.T) {
@@ -405,7 +409,10 @@ func snapshot(t *testing.T, dir string) map[string]string {
 			return err
 		}
 		if d.IsDir() {
-			out[rel] = "dir " + fi.ModTime().String()
+			// No modification time for folders: NTFS updates it lazily after a delete, so it can
+			// differ between two snapshots with nothing written in between. A created or removed
+			// file still shows, because its path is a key in this map.
+			out[rel] = "dir"
 			return nil
 		}
 		data, err := os.ReadFile(p)
@@ -419,4 +426,196 @@ func snapshot(t *testing.T, dir string) map[string]string {
 		t.Fatal(err)
 	}
 	return out
+}
+
+// --- comparison with the last commit (ADR 0011 amendment, M001-D3) ---
+
+var tester = commit.Identity{Name: "Test User", Email: "test@example.com"}
+
+// commitAll commits whatever is staged and fails the test if that is refused.
+func commitAll(t *testing.T, project, msg string) commit.Result {
+	t.Helper()
+	repoDir, err := repo.Check(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := commit.Do(repoDir, commit.Input{Author: tester, Message: msg, Now: time.Unix(1_700_000_000, 0).UTC()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestBranchAndHasCommits(t *testing.T) {
+	project, _ := newProject(t)
+	res := compute(t, project)
+	if res.Branch != "main" || res.HasCommits {
+		t.Errorf("fresh repository: Branch = %q, HasCommits = %v, want main, false", res.Branch, res.HasCommits)
+	}
+	write(t, project, "a.txt", "1")
+	add(t, project, ".")
+	commitAll(t, project, "first")
+	if res = compute(t, project); res.Branch != "main" || !res.HasCommits {
+		t.Errorf("after a commit: Branch = %q, HasCommits = %v, want main, true", res.Branch, res.HasCommits)
+	}
+}
+
+func TestCleanAfterCommit(t *testing.T) {
+	project, _ := newProject(t)
+	write(t, project, "a.txt", "1")
+	write(t, project, "d/e/b.txt", "2")
+	add(t, project, ".")
+	commitAll(t, project, "first")
+	check(t, compute(t, project), Result{})
+}
+
+func TestStagedChangeIsChangedNotAdded(t *testing.T) {
+	project, _ := newProject(t)
+	write(t, project, "a.txt", "old")
+	write(t, project, "keep.txt", "k")
+	add(t, project, ".")
+	commitAll(t, project, "first")
+	write(t, project, "a.txt", "new")
+	write(t, project, "fresh.txt", "f")
+	add(t, project, "a.txt", "fresh.txt")
+	check(t, compute(t, project), Result{Added: []string{"fresh.txt"}, Changed: []string{"a.txt"}})
+}
+
+func TestEditAfterStagingShowsInBothGroups(t *testing.T) {
+	project, _ := newProject(t)
+	write(t, project, "a.txt", "v1")
+	add(t, project, ".")
+	commitAll(t, project, "first")
+	write(t, project, "a.txt", "v2")
+	add(t, project, "a.txt")
+	write(t, project, "a.txt", "v3") // changed again after staging
+	check(t, compute(t, project), Result{Changed: []string{"a.txt"}, Modified: []string{"a.txt"}})
+}
+
+func TestUnstagedEditOfACommittedFileIsOnlyModified(t *testing.T) {
+	project, _ := newProject(t)
+	write(t, project, "a.txt", "v1")
+	add(t, project, ".")
+	commitAll(t, project, "first")
+	write(t, project, "a.txt", "v2")
+	check(t, compute(t, project), Result{Modified: []string{"a.txt"}})
+}
+
+func TestDeepChangeIsFoundByPathAndSiblingsAreQuiet(t *testing.T) {
+	project, _ := newProject(t)
+	write(t, project, "a/b/c/deep.txt", "1")
+	write(t, project, "a/b/other.txt", "2")
+	write(t, project, "z/same.txt", "3")
+	add(t, project, ".")
+	commitAll(t, project, "first")
+	write(t, project, "a/b/c/deep.txt", "changed")
+	add(t, project, ".")
+	check(t, compute(t, project), Result{Changed: []string{"a/b/c/deep.txt"}})
+}
+
+func TestFileRemovedFromTheIndexIsRemoved(t *testing.T) {
+	project, repoDir := newProject(t)
+	write(t, project, "a.txt", "1")
+	write(t, project, "b.txt", "2")
+	add(t, project, ".")
+	commitAll(t, project, "first")
+	// There is no "joat rm" yet, so drop the entry by rewriting the index directly.
+	ix, err := index.Read(repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix.Remove("a.txt")
+	if err := ix.Write(repoDir); err != nil {
+		t.Fatal(err)
+	}
+	check(t, compute(t, project), Result{Removed: []string{"a.txt"}, Untracked: []string{"a.txt"}})
+}
+
+// Corrupt history is an error, never "no commits": every file would look new.
+func TestBrokenHistoryIsAnError(t *testing.T) {
+	setup := func(t *testing.T) (project, repoDir, commitID string) {
+		project, repoDir = newProject(t)
+		write(t, project, "a.txt", "1")
+		add(t, project, ".")
+		return project, repoDir, commitAll(t, project, "first").ID
+	}
+	branchFile := func(repoDir string) string { return filepath.Join(repoDir, "refs", "heads", "main") }
+	missing := strings.Repeat("ab", 32)
+
+	type damageCase struct {
+		damage func(t *testing.T, project, repoDir, commitID string)
+		want   error // the kind of failure the message must wrap
+	}
+	cases := map[string]damageCase{
+		"branch names a missing object": {want: store.ErrNotFound, damage: func(t *testing.T, _, repoDir, _ string) {
+			os.WriteFile(branchFile(repoDir), []byte(missing+"\n"), 0o644)
+		}},
+		"branch names a blob": {want: store.ErrWrongType, damage: func(t *testing.T, _, repoDir, _ string) {
+			id, err := store.WriteBlob(repoDir, []byte("x"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(branchFile(repoDir), []byte(id+"\n"), 0o644)
+		}},
+		"commit's tree is missing": {want: store.ErrNotFound, damage: func(t *testing.T, _, repoDir, commitID string) {
+			c, err := commit.Read(repoDir, commitID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(objectPath(repoDir, c.Tree)); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		"folder slot holds a blob": {want: store.ErrWrongType, damage: func(t *testing.T, _, repoDir, _ string) {
+			blob, err := store.WriteBlob(repoDir, []byte("x"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			bad, err := store.WriteObject(repoDir, store.KindTree, []byte(tree.ModeDir+" "+blob+" d\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			c := commit.Commit{Tree: bad, Author: tester, Time: 1, Zone: "+0000", Message: "bad\n"}
+			id, err := commit.Write(repoDir, c)
+			if err != nil {
+				t.Fatal(err)
+			}
+			os.WriteFile(branchFile(repoDir), []byte(id+"\n"), 0o644)
+		}},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			project, repoDir, commitID := setup(t)
+			c.damage(t, project, repoDir, commitID)
+			before := snapshot(t, repoDir)
+			if _, err := Compute(project); !errors.Is(err, c.want) {
+				t.Fatalf("Compute on damaged history: err = %v, want it to wrap %v", err, c.want)
+			}
+			if !reflect.DeepEqual(before, snapshot(t, repoDir)) {
+				t.Error("a refused status changed the repository")
+			}
+		})
+	}
+}
+
+func objectPath(repoDir, id string) string {
+	return filepath.Join(repoDir, "objects", id[:2], id[2:])
+}
+
+// The success path after a commit (ReadTip, Flatten, the comparisons) must write nothing.
+func TestStatusAfterACommitChangesNothing(t *testing.T) {
+	project, repoDir := newProject(t)
+	write(t, project, "a/b.txt", "1")
+	write(t, project, "c.txt", "2")
+	add(t, project, ".")
+	commitAll(t, project, "first")
+	write(t, project, "c.txt", "changed")
+	write(t, project, "new.txt", "n")
+	before := snapshot(t, project)
+	for i := 0; i < 2; i++ {
+		compute(t, project)
+	}
+	if !reflect.DeepEqual(before, snapshot(t, project)) {
+		t.Errorf("status changed the project or the repository (repository at %s)", repoDir)
+	}
 }

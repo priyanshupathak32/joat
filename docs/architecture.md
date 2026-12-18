@@ -42,6 +42,8 @@ flowchart TD
     stage --> store
     stage --> textsafe
     status --> index
+    status --> commit
+    status --> tree
     status --> repo
     status --> store
     status --> textsafe
@@ -72,7 +74,7 @@ flowchart LR
 ```
 
 ### 3. What `joat add` and `joat status` do
-`add` copies content into the object store and records it in the index. `status` never writes: it hashes working files and compares them with the index (ADR 0011). `commit` turns the index into trees and a commit object, then moves the branch under a lock (ADR 0014); if the branch moved meanwhile it fails and the new commit stays unreferenced.
+`add` copies content into the object store and records it in the index. `status` never writes: it reads the last commit's tree and the index, hashes working files, and compares both pairs (ADR 0011, amended). `commit` turns the index into trees and a commit object, then moves the branch under a lock (ADR 0014); if the branch moved meanwhile it fails and the new commit stays unreferenced.
 
 ```mermaid
 sequenceDiagram
@@ -96,9 +98,11 @@ sequenceDiagram
 
     U->>C: joat status
     C->>W: Compute(project)
+    W->>R: ReadTip (HEAD, branch, last commit)
+    W->>O: tree.Flatten(last commit's tree)
     W->>I: Read
-    W->>W: walk the folder, hash each file
-    W-->>C: staged, modified, deleted, untracked
+    W->>W: index vs last commit; walk the folder, hash each file
+    W-->>C: added, changed, removed, modified, deleted, untracked
     C-->>U: report
 
     U->>C: joat commit -m "msg"
@@ -112,7 +116,7 @@ sequenceDiagram
 ```
 
 ### 4. The states a file moves through
-These are the four groups `joat status` reports today. `joat commit` exists, but `status` does not compare with the last commit yet (story M001-D3), so a committed file still shows as "staged".
+`joat status` now compares twice (ADR 0011, amended for M001-D3): the index against the last commit ("To be committed": new, modified, deleted) and the working folder against the index ("Not staged"), then lists untracked files. A path can be in both of the first two groups. The diagram shows the life of one file.
 
 ```mermaid
 stateDiagram-v2
@@ -122,7 +126,8 @@ stateDiagram-v2
     Modified --> Staged: joat add again
     Staged --> Deleted: file removed after add
     Deleted --> [*]
-    Staged --> Committed: joat commit (built; status does not show it until M001-D3)
+    Staged --> Committed: joat commit (status then shows nothing to commit)
+    Committed --> Modified: edit after commit
 ```
 
 ## The object graph, then the plans

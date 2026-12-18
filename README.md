@@ -2,7 +2,7 @@
 
 An integrated developer platform built from scratch in Go, as a two-year, free-first learning project: build the infrastructure that builds, ships and operates software.
 
-> **Status:** early. The first VCS pieces work from the command line: `joat init`, `joat add`, `joat ls-files [-s]`, `joat status`, `joat write-tree`, `joat commit -m`, `joat hash-object [-w]` and `joat cat-file` (staging, status, trees and commits work; `status` does not compare with the last commit yet and there is no `log`).
+> **Status:** early. The first VCS pieces work from the command line: `joat init`, `joat add`, `joat ls-files [-s]`, `joat status`, `joat write-tree`, `joat commit -m`, `joat hash-object [-w]` and `joat cat-file` (staging, status, trees and commits work; `status` compares with the last commit; there is no `log` yet).
 
 ## Goal
 Learn backend, systems and infrastructure engineering by building the interesting parts of a developer platform, and integrate mature tools where rebuilding them teaches little.
