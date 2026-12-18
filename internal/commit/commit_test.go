@@ -1,7 +1,12 @@
 package commit
 
 import (
+	"bytes"
+	"compress/zlib"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -278,25 +283,84 @@ func TestStamp(t *testing.T) {
 
 func TestNormalizeMessage(t *testing.T) {
 	good := map[string]string{
-		"hello":              "hello\n",
-		"hello\n":            "hello\n",
-		"hello\n\n\n":        "hello\n",
-		"  keep leading  \n": "  keep leading\n",
-		"line1\n\nline3":     "line1\n\nline3\n",
-		"tabs\t\r\n":         "tabs\n",
-		"esc \x1b[2J ok":     "esc \x1b[2J ok\n", // data, not printed raw by any command
+		"hello":                "hello\n",
+		"hello\n":              "hello\n",
+		"hello\n\n\n":          "hello\n",
+		"  keep leading  \n":   "  keep leading\n",
+		"line1\n\nline3":       "line1\n\nline3\n",
+		"tabs\t\r\n":           "tabs\n",
+		"windows\r\nlines\r\n": "windows\nlines\n",
+		"lone\rcarriage":       "lone\rcarriage\n",
+		"nbsp end\u00a0":       "nbsp end\n",
+		"esc \x1b[2J ok":       "esc \x1b[2J ok\n", // data, not printed raw by any command
 	}
 	for in, want := range good {
 		if got, err := NormalizeMessage(in); err != nil || got != want {
 			t.Errorf("NormalizeMessage(%q) = %q, %v; want %q", in, got, err, want)
 		}
 	}
-	for _, bad := range []string{"", "   ", "\n\n", "a\x00b", "a\xffb", strings.Repeat("x", 64*1024+1)} {
+	for _, bad := range []string{"", "   ", "\n\n", "\f", "\v\n", "\u00a0", "\u3000", "a\x00b", "a\xffb", strings.Repeat("x", 64*1024)} {
 		if _, err := NormalizeMessage(bad); err == nil {
 			t.Errorf("NormalizeMessage accepted %.20q", bad)
 		}
 	}
-	if _, err := NormalizeMessage(strings.Repeat("x", 64*1024)); err != nil {
-		t.Errorf("a message of exactly 64 KiB was refused: %v", err)
+	// The limit is on the stored form: text plus one newline is at most 64 KiB.
+	for _, n := range []int{64*1024 - 1} {
+		got, err := NormalizeMessage(strings.Repeat("x", n))
+		if err != nil || len(got) != 64*1024 {
+			t.Errorf("a message of %d bytes: %d stored, %v", n, len(got), err)
+		}
+	}
+}
+
+// plant stores raw (header and body) as an object file by hand, bypassing store's own
+// header writing, so a damaged header can be tested.
+func plant(t *testing.T, r, raw string) string {
+	t.Helper()
+	sum := sha256.Sum256([]byte(raw))
+	id := hex.EncodeToString(sum[:])
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	zw.Write([]byte(raw))
+	zw.Close()
+	path := filepath.Join(r, "objects", id[:2], id[2:])
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestReadRejectsAWrongOrNonCanonicalSize(t *testing.T) {
+	r := newRepo(t)
+	body := "tree " + emptyTreeID + "\nauthor A <a@b> 1 +0000\n\nmsg\n"
+	n := len(body)
+	for name, header := range map[string]string{
+		"size too small":      fmt.Sprintf("commit %d", n-1),
+		"size too big":        fmt.Sprintf("commit %d", n+1),
+		"leading zero":        fmt.Sprintf("commit 0%d", n),
+		"plus sign":           fmt.Sprintf("commit +%d", n),
+		"no size":             "commit ",
+		"kind word is a tree": fmt.Sprintf("tree %d", n),
+		"unknown kind word":   fmt.Sprintf("widget %d", n),
+	} {
+		id := plant(t, r, header+"\x00"+body)
+		_, err := Read(r, id)
+		switch name {
+		case "kind word is a tree":
+			if !errors.Is(err, store.ErrWrongType) {
+				t.Errorf("%s: err = %v, want ErrWrongType", name, err)
+			}
+		default:
+			if !errors.Is(err, store.ErrCorrupt) {
+				t.Errorf("%s: err = %v, want store.ErrCorrupt", name, err)
+			}
+		}
+	}
+	// The same body with the right header is fine.
+	if _, err := Read(r, plant(t, r, fmt.Sprintf("commit %d\x00", n)+body)); err != nil {
+		t.Errorf("a correct header was refused: %v", err)
 	}
 }

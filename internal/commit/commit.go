@@ -71,19 +71,20 @@ type Commit struct {
 	Message string // as NormalizeMessage returns it: ends in exactly one newline
 }
 
-// NormalizeMessage applies the message rules: valid UTF-8, no NUL, at most 64 KiB, not
-// empty after trimming trailing whitespace. It returns the trimmed text plus exactly one
-// final newline, which is the form stored in a commit.
+// NormalizeMessage applies the message rules: valid UTF-8, no NUL, Windows line breaks
+// (CR LF) turned into LF, not empty after trimming trailing whitespace of any kind, and
+// at most 64 KiB in the stored form. It returns the trimmed text plus exactly one final
+// newline, which is the form stored in a commit. A lone CR is kept as it is.
 func NormalizeMessage(raw string) (string, error) {
-	if len(raw) > maxMessageLen {
-		return "", fmt.Errorf("message is longer than %d bytes", maxMessageLen)
-	}
 	if !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
 		return "", errors.New("message must be valid UTF-8 without NUL")
 	}
-	trimmed := strings.TrimRight(raw, " \t\r\n")
+	trimmed := strings.TrimRightFunc(strings.ReplaceAll(raw, "\r\n", "\n"), unicode.IsSpace)
 	if trimmed == "" {
 		return "", errors.New("message is empty")
+	}
+	if len(trimmed)+1 > maxMessageLen {
+		return "", fmt.Errorf("message is longer than %d bytes", maxMessageLen)
 	}
 	return trimmed + "\n", nil
 }

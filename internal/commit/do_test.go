@@ -268,3 +268,20 @@ func TestConcurrentCommitsExactlyOneWins(t *testing.T) {
 		t.Errorf("winner = %+v, %v; want parent %s (no commit lost, none stacked wrongly)", c, err, first.ID)
 	}
 }
+
+// The size limit is on the stored form, so the whole commit path agrees with
+// NormalizeMessage at the boundary (no half-way refusal after trees were written).
+func TestMessageSizeBoundaryThroughDo(t *testing.T) {
+	r := newRepo(t)
+	stage(t, r, map[string]string{"a": "1"})
+	n := countObjects(t, r)
+	if _, err := Do(r, input(strings.Repeat("x", 64*1024))); err == nil || !strings.Contains(err.Error(), "longer than") {
+		t.Fatalf("err = %v, want the length refusal", err)
+	}
+	if countObjects(t, r) != n {
+		t.Error("an over-long message was refused only after trees were written")
+	}
+	if _, err := Do(r, input(strings.Repeat("x", 64*1024-1))); err != nil {
+		t.Errorf("a message that stores at exactly 64 KiB was refused: %v", err)
+	}
+}

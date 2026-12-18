@@ -87,7 +87,7 @@ func Branch(repoDir, name string) (id string, found bool, err error) {
 	if err := ValidBranch(name); err != nil {
 		return "", false, err
 	}
-	data, err := os.ReadFile(branchPath(repoDir, name))
+	data, err := readFileRetry(branchPath(repoDir, name))
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
 	}
@@ -155,6 +155,22 @@ func Update(repoDir, name, oldID, newID string) error {
 	}
 	done = true
 	return nil
+}
+
+// readFileRetry is os.ReadFile with a few quick retries on any error other than "does not
+// exist". On Windows, opening a file at the instant another process renames over it fails
+// with a sharing violation; a retry a few milliseconds later succeeds.
+func readFileRetry(path string) ([]byte, error) {
+	var data []byte
+	var err error
+	for attempt := 0; attempt < 10; attempt++ {
+		data, err = os.ReadFile(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return data, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return nil, err
 }
 
 // renameOver renames src onto dst. On Windows a rename onto a file that another process

@@ -154,9 +154,10 @@ func WriteBlob(repo string, content []byte) (string, error) {
 }
 
 // WriteObject stores body as an object of the given kind and returns its ID. Writing an
-// object that is already stored does nothing. It does not validate the body: for trees,
-// use package tree (Write, Build), which does; calling this with KindTree directly
-// bypasses the tree format checks and is meant for tests.
+// object that is already stored does nothing. It does not validate the body: for trees
+// and commits use package tree (Write, Build) and package commit (Write), which do;
+// calling this with KindTree or KindCommit directly bypasses the format checks and is
+// meant for tests.
 func WriteObject(repo, kind string, body []byte) (string, error) {
 	if !validKind(kind) {
 		return "", fmt.Errorf("unknown object kind %q", kind)

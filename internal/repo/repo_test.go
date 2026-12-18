@@ -114,7 +114,7 @@ func TestInitErrorMessageIsClear(t *testing.T) {
 
 // Note: the cleanup branch in Init (RemoveAll after a failed sub-folder) is not tested;
 // forcing mkdir to fail inside a fresh directory is platform specific. Recorded as deferred.
-func TestInitLeavesExactlyTwoFolders(t *testing.T) {
+func TestInitLeavesExactlyThreeEntries(t *testing.T) {
 	project := t.TempDir()
 	root, err := Init(project)
 	if err != nil {

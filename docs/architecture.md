@@ -14,7 +14,7 @@ flowchart TD
     status["status<br/>joat status"]
     index["index<br/>staging file"]
     repo["repo<br/>init, find the root"]
-    store["store<br/>blob and tree objects"]
+    store["store<br/>blob, tree and commit objects"]
     textsafe["textsafe<br/>safe printing of names"]
     tree["tree<br/>folder listings, joat write-tree"]
     commit["commit<br/>joat commit, commit objects"]
@@ -33,7 +33,6 @@ flowchart TD
     commit --> tree
     commit --> index
     commit --> refs
-    commit --> repo
     commit --> store
     refs --> index
     refs --> repo

@@ -3,7 +3,9 @@ package main
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -521,8 +523,9 @@ func TestCommitFlow(t *testing.T) {
 
 func TestCommitErrors(t *testing.T) {
 	inTempDir(t)
-	if err := run([]string{"commit", "-m", "x"}, &bytes.Buffer{}); err == nil {
-		t.Error("commit outside a repository succeeded")
+	setAuthor(t) // so the repository check, not the author check, is what refuses
+	if err := run([]string{"commit", "-m", "x"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("commit outside a repository: err = %v, want ErrNotRepo", err)
 	}
 	runOK(t, "init")
 	runOK(t, "add", "hello.txt")
@@ -622,5 +625,101 @@ func TestCatFileMakesCommitTextSafe(t *testing.T) {
 	}
 	if !strings.Contains(out, "clean first line") || !strings.Contains(out, "second line") {
 		t.Errorf("safe lines were lost: %q", out)
+	}
+}
+
+func TestCommitSummaryLineIsTerminalSafe(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	out := runOK(t, "commit", "-m", "\x1b[2Jwipe\x07 \u202eevil\n\nbody")
+	for _, r := range out {
+		if r == 0x1b || r == 0x07 || r == '\u202e' {
+			t.Fatalf("commit printed an unsafe character %U: %q", r, out)
+		}
+	}
+	if !strings.Contains(out, "wipe") {
+		t.Errorf("the summary lost its text: %q", out)
+	}
+}
+
+// TestMain lets the test binary act as the joat program: the concurrency test below starts
+// copies of it as real operating-system processes.
+func TestMain(m *testing.M) {
+	if os.Getenv("JOAT_TEST_AS_CLI") == "1" {
+		if err := run(os.Args[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "joat:", sanitize(err.Error()))
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// Real processes, not goroutines: several "joat commit" runs on the same parent at once.
+// Exactly one moves the branch; the others fail with a clear message; history stays a line.
+func TestConcurrentCommitProcesses(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	first := strings.Fields(runOK(t, "commit", "-m", "first"))[2]
+	if err := os.WriteFile("hello.txt", []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "hello.txt")
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const procs = 6
+	type result struct {
+		stdout, stderr string
+		err            error
+	}
+	results := make([]result, procs)
+	done := make(chan struct{})
+	for i := range procs {
+		go func() {
+			cmd := exec.Command(os.Args[0], "commit", "-m", fmt.Sprintf("process %d", i))
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "JOAT_TEST_AS_CLI=1")
+			var so, se bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &so, &se
+			err := cmd.Run()
+			results[i] = result{so.String(), se.String(), err}
+			done <- struct{}{}
+		}()
+	}
+	for range procs {
+		<-done
+	}
+
+	winner := -1
+	for i, r := range results {
+		if r.err == nil {
+			if winner >= 0 {
+				t.Fatalf("two processes both committed: %d and %d", winner, i)
+			}
+			winner = i
+			continue
+		}
+		if !strings.Contains(r.stderr, "changed while committing") &&
+			!strings.Contains(r.stderr, "in progress") &&
+			!strings.Contains(r.stderr, "nothing to commit") {
+			t.Errorf("process %d failed oddly: %v, stderr %q", i, r.err, r.stderr)
+		}
+	}
+	if winner < 0 {
+		t.Fatal("no process committed")
+	}
+	id := strings.Fields(results[winner].stdout)[1]
+	if data, _ := os.ReadFile(repo.DirName + "/refs/heads/main"); string(data) != id+"\n" {
+		t.Errorf("branch file = %q, want the winner's %s", data, id)
+	}
+	if shown := runOK(t, "cat-file", id); !strings.Contains(shown, "parent "+first+"\n") {
+		t.Errorf("the winner's parent is not the first commit:\n%s", shown)
 	}
 }
