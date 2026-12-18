@@ -4,19 +4,20 @@ Single source of truth for "where are we". A new session reads this first. Updat
 
 ## Now
 - **Sprint:** 1 (2026-12-14 to 2026-12-20), sprint file `notes/sprints/sprint-1.md`
-- **Story:** M001-F1/F2 `add` hardening on branch `story/M001-F-add-hardening` (PR #8, **open, awaiting learner merge**): `add` stages the on-disk spelling of a path (case, Unicode form, 8.3 names), supports a symlinked project folder, shares `repo.ResolveRoot` with `status`, new `textsafe` package. Critic r1 3 major, r2 1 major, r3 none; CI green on Ubuntu, Windows and macOS (run 50000385610) and eval green on `a7c273d`. Merged and awaiting learner defend: M001-B (object store), M001-A (`init`), M001-C1 (index), M001-C2 (`add`, PR #5), M001-C3 (`ls-files`/`status`, PR #6). Learning stories M001-L1 (Git objects) and M001-L2 (Go basics, `hexid.Short`) still open on the learner's side.
-- **Last verified checkpoint:** `a7c273d`: `scripts/eval.ps1` green (gofmt, vet, build, `go test -race` in Docker; packages cmd/joat, index, repo, stage, status, store, textsafe) and the CI matrix green natively on Linux, Windows and macOS. CLI works: `init`, `add`, `ls-files [-s]`, `status`, `hash-object [-w]`, `cat-file` (a captured session is in the study guide).
+- **Story:** none in progress; Sprint 1 build work is complete. Last: M001-F1/F2 `add` hardening (PR #8, **merged**, `bddd8b4`): `add` stages the on-disk spelling of a path (case, Unicode form, 8.3 names), supports a symlinked project folder, shares `repo.ResolveRoot` with `status`, new `textsafe` package. Critic r1 3 major, r2 1 major, r3 none; CI green on Ubuntu, Windows and macOS (run 50000385610) and eval green on `a7c273d`. Merged and awaiting learner defend: M001-B (object store), M001-A (`init`), M001-C1 (index), M001-C2 (`add`, PR #5), M001-C3 (`ls-files`/`status`, PR #6). Learning stories M001-L1 (Git objects) and M001-L2 (Go basics, `hexid.Short`) still open on the learner's side.
+- **Last verified checkpoint:** `bddd8b4` (main; code identical to `a7c273d`, eval re-run green 2026-12-17): `scripts/eval.ps1` green (gofmt, vet, build, `go test -race` in Docker; packages cmd/joat, index, repo, stage, status, store, textsafe) and the CI matrix green natively on Linux, Windows and macOS. CLI works: `init`, `add`, `ls-files [-s]`, `status`, `hash-object [-w]`, `cat-file` (a captured session is in the study guide).
 - **Study guide:** `notes/study-guides/sprint-1.md` written (ADR 0010, story M001-G1); the learner has **not read it yet** (sprint review pending).
-- **Next action:** Learner merges PR #8, reads the Sprint 1 study guide and does its self-check (section 14). Then Sprint 1 review and retro, and Sprint 2 planning: M001-D trees and commits (split it first), learner's M001-L2 `hexid`, Rust track M002-R1..R3 (ADR 0009). Learner should back up `notes/`.
+- **Next action:** Learner merges PR #9 (ADR 0012 roadmap), reads the Sprint 1 study guide (full or sprint-1-short.pdf) and does its self-check; then Sprint 1 review, retro and Sprint 2 planning (M001-D trees and commits, split first; M001-L2 hexid; Rust track M002-R1..R3). Learner decides: Rust timing (Sprint 2 all Go with Rust reading, or hello crate in week 1) and weekly hours. Learner backs up notes/.
 
 ## Done (verified only)
 - Repo, public GitHub repo, MIT license, README, CI, critic/fix/eval harness, Docker-on-demand eval.
 - M001-B object store (PR #1), M001-A `joat init` (PR #2), M001-C1 index package (PR #4): each merged with eval green and critic r2 free of blockers/majors; minors deferred in the sprint log.
 - M001-C2 `joat add` (PR #5): merged with eval green and critic r2 free of blockers/majors.
 - M001-C3 `ls-files` and `status` (PR #6) and M001-X1 CI matrix on three OSes (PR #7): merged, green.
-- M001-F1/F2 `add` hardening: built, eval and three-OS CI green on `a7c273d`, critic r3 free of blockers/majors (PR #8, not merged yet).
+- M001-F1/F2 `add` hardening: built, eval and three-OS CI green on `a7c273d`, critic r3 free of blockers/majors (PR #8, merged).
 - M001-G1 Sprint 1 study guide: written (not yet read by the learner).
-- ADRs 0001-0011 (0005 blob format, 0006 index format, 0007 private notes, 0008 `add` rules (amended), 0009 Rust where optimal, 0010 sprint study guide, 0011 status rules).
+- ADRs 0001-0012 (0012 platform roadmap and depth bar, 0005 blob format, 0006 index format, 0007 private notes, 0008 `add` rules (amended), 0009 Rust where optimal, 0010 sprint study guide, 0011 status rules).
+- ADR 0012 (platform roadmap M001-M009, build vs integrate, depth bar, 1.5-2 year horizon, no timeline pressure): written, PR #9 open awaiting learner merge. Planning only; nothing beyond M001 is built.
 - Not verified: anything the learner can "defend". No learning topic is marked verified. Run natively in CI (Windows and macOS): the whole suite, real junctions, case and Unicode spellings, 8.3 short names. Still only reasoned: FAT/exFAT/network volumes, a FIFO swapped in before open, concurrent `add`s, huge files.
 
 ## Blockers
@@ -32,8 +33,11 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - ARCH-1 (microservice boundaries, icebox): decide only after the local VCS works (modular monolith first).
 
 ## Session log (newest first, 5 lines max each)
+### 2026-12-17 (session 4, later)
+- PR #8 merged. Made a 5-page short study guide PDF (`notes/study-guides/sprint-1-short.pdf`). Learner and Claude shaped the long-term plan: ADR 0012 (PR #9) with phases M001-M009 (pull requests, CI, UI, security gates, observability, artifacts/deploy), build-vs-integrate rule, Redis/Valkey placement, depth bar. Horizon 1.5-2 years, no timeline pressure, resume only when finished.
+- Eval green on `bddd8b4`. Decisions open: Rust timing, weekly hours.
 ### 2026-12-17 (session 4)
-- Built and merged C3 (PR #6, ADR 0011) and the CI matrix (PR #7: Windows/macOS native runs green). Built the `add` hardening batch (PR #8): case/Unicode/8.3 spelling, linked project folder, `textsafe`, quoted errors; the real runners caught a `/var` vs `/private/var` and `RUNNER~1` bug Linux could not. Wrote the Sprint 1 study guide (`notes/study-guides/sprint-1.md`).
+- Built and merged C3 (PR #6, ADR 0011) and the CI matrix (PR #7: Windows/macOS native runs green). Built the `add` hardening batch (PR #8): case/Unicode/8.3 spelling, linked project folder, `textsafe`, quoted errors; the real runners caught a `/var` vs `/private/var` and `RUNNER~1` bug Linux could not. Wrote the Sprint 1 study guide (`notes/study-guides/sprint-1.md`, plus a 5-page `sprint-1-short.pdf`). PR #8 merged by the learner. EOD eval green on `bddd8b4`.
 - Plan change: Rust only where optimal, each component its own ADR (0009; Rust learning starts sprint 2, backlog M002-R1..R3). Sprint-end study guide, a standalone document per sprint (0010; M001-G1 due end of sprint 1).
 - Critic: C3 r1 4 major, r2 4 major (3 caused by my own r1 fix), r3 none; hardening r1 3 major, r2 1 major, r3 none. Eval and CI green on `a7c273d`.
 ### 2026-12-16 (session 3)
