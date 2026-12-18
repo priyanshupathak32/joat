@@ -18,6 +18,9 @@ Learn backend, systems and infrastructure engineering by building the interestin
 
 Git interoperability (import and export in both directions) is not in the first milestone but is planned for the future; see [ADR 0003](docs/decisions/0003-defer-git-interoperability.md).
 
+## Diagrams
+[`docs/architecture.md`](docs/architecture.md) has Mermaid diagrams (rendered by GitHub): package graph, what is on disk, the `add` and `status` flows, file states, and the planned phases and service boundaries. Built and planned parts are labelled separately. There is no graphical interface yet; the web UI is a later phase.
+
 ## Principles
 Free tools only, local-first, correctness before optimisation, tests for failure paths, security as a design requirement, and every meaningful decision written down.
 
