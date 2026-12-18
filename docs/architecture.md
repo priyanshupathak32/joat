@@ -5,7 +5,7 @@ Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the brow
 ## Built
 
 ### 1. Packages and who imports whom
-Arrows point from the importer to the package it uses. There are no cycles; `store` and `textsafe` import no other JoAT package.
+Arrows point from the importer to the package it uses. There are no cycles; `store` and `textsafe` import no other JoAT package, and `tree` sits on top of `index` and `store`.
 
 ```mermaid
 flowchart TD
@@ -16,6 +16,7 @@ flowchart TD
     repo["repo<br/>init, find the root"]
     store["store<br/>blob objects"]
     textsafe["textsafe<br/>safe printing of names"]
+    tree["tree<br/>folder listings, joat write-tree"]
 
     cli --> stage
     cli --> status
@@ -23,6 +24,9 @@ flowchart TD
     cli --> repo
     cli --> store
     cli --> textsafe
+    cli --> tree
+    tree --> index
+    tree --> store
     stage --> index
     stage --> repo
     stage --> store
@@ -37,7 +41,7 @@ flowchart TD
 ```
 
 ### 2. What is on disk
-`joat init` creates `.joat/` with `objects/` and `refs/` ([repo.Init](../internal/repo/repo.go)). `objects/` fills when you `add` or `hash-object -w` ([ADR 0005](decisions/0005-blob-object-format.md)); `index` appears on the first `add` ([ADR 0006](decisions/0006-index-format.md)). `refs/` is empty until commits exist.
+`joat init` creates `.joat/` with `objects/` and `refs/` ([repo.Init](../internal/repo/repo.go)). `objects/` fills when you `add`, `hash-object -w` or `write-tree` ([ADR 0005](decisions/0005-blob-object-format.md)); `index` appears on the first `add` ([ADR 0006](decisions/0006-index-format.md)). `refs/` is empty until commits exist.
 
 ```mermaid
 flowchart LR
@@ -101,7 +105,7 @@ stateDiagram-v2
 ## Planned (not built)
 
 ### 5. Today and the next object types
-Only blobs exist. M001-D adds trees (a folder listing) and commits (a snapshot plus parent), and then `refs/` holds branch names. This is the picture a future `joat viz` would draw from real data (see the backlog).
+Blobs and trees exist (`joat write-tree`, [ADR 0013](decisions/0013-tree-object-format.md)). M001-D2 adds commits (a snapshot plus parent), and then `refs/` holds branch names. This is the picture a future `joat viz` would draw from real data (see the backlog).
 
 ```mermaid
 flowchart LR

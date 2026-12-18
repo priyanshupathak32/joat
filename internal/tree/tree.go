@@ -43,11 +43,19 @@ func validateEntry(e Entry) error {
 	if !store.ValidID(e.ID) {
 		return fmt.Errorf("invalid object id %q for %q", e.ID, e.Name)
 	}
+	if len(e.Name) > maxNameLen {
+		return fmt.Errorf("a name is longer than %d bytes", maxNameLen)
+	}
 	if err := index.ValidateComponent(e.Name); err != nil {
 		return err
 	}
 	return nil
 }
+
+// maxNameLen caps one entry name (the limit of most file systems), so a tree entry cannot
+// be megabytes long. The index only caps the whole path (4096 bytes), so a staged path
+// with a name over 255 bytes is accepted by the index but refused by write-tree.
+const maxNameLen = 255
 
 // Encode returns the body of a tree object for entries. It validates every entry, sorts
 // a copy by name, and rejects duplicate names, so the same set of entries always gives
@@ -142,9 +150,11 @@ type node struct {
 func newNode() *node { return &node{files: map[string]string{}, dirs: map[string]*node{}} }
 
 // Build writes one tree per folder in ix, deepest folders first, and returns the ID of
-// the root tree. The index must not name a path as both a file and a folder. Trees
-// written before a later step fails stay in the store; they are unreferenced and
-// harmless, and a retry reuses them.
+// the root tree. The index must not name a path as both a file and a folder, and every
+// blob it names must be in the store; both are checked before any tree is written, so a
+// refused index writes nothing. If a write fails part-way (disk full, crash), the trees
+// already written stay in the store; they are unreferenced and harmless, and a retry
+// reuses them.
 func Build(repo string, ix *index.Index) (string, error) {
 	root := newNode()
 	for _, e := range ix.Entries() {
@@ -166,6 +176,18 @@ func Build(repo string, ix *index.Index) (string, error) {
 			return "", fmt.Errorf("the index has %q as both a file and a folder", e.Path)
 		}
 		n.files[name] = e.ID
+	}
+	// Check every blob first (Entries is sorted, so the first error is always the same one).
+	// This checks existence only, not kind (ADR 0013 option 7): an index entry that names a
+	// tree is not caught here.
+	for _, e := range ix.Entries() {
+		ok, err := store.Exists(repo, e.ID)
+		if err != nil {
+			return "", fmt.Errorf("%q: %w", e.Path, err)
+		}
+		if !ok {
+			return "", fmt.Errorf("%q: object %s is not in the store", e.Path, e.ID)
+		}
 	}
 	return writeNode(repo, root)
 }

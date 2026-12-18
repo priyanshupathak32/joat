@@ -33,10 +33,10 @@ const (
 
 func validKind(kind string) bool { return kind == KindBlob || kind == KindTree }
 
-// ErrNotFound is returned by ReadBlob when no object has the given ID.
+// ErrNotFound is returned by ReadBlob and ReadObject when no object has the given ID.
 var ErrNotFound = errors.New("object not found")
 
-// ErrCorrupt is returned by ReadBlob when an object's bytes do not match its ID or header.
+// ErrCorrupt is returned by ReadBlob and ReadObject when an object's bytes do not match its ID or header.
 var ErrCorrupt = errors.New("object is corrupt")
 
 // ErrWrongType is returned when an object exists and is intact but is not of the kind
@@ -87,7 +87,7 @@ func Exists(repo, id string) (bool, error) {
 	return fi.Mode().IsRegular(), nil
 }
 
-// ValidID reports whether id is a well-formed object ID. ReadBlob checks this
+// ValidID reports whether id is a well-formed object ID. ReadObject and Exists check this
 // before building a path, so an ID such as "../../x" can never escape objects/.
 func ValidID(id string) bool {
 	if len(id) != idLen {
@@ -113,7 +113,9 @@ func WriteBlob(repo string, content []byte) (string, error) {
 }
 
 // WriteObject stores body as an object of the given kind and returns its ID. Writing an
-// object that is already stored does nothing.
+// object that is already stored does nothing. It does not validate the body: for trees,
+// use package tree (Write, Build), which does; calling this with KindTree directly
+// bypasses the tree format checks and is meant for tests.
 func WriteObject(repo, kind string, body []byte) (string, error) {
 	if !validKind(kind) {
 		return "", fmt.Errorf("unknown object kind %q", kind)

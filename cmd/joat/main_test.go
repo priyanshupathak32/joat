@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -449,8 +450,11 @@ func TestWriteTreeErrors(t *testing.T) {
 	}
 	var out bytes.Buffer
 	err := run([]string{"write-tree"}, &out)
-	if err == nil || !strings.Contains(err.Error(), "not in the store") {
-		t.Errorf("err = %v, want a missing-object error", err)
+	if err == nil || !strings.Contains(err.Error(), "not in the store") || !strings.Contains(err.Error(), "ghost.txt") {
+		t.Errorf("err = %v, want a missing-object error naming ghost.txt", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(repo.DirName, "objects")); len(entries) != 0 {
+		t.Errorf("objects/ has %d entries after a refused write-tree, want none", len(entries))
 	}
 	if out.Len() != 0 {
 		t.Errorf("printed %q despite the error", out.String())

@@ -279,6 +279,17 @@ func TestUnknownKindInStoredHeaderIsCorrupt(t *testing.T) {
 	}
 }
 
+func TestTreeHeaderSizeMustBeCanonical(t *testing.T) {
+	repo := t.TempDir()
+	for _, raw := range []string{"tree 05\x00hello", "tree +5\x00hello", "tree 9\x00hello", "tree \x00hello"} {
+		id := hashBytes([]byte(raw))
+		plant(t, filepath.Join(repo, "objects", id[:2], id[2:]), zlibBytes(t, []byte(raw)))
+		if _, err := ReadObject(repo, KindTree, id); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%q: err = %v, want ErrCorrupt", raw, err)
+		}
+	}
+}
+
 func TestExists(t *testing.T) {
 	repo := t.TempDir()
 	id, err := WriteBlob(repo, []byte("x"))

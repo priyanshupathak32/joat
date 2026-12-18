@@ -173,6 +173,8 @@ func TestDecodeRejectsCorruptBodies(t *testing.T) {
 		{"slash in name", "100644 " + helloID + " a/b\n"},
 		{"carriage return", "100644 " + helloID + " a\r\n"},
 		{"just a newline", "\n"},
+		{"repository folder in another case", "040000 " + helloID + " .JOAT\n"},
+		{"name over 255 bytes", "100644 " + helloID + " " + strings.Repeat("n", 256) + "\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -291,6 +293,9 @@ func TestBuildNestedFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []string{"a", "a.txt", "top.txt", "x"}
+	if len(es) != len(want) {
+		t.Fatalf("root has %d entries, want %d", len(es), len(want))
+	}
 	for i, e := range es {
 		if e.Name != want[i] {
 			t.Errorf("root entry %d = %q, want %q", i, e.Name, want[i])
@@ -366,19 +371,19 @@ func TestChangingOneFileChangesExactlyTheTreesOnItsPath(t *testing.T) {
 }
 
 func TestBuildRefusesFileAndFolderWithTheSameName(t *testing.T) {
-	repo := t.TempDir()
 	for _, files := range []map[string]string{
 		{"a": "file", "a/b": "inside"},
 		{"x/a": "file", "x/a/b": "inside"},
 	} {
-		before := countObjects(t, repo)
-		_, err := Build(repo, setIndex(t, repo, files))
+		repo := t.TempDir() // fresh each time, so the blob count below is exact
+		ix := setIndex(t, repo, files)
+		blobs := countObjects(t, repo)
+		_, err := Build(repo, ix)
 		if err == nil || !strings.Contains(err.Error(), "both a file and a folder") {
 			t.Errorf("Build(%v) err = %v", files, err)
 		}
-		// setIndex wrote the blobs (2 each); no tree may have been written.
-		if got := countObjects(t, repo) - before; got > 2 {
-			t.Errorf("Build wrote %d extra objects despite the conflict", got-2)
+		if got := countObjects(t, repo); got != blobs {
+			t.Errorf("Build(%v) wrote %d tree objects despite the conflict", files, got-blobs)
 		}
 	}
 }
@@ -397,8 +402,30 @@ func TestBuildWithAMissingBlobWritesNoTree(t *testing.T) {
 	}
 }
 
-// A failure part-way leaves only unreferenced, harmless trees, and a retry succeeds with
-// the same ID as an uninterrupted run.
+// Missing blobs are found before any tree is written, wherever they are, and the error
+// names the staged path of the first one (sorted order), not just the file name.
+func TestBuildChecksEveryBlobBeforeWritingAnyTree(t *testing.T) {
+	for range 20 { // folder order inside Build comes from a map: repeat to cover both orders
+		repo := t.TempDir()
+		ix := setIndex(t, repo, map[string]string{"a/ok.txt": "ok", "top.txt": "t"})
+		for _, p := range []string{"b/deep/late1.txt", "c/late2.txt"} {
+			if err := ix.Set(index.Entry{Path: p, Mode: index.ModeFile, ID: store.HashBlob([]byte(p))}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		blobs := countObjects(t, repo)
+		_, err := Build(repo, ix)
+		if err == nil || !strings.Contains(err.Error(), `"b/deep/late1.txt"`) || !strings.Contains(err.Error(), "not in the store") {
+			t.Fatalf("err = %v, want it to name b/deep/late1.txt", err)
+		}
+		if got := countObjects(t, repo); got != blobs {
+			t.Fatalf("%d tree objects were written before the failure", got-blobs)
+		}
+	}
+}
+
+// A failure after trees were written (a retry here) leaves only unreferenced, harmless
+// trees, and the retry succeeds with the same ID as an uninterrupted run.
 func TestRetryAfterAPartialFailure(t *testing.T) {
 	repo := t.TempDir()
 	good := setIndex(t, repo, map[string]string{"a/ok.txt": "ok"})
