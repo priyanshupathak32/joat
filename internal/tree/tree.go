@@ -52,10 +52,11 @@ func validateEntry(e Entry) error {
 	return nil
 }
 
-// maxNameLen caps one entry name (the limit of most file systems), so a tree entry cannot
-// be megabytes long. The index only caps the whole path (4096 bytes), so a staged path
-// with a name over 255 bytes is accepted by the index but refused by write-tree.
-const maxNameLen = 255
+// maxNameLen caps one entry name in bytes. It is deliberately above every file system's
+// real limit (ext4 255 bytes, NTFS 255 UTF-16 units, which is up to 765 bytes of UTF-8),
+// so no name a file system allows is refused; it only stops absurd names. Build checks it
+// for every path before writing anything.
+const maxNameLen = 1024
 
 // Encode returns the body of a tree object for entries. It validates every entry, sorts
 // a copy by name, and rejects duplicate names, so the same set of entries always gives
@@ -117,7 +118,7 @@ func Write(repo string, entries []Entry) (string, error) {
 	for _, e := range entries {
 		ok, err := store.Exists(repo, e.ID)
 		if err != nil {
-			return "", err
+			return "", fmt.Errorf("%q: %w", e.Name, err)
 		}
 		if !ok {
 			return "", fmt.Errorf("%q points to object %s, which is not in the store", e.Name, e.ID)
@@ -159,6 +160,11 @@ func Build(repo string, ix *index.Index) (string, error) {
 	root := newNode()
 	for _, e := range ix.Entries() {
 		parts := strings.Split(e.Path, "/")
+		for _, part := range parts {
+			if len(part) > maxNameLen {
+				return "", fmt.Errorf("%q: a name is longer than %d bytes", e.Path, maxNameLen)
+			}
+		}
 		n := root
 		for _, dir := range parts[:len(parts)-1] {
 			if _, clash := n.files[dir]; clash {
@@ -172,6 +178,8 @@ func Build(repo string, ix *index.Index) (string, error) {
 			n = next
 		}
 		name := parts[len(parts)-1]
+		// Cannot happen while Entries is sorted (a file path sorts before the folder paths
+		// under it, so the folder check above fires first); kept so Build is correct on its own.
 		if _, clash := n.dirs[name]; clash {
 			return "", fmt.Errorf("the index has %q as both a file and a folder", e.Path)
 		}

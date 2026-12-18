@@ -174,7 +174,7 @@ func TestDecodeRejectsCorruptBodies(t *testing.T) {
 		{"carriage return", "100644 " + helloID + " a\r\n"},
 		{"just a newline", "\n"},
 		{"repository folder in another case", "040000 " + helloID + " .JOAT\n"},
-		{"name over 255 bytes", "100644 " + helloID + " " + strings.Repeat("n", 256) + "\n"},
+		{"name over 1024 bytes", "100644 " + helloID + " " + strings.Repeat("n", 1025) + "\n"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -424,26 +424,59 @@ func TestBuildChecksEveryBlobBeforeWritingAnyTree(t *testing.T) {
 	}
 }
 
-// A failure after trees were written (a retry here) leaves only unreferenced, harmless
-// trees, and the retry succeeds with the same ID as an uninterrupted run.
-func TestRetryAfterAPartialFailure(t *testing.T) {
-	repo := t.TempDir()
-	good := setIndex(t, repo, map[string]string{"a/ok.txt": "ok"})
-	if err := good.Set(index.Entry{Path: "b/late.txt", Mode: index.ModeFile, ID: store.HashBlob([]byte("late"))}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Build(repo, good); err == nil {
-		t.Fatal("Build succeeded with a missing blob")
-	}
-	blob(t, repo, "late") // the missing object appears
-	retry, err := Build(repo, good)
+// A crash after some folder trees were written but before the root leaves only harmless
+// unreferenced trees. Simulate it by writing the "a" folder's tree by hand, then run the
+// full Build: it must reuse that tree, write no duplicate, and give the ID of a clean run.
+func TestBuildReusesTreesLeftByAnInterruptedRun(t *testing.T) {
+	files := map[string]string{"a/ok.txt": "ok", "b/late.txt": "late"}
+
+	clean := t.TempDir()
+	want, err := Build(clean, setIndex(t, clean, files))
 	if err != nil {
 		t.Fatal(err)
 	}
-	clean := t.TempDir()
-	want, err := Build(clean, setIndex(t, clean, map[string]string{"a/ok.txt": "ok", "b/late.txt": "late"}))
-	if err != nil || retry != want {
-		t.Errorf("retry = %s, clean run = %s (%v)", retry, want, err)
+
+	repo := t.TempDir()
+	ix := setIndex(t, repo, files)
+	leftover, err := Write(repo, []Entry{{ModeFile, store.HashBlob([]byte("ok")), "ok.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := countObjects(t, repo)
+	got, err := Build(repo, ix)
+	if err != nil || got != want {
+		t.Fatalf("Build after an interrupted run = %s, %v; want %s", got, err, want)
+	}
+	if !treeIDs(t, repo, got)[leftover] {
+		t.Error("the tree left by the earlier run is not part of the result")
+	}
+	// Only the missing trees were added: b and the root.
+	if added := countObjects(t, repo) - before; added != 2 {
+		t.Errorf("Build wrote %d objects, want 2 (b and the root)", added)
+	}
+	if countObjects(t, repo) != countObjects(t, clean) {
+		t.Error("the interrupted-then-retried repository differs from a clean one")
+	}
+}
+
+// A name over the cap is refused before anything is written, and the error names the
+// staged path, not just the name.
+func TestBuildRefusesAnOverlongNameBeforeWritingAnything(t *testing.T) {
+	repo := t.TempDir()
+	long := strings.Repeat("n", maxNameLen+1)
+	ix := setIndex(t, repo, map[string]string{"a/ok.txt": "ok", "z/" + long: "x"})
+	blobs := countObjects(t, repo)
+	_, err := Build(repo, ix)
+	if err == nil || !strings.Contains(err.Error(), "z/") || !strings.Contains(err.Error(), "longer than") {
+		t.Fatalf("err = %v, want it to name the staged path and the length rule", err)
+	}
+	if got := countObjects(t, repo); got != blobs {
+		t.Errorf("%d tree objects written before the refusal", got-blobs)
+	}
+	// A name exactly at the cap is fine.
+	ok := setIndex(t, repo, map[string]string{strings.Repeat("n", maxNameLen): "x"})
+	if _, err := Build(repo, ok); err != nil {
+		t.Errorf("name of %d bytes refused: %v", maxNameLen, err)
 	}
 }
 

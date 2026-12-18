@@ -14,7 +14,7 @@ flowchart TD
     status["status<br/>joat status"]
     index["index<br/>staging file"]
     repo["repo<br/>init, find the root"]
-    store["store<br/>blob objects"]
+    store["store<br/>blob and tree objects"]
     textsafe["textsafe<br/>safe printing of names"]
     tree["tree<br/>folder listings, joat write-tree"]
 
@@ -48,7 +48,7 @@ flowchart LR
     project["project folder"]
     work["your files<br/>working folder"]
     joat[".joat/"]
-    objects["objects/<br/>ab/cdef... one file per blob<br/>zlib of 'blob size NUL bytes'<br/>named by SHA-256"]
+    objects["objects/<br/>ab/cdef... one file per object<br/>zlib of 'kind size NUL bytes'<br/>named by SHA-256"]
     index["index<br/>joat-index 1<br/>mode id path, sorted"]
     refs["refs/<br/>empty until M001-D"]
 
@@ -119,8 +119,8 @@ flowchart LR
     t1 --> b2
     classDef built fill:#dff5e1,stroke:#2e7d32,color:#1b1b1b
     classDef planned fill:#fff3cd,stroke:#b58900,color:#1b1b1b
-    class b0,b1,b2 built
-    class ref,c1,c2,t1,t2 planned
+    class b0,b1,b2,t1,t2 built
+    class ref,c1,c2 planned
 ```
 
 Green: exists. Yellow: planned. Note `b.txt` is one blob shared by both snapshots; that sharing is what content addressing buys.
