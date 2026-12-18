@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -652,6 +653,9 @@ func TestMain(m *testing.M) {
 	if os.Getenv("JOAT_TEST_AS_CLI") == "1" {
 		// A start barrier: wait until the parent creates this file, so the processes begin
 		// together instead of one after another.
+		if ready := os.Getenv("JOAT_TEST_READY"); ready != "" {
+			os.WriteFile(ready, nil, 0o644) // tell the parent this process is up
+		}
 		if gate := os.Getenv("JOAT_TEST_GATE"); gate != "" {
 			for i := 0; i < 500; i++ {
 				if _, err := os.Stat(gate); err == nil {
@@ -685,7 +689,8 @@ func TestConcurrentCommitProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gate := filepath.Join(t.TempDir(), "go")
+	syncDir := t.TempDir()
+	gate := filepath.Join(syncDir, "go")
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
@@ -695,12 +700,13 @@ func TestConcurrentCommitProcesses(t *testing.T) {
 		err            error
 	}
 	results := make([]result, procs)
-	done := make(chan struct{})
+	done := make(chan struct{}, procs) // buffered: a failing test must not strand the goroutines
 	for i := range procs {
 		go func() {
 			cmd := exec.CommandContext(ctx, os.Args[0], "commit", "-m", fmt.Sprintf("process %d", i))
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "JOAT_TEST_AS_CLI=1", "JOAT_TEST_GATE="+gate)
+			cmd.Env = append(os.Environ(), "JOAT_TEST_AS_CLI=1", "JOAT_TEST_GATE="+gate,
+				"JOAT_TEST_READY="+filepath.Join(syncDir, fmt.Sprintf("ready-%d", i)))
 			var so, se bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &so, &se
 			err := cmd.Run()
@@ -708,7 +714,16 @@ func TestConcurrentCommitProcesses(t *testing.T) {
 			done <- struct{}{}
 		}()
 	}
-	time.Sleep(300 * time.Millisecond) // let every process start and reach the barrier
+	// Release the race only when every process is up and waiting at the barrier.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		ready, _ := filepath.Glob(filepath.Join(syncDir, "ready-*"))
+		if len(ready) == procs {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d of %d processes started", len(ready), procs)
+		}
+	}
 	if err := os.WriteFile(gate, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -725,7 +740,9 @@ func TestConcurrentCommitProcesses(t *testing.T) {
 			winner = i
 			continue
 		}
-		if !strings.Contains(r.stderr, "changed while committing") &&
+		osError := runtime.GOOS == "windows" &&
+			(strings.Contains(r.stderr, "used by another process") || strings.Contains(r.stderr, "Access is denied"))
+		if !osError && !strings.Contains(r.stderr, "changed while committing") &&
 			!strings.Contains(r.stderr, "in progress") &&
 			!strings.Contains(r.stderr, "nothing to commit") {
 			t.Errorf("process %d failed oddly: %v, stderr %q", i, r.err, r.stderr)
@@ -751,5 +768,16 @@ func TestCommitSummaryComesFromTheStoredMessage(t *testing.T) {
 	out := runOK(t, "commit", "-m", "fix bug\r\n\r\nmore text\r\n")
 	if !strings.HasSuffix(strings.TrimSpace(out), " fix bug") {
 		t.Errorf("summary = %q, want it to end with the plain subject", out)
+	}
+}
+
+func TestCommitSummarySkipsLeadingBlankLines(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	out := runOK(t, "commit", "-m", "\n\nfix bug\nsecond line")
+	if !strings.HasSuffix(strings.TrimRight(out, "\n"), " fix bug") {
+		t.Errorf("summary = %q, want the first real line", out)
 	}
 }

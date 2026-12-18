@@ -311,7 +311,7 @@ func commitCmd(args []string, stdout io.Writer) error {
 	if res.Parent == "" {
 		label += " (root-commit)"
 	}
-	subject, _, _ := strings.Cut(res.Message, "\n") // from the stored message, not the raw argument
+	subject, _, _ := strings.Cut(strings.TrimSpace(res.Message), "\n") // first real line of the stored message
 	fmt.Fprintf(stdout, "[%s] %s %s\n", label, res.ID, display(subject))
 	return nil
 }

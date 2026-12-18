@@ -408,3 +408,20 @@ func TestNormalizeMessageIsIdempotentAndEncodable(t *testing.T) {
 		t.Fatalf("only %d messages were accepted; the generator is broken", checked)
 	}
 }
+
+// Hostile input must not be slow: a million CRs before a newline is refused as corrupt
+// at once, both as a message to normalise and as the body of a stored object.
+func TestHostileMessagesAreCheap(t *testing.T) {
+	start := time.Now()
+	huge := strings.Repeat("\r", 2_000_000) + "\nx\n"
+	if got, err := NormalizeMessage(strings.Repeat("\r", 60_000) + "\nx"); err != nil || got != "\nx\n" {
+		t.Errorf("NormalizeMessage(60000 CRs, LF, x) = %q, %v", got, err)
+	}
+	body := "tree " + emptyTreeID + "\nauthor A <a@b> 1 +0000\n\n" + huge
+	if _, err := Decode([]byte(body)); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Decode of a 2 MB message: err = %v, want ErrCorrupt", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("hostile messages took %v; normalisation is not linear", d)
+	}
+}

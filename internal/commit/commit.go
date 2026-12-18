@@ -81,13 +81,7 @@ func NormalizeMessage(raw string) (string, error) {
 	if !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
 		return "", errors.New("message must be valid UTF-8 without NUL")
 	}
-	text := raw
-	// One ReplaceAll pass turns "\r\r\n" into "\r\n", so repeat until none is left. Each
-	// pass shortens the text, so the loop ends.
-	for strings.Contains(text, "\r\n") {
-		text = strings.ReplaceAll(text, "\r\n", "\n")
-	}
-	trimmed := strings.TrimRightFunc(text, unicode.IsSpace)
+	trimmed := strings.TrimRightFunc(dropCRBeforeLF(raw), unicode.IsSpace)
 	if trimmed == "" {
 		return "", errors.New("message is empty")
 	}
@@ -95,6 +89,33 @@ func NormalizeMessage(raw string) (string, error) {
 		return "", fmt.Errorf("message is longer than %d bytes", maxMessageLen)
 	}
 	return trimmed + "\n", nil
+}
+
+// dropCRBeforeLF removes every run of CR characters that is directly followed by an LF, in
+// one pass over the text (linear time, so hostile input cannot make it slow). CR and LF are
+// single ASCII bytes and never part of a longer UTF-8 sequence, so working byte by byte is safe.
+func dropCRBeforeLF(s string) string {
+	var sb strings.Builder
+	sb.Grow(len(s))
+	pending := 0 // CRs seen since the last other character, not written yet
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; c {
+		case '\r':
+			pending++
+		case '\n':
+			pending = 0 // the run of CRs before this LF is dropped
+			sb.WriteByte('\n')
+		default:
+			for ; pending > 0; pending-- {
+				sb.WriteByte('\r')
+			}
+			sb.WriteByte(c)
+		}
+	}
+	for ; pending > 0; pending-- { // CRs at the very end: kept here, trimmed by the caller
+		sb.WriteByte('\r')
+	}
+	return sb.String()
 }
 
 // Stamp converts a time to the stored form: unix seconds and the zone offset "+hhmm".
@@ -146,6 +167,11 @@ func (c Commit) validate() error {
 	}
 	if err := c.Author.Validate(); err != nil {
 		return err
+	}
+	// A stored message is at most maxMessageLen bytes, so refuse bigger ones before doing any
+	// work on them (Decode calls this on untrusted object content).
+	if len(c.Message) > maxMessageLen {
+		return fmt.Errorf("message is longer than %d bytes", maxMessageLen)
 	}
 	if c.Time < 0 || !validZone(c.Zone) {
 		return fmt.Errorf("invalid time %d %q", c.Time, c.Zone)
