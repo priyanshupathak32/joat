@@ -1,9 +1,10 @@
 // Package store is JoAT's content-addressed object store.
 //
-// The on-disk format is specified in docs/decisions/0005-blob-object-format.md:
+// The on-disk format is specified in docs/decisions/0005-blob-object-format.md
+// (blobs) and 0013-tree-object-format.md (trees):
 //
-//	id   = lowercase hex of sha256("blob <size>\0" + content)
-//	file = zlib(header + content), stored at <repo>/objects/<id[:2]>/<id[2:]>
+//	id   = lowercase hex of sha256("<kind> <size>\0" + body)    kind is "blob" or "tree"
+//	file = zlib(header + body), stored at <repo>/objects/<id[:2]>/<id[2:]>
 package store
 
 import (
@@ -17,24 +18,38 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // idLen is the length of an object ID: a SHA-256 digest as hex (32 bytes * 2).
 const idLen = sha256.Size * 2
 
-// ErrNotFound is returned by ReadBlob when no object has the given ID.
+// The object kinds. The kind word is part of the hashed header, so a blob and a tree
+// with identical bytes get different IDs.
+const (
+	KindBlob = "blob"
+	KindTree = "tree"
+)
+
+func validKind(kind string) bool { return kind == KindBlob || kind == KindTree }
+
+// ErrNotFound is returned by ReadBlob and ReadObject when no object has the given ID.
 var ErrNotFound = errors.New("object not found")
 
-// ErrCorrupt is returned by ReadBlob when an object's bytes do not match its ID or header.
+// ErrCorrupt is returned by ReadBlob and ReadObject when an object's bytes do not match its ID or header.
 var ErrCorrupt = errors.New("object is corrupt")
 
+// ErrWrongType is returned when an object exists and is intact but is not of the kind
+// that was asked for (for example reading a tree with ReadBlob).
+var ErrWrongType = errors.New("object has a different type")
+
 // encode returns the bytes that are hashed and (compressed) stored: the header
-// "blob <size>\0" followed by the content.
-func encode(content []byte) []byte {
-	header := "blob " + strconv.Itoa(len(content)) + "\x00"
-	out := make([]byte, 0, len(header)+len(content))
+// "<kind> <size>\0" followed by the body.
+func encode(kind string, body []byte) []byte {
+	header := kind + " " + strconv.Itoa(len(body)) + "\x00"
+	out := make([]byte, 0, len(header)+len(body))
 	out = append(out, header...)
-	out = append(out, content...)
+	out = append(out, body...)
 	return out
 }
 
@@ -45,10 +60,34 @@ func hashBytes(b []byte) string {
 
 // HashBlob returns the ID of content without touching the disk.
 func HashBlob(content []byte) string {
-	return hashBytes(encode(content))
+	return hashBytes(encode(KindBlob, content))
 }
 
-// ValidID reports whether id is a well-formed object ID. ReadBlob checks this
+// HashObject returns the ID of an object of the given kind without touching the disk.
+func HashObject(kind string, body []byte) (string, error) {
+	if !validKind(kind) {
+		return "", fmt.Errorf("unknown object kind %q", kind)
+	}
+	return hashBytes(encode(kind, body)), nil
+}
+
+// Exists reports whether an object file with this ID is stored. It does not decompress
+// or verify it; ReadObject does that. An invalid ID is an error, not "absent".
+func Exists(repo, id string) (bool, error) {
+	if !ValidID(id) {
+		return false, fmt.Errorf("invalid object id %q", id)
+	}
+	fi, err := os.Stat(objectPath(repo, id))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return fi.Mode().IsRegular(), nil
+}
+
+// ValidID reports whether id is a well-formed object ID. ReadObject and Exists check this
 // before building a path, so an ID such as "../../x" can never escape objects/.
 func ValidID(id string) bool {
 	if len(id) != idLen {
@@ -70,7 +109,18 @@ func objectPath(repo, id string) string {
 // WriteBlob stores content in the repository at repo (the .joat directory) and
 // returns its ID. Writing content that is already stored does nothing.
 func WriteBlob(repo string, content []byte) (string, error) {
-	raw := encode(content)
+	return WriteObject(repo, KindBlob, content)
+}
+
+// WriteObject stores body as an object of the given kind and returns its ID. Writing an
+// object that is already stored does nothing. It does not validate the body: for trees,
+// use package tree (Write, Build), which does; calling this with KindTree directly
+// bypasses the tree format checks and is meant for tests.
+func WriteObject(repo, kind string, body []byte) (string, error) {
+	if !validKind(kind) {
+		return "", fmt.Errorf("unknown object kind %q", kind)
+	}
+	raw := encode(kind, body)
 	id := hashBytes(raw)
 	path := objectPath(repo, id)
 
@@ -126,9 +176,20 @@ func WriteBlob(repo string, content []byte) (string, error) {
 	return id, nil
 }
 
-// ReadBlob returns the content of the object with the given ID. It verifies
-// the header, the size and the hash, and returns ErrCorrupt if any is wrong.
+// ReadBlob returns the content of the blob with the given ID. It verifies the header,
+// the size and the hash, and returns ErrCorrupt if any is wrong, or ErrWrongType if the
+// object is intact but is not a blob.
 func ReadBlob(repo, id string) ([]byte, error) {
+	return ReadObject(repo, KindBlob, id)
+}
+
+// ReadObject returns the body of the object with the given ID, which must be of the given
+// kind. It verifies the header, the size and the hash (ErrCorrupt), and the kind
+// (ErrWrongType).
+func ReadObject(repo, kind, id string) ([]byte, error) {
+	if !validKind(kind) {
+		return nil, fmt.Errorf("unknown object kind %q", kind)
+	}
 	if !ValidID(id) {
 		return nil, fmt.Errorf("invalid object id %q", id)
 	}
@@ -158,11 +219,17 @@ func ReadBlob(repo, id string) ([]byte, error) {
 	if !ok {
 		return nil, fmt.Errorf("%w: %s: no header terminator", ErrCorrupt, id)
 	}
-	sizeStr, found := bytes.CutPrefix(header, []byte("blob "))
-	size, convErr := strconv.Atoi(string(sizeStr))
-	// Require the canonical decimal form, so "blob 05" or "blob +5" cannot be a second ID for the same content.
-	if !found || convErr != nil || size != len(content) || strconv.Itoa(size) != string(sizeStr) {
+	gotKind, sizeStr, found := strings.Cut(string(header), " ")
+	if !found || !validKind(gotKind) {
 		return nil, fmt.Errorf("%w: %s: bad header %q", ErrCorrupt, id, header)
+	}
+	size, convErr := strconv.Atoi(sizeStr)
+	// Require the canonical decimal form, so "blob 05" or "blob +5" cannot be a second ID for the same content.
+	if convErr != nil || size != len(content) || strconv.Itoa(size) != sizeStr {
+		return nil, fmt.Errorf("%w: %s: bad header %q", ErrCorrupt, id, header)
+	}
+	if gotKind != kind {
+		return nil, fmt.Errorf("%w: %s is a %s, not a %s", ErrWrongType, id, gotKind, kind)
 	}
 	return content, nil
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -346,5 +347,116 @@ func TestAddErrors(t *testing.T) {
 		if err := run(args, &bytes.Buffer{}); err == nil {
 			t.Errorf("run(%q) returned no error", args)
 		}
+	}
+}
+
+func TestWriteTreeAndCatFileTree(t *testing.T) {
+	inTempDir(t)
+	if err := os.MkdirAll("src/lib", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("src/lib/a.txt", []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init"}, {"add", "hello.txt", "src"}} {
+		if err := run(args, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var out bytes.Buffer
+	if err := run([]string{"write-tree"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	rootID := strings.TrimSpace(out.String())
+	if len(rootID) != 64 {
+		t.Fatalf("write-tree printed %q", out.String())
+	}
+	out.Reset()
+	if err := run([]string{"write-tree"}, &out); err != nil || strings.TrimSpace(out.String()) != rootID {
+		t.Errorf("second write-tree = %q, %v; want the same ID %s", out.String(), err, rootID)
+	}
+
+	out.Reset()
+	if err := run([]string{"cat-file", rootID}, &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("root listing = %q, want 2 lines", out.String())
+	}
+	if want := "100644 blob " + helloID + " hello.txt"; lines[0] != want {
+		t.Errorf("line 1 = %q, want %q", lines[0], want)
+	}
+	srcFields := strings.Fields(lines[1])
+	if len(srcFields) != 4 || srcFields[0] != "040000" || srcFields[1] != "tree" || srcFields[3] != "src" {
+		t.Fatalf("line 2 = %q, want a 040000 tree entry named src", lines[1])
+	}
+
+	// The subfolder is itself a tree that can be listed, down to the blob.
+	out.Reset()
+	if err := run([]string{"cat-file", srcFields[2]}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Fields(out.String()); len(got) != 4 || got[1] != "tree" || got[3] != "lib" {
+		t.Errorf("src listing = %q", out.String())
+	}
+
+	// Blobs still print their bytes.
+	out.Reset()
+	if err := run([]string{"cat-file", helloID}, &out); err != nil || out.String() != "hello" {
+		t.Errorf("cat-file of a blob = %q, %v", out.String(), err)
+	}
+}
+
+func TestWriteTreeOfAnEmptyIndexIsTheEmptyTree(t *testing.T) {
+	inTempDir(t)
+	if err := run([]string{"init"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run([]string{"write-tree"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	const empty = "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"
+	if got := strings.TrimSpace(out.String()); got != empty {
+		t.Errorf("printed %q, want %q", got, empty)
+	}
+	out.Reset()
+	if err := run([]string{"cat-file", empty}, &out); err != nil || out.Len() != 0 {
+		t.Errorf("cat-file of the empty tree = %q, %v; want no output", out.String(), err)
+	}
+}
+
+func TestWriteTreeErrors(t *testing.T) {
+	inTempDir(t)
+	if err := run([]string{"write-tree"}, &bytes.Buffer{}); err == nil {
+		t.Error("write-tree outside a repository succeeded")
+	}
+	if err := run([]string{"init"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"write-tree", "extra"}, &bytes.Buffer{}); err == nil {
+		t.Error("write-tree accepted an argument")
+	}
+
+	// An index entry whose blob is not in the store: refuse, and store no tree.
+	ix := index.New()
+	if err := ix.Set(index.Entry{Path: "ghost.txt", Mode: index.ModeFile, ID: strings.Repeat("c", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ix.Write(repo.DirName); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err := run([]string{"write-tree"}, &out)
+	if err == nil || !strings.Contains(err.Error(), "not in the store") || !strings.Contains(err.Error(), "ghost.txt") {
+		t.Errorf("err = %v, want a missing-object error naming ghost.txt", err)
+	}
+	if entries, _ := os.ReadDir(filepath.Join(repo.DirName, "objects")); len(entries) != 0 {
+		t.Errorf("objects/ has %d entries after a refused write-tree, want none", len(entries))
+	}
+	if out.Len() != 0 {
+		t.Errorf("printed %q despite the error", out.String())
 	}
 }

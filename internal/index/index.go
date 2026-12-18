@@ -70,29 +70,37 @@ func ValidatePath(p string) error {
 	if strings.HasPrefix(p, "/") {
 		return fmt.Errorf("path %q is not relative", p)
 	}
-	parts := strings.Split(p, "/")
-	for _, part := range parts {
-		if part == "" || part == "." || part == ".." {
-			return fmt.Errorf("path %q has an empty, \".\" or \"..\" part", p)
+	for _, part := range strings.Split(p, "/") {
+		if err := ValidateComponent(part); err != nil {
+			return fmt.Errorf("path %q: %w", p, err)
 		}
-		if strings.HasSuffix(part, ".") || strings.HasSuffix(part, " ") {
-			return fmt.Errorf("path %q has a part ending in a dot or space", p)
-		}
+	}
+	return nil
+}
+
+// ValidateComponent reports whether name is acceptable as one part of a path: a file or
+// folder name, with no slash. ValidatePath applies it to every part of a staged path and
+// the tree format (ADR 0013) applies it to every entry name, so the two can never drift.
+func ValidateComponent(name string) error {
+	if name == "" || name == "." || name == ".." {
+		return errors.New("empty, \".\" or \"..\" part")
+	}
+	if strings.ContainsAny(name, "/\x00\r\n\\:") {
+		return fmt.Errorf("name %q contains a slash, NUL, newline, carriage return, backslash or colon", name)
+	}
+	if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+		return fmt.Errorf("name %q ends in a dot or space", name)
 	}
 	// EqualFold: on Windows and macOS ".JOAT" is the same folder as ".joat". Any depth is
 	// refused, so a nested repository's internals can never be staged either.
-	for _, part := range parts {
-		if strings.EqualFold(part, repo.DirName) {
-			return fmt.Errorf("path %q is inside %s", p, repo.DirName)
-		}
+	if strings.EqualFold(name, repo.DirName) {
+		return fmt.Errorf("inside %s: name %q is the repository folder", repo.DirName, name)
 	}
 	// "JOAT~1" is how NTFS can abbreviate ".joat" (8.3 short name). Only "joat~<digits>"
 	// is blocked, so names like "joat~notes.txt" stay legal. Git's fix for this class
 	// (CVE-2019-1353) also covers hashed short names, which this does not.
-	for _, part := range parts {
-		if isShortNameOfRepoDir(part) {
-			return fmt.Errorf("path %q looks like the short (8.3) name of %s", p, repo.DirName)
-		}
+	if isShortNameOfRepoDir(name) {
+		return fmt.Errorf("name %q looks like the short (8.3) name of %s", name, repo.DirName)
 	}
 	return nil
 }

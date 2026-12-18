@@ -1,11 +1,11 @@
 # JoAT architecture at a glance
 
-Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the browser. Everything under "Built" matches the code at the time of writing (checked against the imports and functions in `cmd/joat` and `internal/`). Everything under "Planned" is a map from [ADR 0012](decisions/0012-platform-roadmap-and-service-boundaries.md), not built.
+Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the browser. Everything under "Built" matches the code at the time of writing (checked against the imports and functions in `cmd/joat` and `internal/`). Diagram 5 mixes both and colours each part. Everything else under "Planned" is a map from [ADR 0012](decisions/0012-platform-roadmap-and-service-boundaries.md), not built.
 
 ## Built
 
 ### 1. Packages and who imports whom
-Arrows point from the importer to the package it uses. There are no cycles; `store` and `textsafe` import no other JoAT package.
+Arrows point from the importer to the package it uses. There are no cycles; `store` and `textsafe` import no other JoAT package, and `tree` sits on top of `index` and `store`.
 
 ```mermaid
 flowchart TD
@@ -14,8 +14,9 @@ flowchart TD
     status["status<br/>joat status"]
     index["index<br/>staging file"]
     repo["repo<br/>init, find the root"]
-    store["store<br/>blob objects"]
+    store["store<br/>blob and tree objects"]
     textsafe["textsafe<br/>safe printing of names"]
+    tree["tree<br/>folder listings, joat write-tree"]
 
     cli --> stage
     cli --> status
@@ -23,6 +24,9 @@ flowchart TD
     cli --> repo
     cli --> store
     cli --> textsafe
+    cli --> tree
+    tree --> index
+    tree --> store
     stage --> index
     stage --> repo
     stage --> store
@@ -37,14 +41,14 @@ flowchart TD
 ```
 
 ### 2. What is on disk
-`joat init` creates `.joat/` with `objects/` and `refs/` ([repo.Init](../internal/repo/repo.go)). `objects/` fills when you `add` or `hash-object -w` ([ADR 0005](decisions/0005-blob-object-format.md)); `index` appears on the first `add` ([ADR 0006](decisions/0006-index-format.md)). `refs/` is empty until commits exist.
+`joat init` creates `.joat/` with `objects/` and `refs/` ([repo.Init](../internal/repo/repo.go)). `objects/` fills when you `add`, `hash-object -w` or `write-tree` ([ADR 0005](decisions/0005-blob-object-format.md)); `index` appears on the first `add` ([ADR 0006](decisions/0006-index-format.md)). `refs/` is empty until commits exist.
 
 ```mermaid
 flowchart LR
     project["project folder"]
     work["your files<br/>working folder"]
     joat[".joat/"]
-    objects["objects/<br/>ab/cdef... one file per blob<br/>zlib of 'blob size NUL bytes'<br/>named by SHA-256"]
+    objects["objects/<br/>ab/cdef... one file per object<br/>zlib of 'kind size NUL bytes'<br/>named by SHA-256"]
     index["index<br/>joat-index 1<br/>mode id path, sorted"]
     refs["refs/<br/>empty until M001-D"]
 
@@ -98,10 +102,10 @@ stateDiagram-v2
     Staged --> Committed: M001-D (not built)
 ```
 
-## Planned (not built)
+## Built and planned
 
 ### 5. Today and the next object types
-Only blobs exist. M001-D adds trees (a folder listing) and commits (a snapshot plus parent), and then `refs/` holds branch names. This is the picture a future `joat viz` would draw from real data (see the backlog).
+Blobs and trees exist (`joat write-tree`, [ADR 0013](decisions/0013-tree-object-format.md)). M001-D2 adds commits (a snapshot plus parent), and then `refs/` holds branch names. This is the picture a future `joat viz` would draw from real data (see the backlog).
 
 ```mermaid
 flowchart LR
@@ -115,13 +119,13 @@ flowchart LR
     t1 --> b2
     classDef built fill:#dff5e1,stroke:#2e7d32,color:#1b1b1b
     classDef planned fill:#fff3cd,stroke:#b58900,color:#1b1b1b
-    class b0,b1,b2 built
-    class ref,c1,c2,t1,t2 planned
+    class b0,b1,b2,t1,t2 built
+    class ref,c1,c2 planned
 ```
 
 Green: exists. Yellow: planned. Note `b.txt` is one blob shared by both snapshots; that sharing is what content addressing buys.
 
-### 6. Phase order (ADR 0012)
+### 6. Phase order (ADR 0012, planned)
 Each phase must meet the depth bar before the next starts. Only M001 is under way, and only its first half.
 
 ```mermaid
@@ -140,7 +144,7 @@ flowchart LR
     class M2,M3,M4,M5,M6,M7,M8,M9 todo
 ```
 
-### 7. Where the service boundaries would fall
+### 7. Where the service boundaries would fall (planned)
 Modular monolith until a component has a different trust boundary, language, scaling need or release cycle. The first two splits are the CI runner (runs untrusted code) and the Rust pack tool. Nothing here exists yet.
 
 ```mermaid
@@ -169,4 +173,4 @@ flowchart TB
 ## How to check these against the code
 - Package graph: `grep -rn "joat/internal" cmd internal --include=*.go | grep -v _test` lists every import used in diagram 1.
 - On-disk layout: run `joat init` in an empty folder, then `joat add` a file, and list `.joat/`.
-- Diagrams 5 to 7 are plans; they are not evidence of anything built.
+- Diagram 5 is built only where green (blobs and trees, in `internal/store` and `internal/tree`); commits and refs are plans. Diagrams 6 and 7 are plans; they are not evidence of anything built.
