@@ -23,10 +23,14 @@ func TestInitFreshDir(t *testing.T) {
 	if root != filepath.Join(project, DirName) {
 		t.Errorf("root = %s", root)
 	}
-	for _, sub := range []string{"objects", "refs"} {
+	for _, sub := range []string{"objects", "refs", filepath.Join("refs", "heads")} {
 		if !isDir(filepath.Join(root, sub)) {
 			t.Errorf("%s/ was not created", sub)
 		}
+	}
+	head, err := os.ReadFile(filepath.Join(root, "HEAD"))
+	if err != nil || string(head) != "ref: refs/heads/main\n" {
+		t.Errorf("HEAD = %q, %v; want %q", head, err, "ref: refs/heads/main\n")
 	}
 }
 
@@ -110,15 +114,15 @@ func TestInitErrorMessageIsClear(t *testing.T) {
 
 // Note: the cleanup branch in Init (RemoveAll after a failed sub-folder) is not tested;
 // forcing mkdir to fail inside a fresh directory is platform specific. Recorded as deferred.
-func TestInitLeavesExactlyTwoFolders(t *testing.T) {
+func TestInitLeavesExactlyThreeEntries(t *testing.T) {
 	project := t.TempDir()
 	root, err := Init(project)
 	if err != nil {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(root)
-	if len(entries) != 2 {
-		t.Errorf("repository has %d entries, want 2 (objects, refs)", len(entries))
+	if len(entries) != 3 {
+		t.Errorf("repository has %d entries, want 3 (HEAD, objects, refs)", len(entries))
 	}
 }
 

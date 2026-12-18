@@ -2,14 +2,21 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
+	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
 const helloID = "8aec4e4876f854f688d0ebfc8f37598f38e5fd6903cccc850ca36591175aeb60"
@@ -458,5 +465,327 @@ func TestWriteTreeErrors(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Errorf("printed %q despite the error", out.String())
+	}
+}
+
+func setAuthor(t *testing.T) {
+	t.Helper()
+	t.Setenv("JOAT_AUTHOR_NAME", "Test User")
+	t.Setenv("JOAT_AUTHOR_EMAIL", "test@example.com")
+}
+
+func runOK(t *testing.T, args ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := run(args, &out); err != nil {
+		t.Fatalf("run(%q): %v", args, err)
+	}
+	return out.String()
+}
+
+func TestCommitFlow(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+
+	out := runOK(t, "commit", "-m", "first line\n\nlonger body")
+	f := strings.Fields(out)
+	if len(f) < 5 || f[0] != "[main" || f[1] != "(root-commit)]" || len(f[2]) != 64 || strings.Join(f[3:], " ") != "first line" {
+		t.Fatalf("commit output = %q", out)
+	}
+	first := f[2]
+
+	shown := runOK(t, "cat-file", first)
+	for _, want := range []string{"tree ", "author Test User <test@example.com> ", "\n\nfirst line\n\nlonger body\n"} {
+		if !strings.Contains(shown, want) {
+			t.Errorf("cat-file of the commit lacks %q:\n%s", want, shown)
+		}
+	}
+	if strings.Contains(shown, "parent ") {
+		t.Error("the first commit shows a parent")
+	}
+	// HEAD names the branch; the branch file holds the ID.
+	if data, _ := os.ReadFile(repo.DirName + "/refs/heads/main"); string(data) != first+"\n" {
+		t.Errorf("branch file = %q", data)
+	}
+
+	if err := os.WriteFile("hello.txt", []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "hello.txt")
+	out = runOK(t, "commit", "-m", "second")
+	f = strings.Fields(out)
+	if f[0] != "[main]" || len(f[1]) != 64 {
+		t.Fatalf("second commit output = %q", out)
+	}
+	if shown := runOK(t, "cat-file", f[1]); !strings.Contains(shown, "parent "+first+"\n") {
+		t.Errorf("second commit does not name the first as parent:\n%s", shown)
+	}
+}
+
+func TestCommitErrors(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t) // so the repository check, not the author check, is what refuses
+	if err := run([]string{"commit", "-m", "x"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("commit outside a repository: err = %v, want ErrNotRepo", err)
+	}
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+
+	// Author variables: each missing one is named.
+	t.Setenv("JOAT_AUTHOR_NAME", "")
+	t.Setenv("JOAT_AUTHOR_EMAIL", "a@b")
+	if err := run([]string{"commit", "-m", "x"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "JOAT_AUTHOR_NAME") {
+		t.Errorf("missing name: err = %v", err)
+	}
+	t.Setenv("JOAT_AUTHOR_NAME", "N")
+	t.Setenv("JOAT_AUTHOR_EMAIL", "")
+	if err := run([]string{"commit", "-m", "x"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "JOAT_AUTHOR_EMAIL") {
+		t.Errorf("missing email: err = %v", err)
+	}
+
+	setAuthor(t)
+	for _, args := range [][]string{
+		{"commit"}, {"commit", "-m"}, {"commit", "x"}, {"commit", "-m", "a", "b"}, {"commit", "-x", "a"},
+	} {
+		err := run(args, &bytes.Buffer{})
+		var ue usageError
+		if !errors.As(err, &ue) {
+			t.Errorf("run(%q) err = %v, want a usage error", args, err)
+		}
+	}
+	if err := run([]string{"commit", "-m", "  "}, &bytes.Buffer{}); err == nil {
+		t.Error("an empty message was accepted")
+	}
+	if _, err := os.Stat(repo.DirName + "/refs/heads/main"); err == nil {
+		t.Error("a refused commit created the branch")
+	}
+
+	runOK(t, "commit", "-m", "ok")
+	err := run([]string{"commit", "-m", "again"}, &bytes.Buffer{})
+	if !errors.Is(err, commit.ErrNothingToCommit) {
+		t.Errorf("second commit of the same files: err = %v, want ErrNothingToCommit", err)
+	}
+}
+
+func TestCommitNothingStaged(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	if err := run([]string{"commit", "-m", "x"}, &bytes.Buffer{}); !errors.Is(err, commit.ErrNothingToCommit) {
+		t.Errorf("err = %v, want ErrNothingToCommit", err)
+	}
+}
+
+func TestCommitWorksWithoutAHeadFileAndRefusesADetachedOne(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	if err := os.Remove(repo.DirName + "/HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	if out := runOK(t, "commit", "-m", "x"); !strings.HasPrefix(out, "[main (root-commit)] ") {
+		t.Errorf("output = %q", out)
+	}
+	if err := os.WriteFile(repo.DirName+"/HEAD", []byte(strings.Repeat("a", 64)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("hello.txt", []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "hello.txt")
+	if err := run([]string{"commit", "-m", "y"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "detached") {
+		t.Errorf("err = %v, want a detached HEAD refusal", err)
+	}
+}
+
+// A commit is data: its message may hold escape sequences. cat-file must not pass them to
+// the terminal, and neither may the one-line summary that commit prints.
+func TestCatFileMakesCommitTextSafe(t *testing.T) {
+	inTempDir(t)
+	runOK(t, "init")
+	root := repo.DirName
+	treeID, err := tree.Write(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := commit.Write(root, commit.Commit{
+		Tree:   treeID,
+		Author: commit.Identity{Name: "Eve\u202eevil", Email: "e@x"},
+		Time:   1, Zone: "+0000",
+		Message: "clean first line\n\x1b[2Jwipe\x07\nsecond line\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := runOK(t, "cat-file", id)
+	for _, r := range out {
+		if r == 0x1b || r == 0x07 || r == '\u202e' {
+			t.Fatalf("cat-file printed an unsafe character %U:\n%q", r, out)
+		}
+	}
+	if !strings.Contains(out, "clean first line") || !strings.Contains(out, "second line") {
+		t.Errorf("safe lines were lost: %q", out)
+	}
+}
+
+func TestCommitSummaryLineIsTerminalSafe(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	out := runOK(t, "commit", "-m", "\x1b[2Jwipe\x07 \u202eevil\n\nbody")
+	for _, r := range out {
+		if r == 0x1b || r == 0x07 || r == '\u202e' {
+			t.Fatalf("commit printed an unsafe character %U: %q", r, out)
+		}
+	}
+	if !strings.Contains(out, "wipe") {
+		t.Errorf("the summary lost its text: %q", out)
+	}
+}
+
+// TestMain lets the test binary act as the joat program: the concurrency test below starts
+// copies of it as real operating-system processes.
+func TestMain(m *testing.M) {
+	if os.Getenv("JOAT_TEST_AS_CLI") == "1" {
+		// A start barrier: wait until the parent creates this file, so the processes begin
+		// together instead of one after another.
+		if ready := os.Getenv("JOAT_TEST_READY"); ready != "" {
+			os.WriteFile(ready, nil, 0o644) // tell the parent this process is up
+		}
+		if gate := os.Getenv("JOAT_TEST_GATE"); gate != "" {
+			// Wait at least as long as the parent allows for everyone to start; if the gate
+			// never opens, fail loudly instead of racing alone and passing by accident.
+			opened := false
+			for i := 0; i < 6000 && !opened; i++ {
+				if _, err := os.Stat(gate); err == nil {
+					opened = true
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			if !opened {
+				fmt.Fprintln(os.Stderr, "joat test child: the start gate never opened")
+				os.Exit(3)
+			}
+		}
+		if err := run(os.Args[1:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "joat:", sanitize(err.Error()))
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+// Real processes, not goroutines: several "joat commit" runs on the same parent at once.
+// Exactly one moves the branch; the others fail with a clear message; history stays a line.
+func TestConcurrentCommitProcesses(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	first := strings.Fields(runOK(t, "commit", "-m", "first"))[2]
+	if err := os.WriteFile("hello.txt", []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "hello.txt")
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	syncDir := t.TempDir()
+	gate := filepath.Join(syncDir, "go")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	const procs = 6
+	type result struct {
+		stdout, stderr string
+		err            error
+	}
+	results := make([]result, procs)
+	done := make(chan struct{}, procs) // buffered: a failing test must not strand the goroutines
+	for i := range procs {
+		go func() {
+			cmd := exec.CommandContext(ctx, os.Args[0], "commit", "-m", fmt.Sprintf("process %d", i))
+			cmd.Dir = dir
+			cmd.Env = append(os.Environ(), "JOAT_TEST_AS_CLI=1", "JOAT_TEST_GATE="+gate,
+				"JOAT_TEST_READY="+filepath.Join(syncDir, fmt.Sprintf("ready-%d", i)))
+			var so, se bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &so, &se
+			err := cmd.Run()
+			results[i] = result{so.String(), se.String(), err}
+			done <- struct{}{}
+		}()
+	}
+	// Release the race only when every process is up and waiting at the barrier.
+	for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		ready, _ := filepath.Glob(filepath.Join(syncDir, "ready-*"))
+		if len(ready) == procs {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d of %d processes started", len(ready), procs)
+		}
+	}
+	if err := os.WriteFile(gate, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for range procs {
+		<-done
+	}
+
+	winner := -1
+	for i, r := range results {
+		if r.err == nil {
+			if winner >= 0 {
+				t.Fatalf("two processes both committed: %d and %d", winner, i)
+			}
+			winner = i
+			continue
+		}
+		osError := runtime.GOOS == "windows" &&
+			(strings.Contains(r.stderr, "used by another process") || strings.Contains(r.stderr, "Access is denied"))
+		if !osError && !strings.Contains(r.stderr, "changed while committing") &&
+			!strings.Contains(r.stderr, "in progress") &&
+			!strings.Contains(r.stderr, "nothing to commit") {
+			t.Errorf("process %d failed oddly: %v, stderr %q", i, r.err, r.stderr)
+		}
+	}
+	if winner < 0 {
+		t.Fatal("no process committed")
+	}
+	id := strings.Fields(results[winner].stdout)[1]
+	if data, _ := os.ReadFile(repo.DirName + "/refs/heads/main"); string(data) != id+"\n" {
+		t.Errorf("branch file = %q, want the winner's %s", data, id)
+	}
+	if shown := runOK(t, "cat-file", id); !strings.Contains(shown, "parent "+first+"\n") {
+		t.Errorf("the winner's parent is not the first commit:\n%s", shown)
+	}
+}
+
+func TestCommitSummaryComesFromTheStoredMessage(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	out := runOK(t, "commit", "-m", "fix bug\r\n\r\nmore text\r\n")
+	if !strings.HasSuffix(strings.TrimSpace(out), " fix bug") {
+		t.Errorf("summary = %q, want it to end with the plain subject", out)
+	}
+}
+
+func TestCommitSummarySkipsLeadingBlankLines(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	out := runOK(t, "commit", "-m", "\n\nfix bug\nsecond line")
+	if !strings.HasSuffix(strings.TrimRight(out, "\n"), " fix bug") {
+		t.Errorf("summary = %q, want the first real line", out)
 	}
 }

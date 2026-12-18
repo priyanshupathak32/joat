@@ -1,0 +1,188 @@
+// Package refs reads and moves JoAT's branch references and HEAD (ADR 0014).
+//
+//	<repo>/HEAD                  "ref: refs/heads/<branch>\n"   which branch is current
+//	<repo>/refs/heads/<branch>   "<commit id>\n"                the newest commit on it
+//
+// A branch file is the one place JoAT changes a file in place, so moving it is guarded by
+// a lock file and a compare against the value the caller expects (Update).
+package refs
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/repo"
+	"github.com/priyanshupathak32/joat/internal/store"
+)
+
+const (
+	headFile   = "HEAD"
+	headPrefix = "ref: refs/heads/"
+)
+
+// ErrLocked is returned by Update when the branch's lock file already exists.
+var ErrLocked = errors.New("branch is locked")
+
+// ErrMoved is returned by Update when the branch no longer points where the caller expected.
+var ErrMoved = errors.New("branch moved")
+
+// ErrCorrupt is returned when HEAD or a branch file does not follow the format.
+var ErrCorrupt = errors.New("reference is corrupt")
+
+// ValidBranch reports whether name is acceptable as a branch name: a single valid path
+// component (the same rule as a file name, so it is safe to join to a path), not ending
+// in ".lock" (that suffix is the lock file) and not starting with "-" (it would look
+// like a command-line flag).
+func ValidBranch(name string) error {
+	if err := index.ValidateComponent(name); err != nil {
+		return fmt.Errorf("invalid branch name %q: %w", name, err)
+	}
+	if strings.HasSuffix(name, ".lock") || strings.HasPrefix(name, "-") {
+		return fmt.Errorf("invalid branch name %q: it ends in .lock or starts with a dash", name)
+	}
+	return nil
+}
+
+// Head returns the name of the current branch. A missing HEAD file means the default
+// branch (repositories made before commits existed have none). A HEAD that holds a bare
+// commit ID (a "detached" HEAD) is refused until checkout exists.
+func Head(repoDir string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(repoDir, headFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return repo.DefaultBranch, nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read HEAD: %w", err)
+	}
+	text := string(data)
+	if body, ok := strings.CutSuffix(text, "\n"); ok && store.ValidID(body) {
+		return "", errors.New("HEAD holds a commit ID (detached HEAD), which is not supported yet")
+	}
+	rest, ok := strings.CutPrefix(text, headPrefix)
+	if !ok {
+		return "", fmt.Errorf("%w: HEAD is not %q followed by a branch name", ErrCorrupt, strings.TrimSuffix(headPrefix, "/"))
+	}
+	name, ok := strings.CutSuffix(rest, "\n")
+	if !ok {
+		return "", fmt.Errorf("%w: HEAD does not end with a newline", ErrCorrupt)
+	}
+	if err := ValidBranch(name); err != nil {
+		return "", fmt.Errorf("%w: HEAD: %v", ErrCorrupt, err)
+	}
+	return name, nil
+}
+
+func branchPath(repoDir, name string) string {
+	return filepath.Join(repoDir, "refs", "heads", name)
+}
+
+// Branch returns the commit ID the branch points to. found is false (and err nil) when the
+// branch has no commits yet. A branch file that is not exactly "<id>\n" is corrupt.
+func Branch(repoDir, name string) (id string, found bool, err error) {
+	if err := ValidBranch(name); err != nil {
+		return "", false, err
+	}
+	data, err := readFileRetry(branchPath(repoDir, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("read branch %s: %w", name, err)
+	}
+	id, ok := strings.CutSuffix(string(data), "\n")
+	if !ok || !store.ValidID(id) {
+		return "", false, fmt.Errorf("%w: branch %s does not hold exactly one commit ID and a newline", ErrCorrupt, name)
+	}
+	return id, true, nil
+}
+
+// Update moves the branch to newID, but only if it currently points to oldID (oldID ""
+// means the branch must not exist yet). It takes the lock file <branch>.lock with an
+// exclusive create, re-reads the branch while holding it, writes the new value into the
+// lock file, syncs it, and renames it over the branch file, which also releases the lock.
+//
+// If the lock file exists it returns ErrLocked at once (no waiting); if the branch is not
+// at oldID it returns ErrMoved and changes nothing. A crash while the lock is held leaves
+// the lock file behind: the error then names it so the person can delete it.
+func Update(repoDir, name, oldID, newID string) error {
+	if err := ValidBranch(name); err != nil {
+		return err
+	}
+	if !store.ValidID(newID) || (oldID != "" && !store.ValidID(oldID)) {
+		return errors.New("update branch: invalid commit ID")
+	}
+	path := branchPath(repoDir, name)
+	lock := path + ".lock"
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("update branch %s: %w", name, err)
+	}
+	// O_EXCL makes the create fail if the file exists, so exactly one process gets the lock.
+	f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%w: another commit is in progress, or a crash left %s; delete it if no joat is running", ErrLocked, lock)
+	}
+	if err != nil {
+		return fmt.Errorf("update branch %s: %w", name, err)
+	}
+	done := false
+	defer func() {
+		if !done {
+			f.Close() // already closed on the normal path; a second Close only returns an error
+			os.Remove(lock)
+		}
+	}()
+
+	cur, found, err := Branch(repoDir, name)
+	if err != nil {
+		return err
+	}
+	if (oldID == "" && found) || (oldID != "" && (!found || cur != oldID)) {
+		return fmt.Errorf("%w: %s changed while committing; run the command again", ErrMoved, name)
+	}
+	_, werr := f.WriteString(newID + "\n")
+	serr := f.Sync()
+	cerr := f.Close()
+	if werr != nil || serr != nil || cerr != nil {
+		return fmt.Errorf("update branch %s: %w", name, errors.Join(werr, serr, cerr))
+	}
+	if err := renameOver(lock, path); err != nil {
+		return fmt.Errorf("update branch %s: %w", name, err)
+	}
+	done = true
+	return nil
+}
+
+// readFileRetry is os.ReadFile with a few quick retries on any error other than "does not
+// exist". On Windows, opening a file at the instant another process renames over it fails
+// with a sharing violation; a retry a few milliseconds later succeeds.
+func readFileRetry(path string) ([]byte, error) {
+	var data []byte
+	var err error
+	for attempt := 0; attempt < 10; attempt++ {
+		data, err = os.ReadFile(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) {
+			return data, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return nil, err
+}
+
+// renameOver renames src onto dst. On Windows a rename onto a file that another process
+// has open for reading fails for a moment, so a few quick retries are made; elsewhere the
+// first attempt succeeds.
+func renameOver(src, dst string) error {
+	var err error
+	for attempt := 0; attempt < 10; attempt++ {
+		if err = os.Rename(src, dst); err == nil {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
+}

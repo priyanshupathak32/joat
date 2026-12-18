@@ -1,0 +1,249 @@
+package refs
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/priyanshupathak32/joat/internal/repo"
+)
+
+var (
+	idA = strings.Repeat("a", 64)
+	idB = strings.Repeat("b", 64)
+	idC = strings.Repeat("c", 64)
+)
+
+func newRepo(t *testing.T) string {
+	t.Helper()
+	root, err := repo.Init(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHead(t *testing.T) {
+	r := newRepo(t)
+	if got, err := Head(r); err != nil || got != "main" {
+		t.Errorf("fresh repository: Head = %q, %v; want main", got, err)
+	}
+	// A repository made before commits existed has no HEAD file and means main.
+	os.Remove(filepath.Join(r, "HEAD"))
+	if got, err := Head(r); err != nil || got != "main" {
+		t.Errorf("no HEAD file: Head = %q, %v; want main", got, err)
+	}
+	write(t, filepath.Join(r, "HEAD"), "ref: refs/heads/dev\n")
+	if got, err := Head(r); err != nil || got != "dev" {
+		t.Errorf("Head = %q, %v; want dev", got, err)
+	}
+}
+
+func TestHeadRefusesDetachedAndCorrupt(t *testing.T) {
+	r := newRepo(t)
+	head := filepath.Join(r, "HEAD")
+	write(t, head, idA+"\n")
+	if _, err := Head(r); err == nil || !strings.Contains(err.Error(), "detached") {
+		t.Errorf("detached HEAD: err = %v", err)
+	}
+	for name, content := range map[string]string{
+		"garbage":            "hello\n",
+		"empty":              "",
+		"no newline":         "ref: refs/heads/main",
+		"two lines":          "ref: refs/heads/main\nextra\n",
+		"nested branch":      "ref: refs/heads/a/b\n",
+		"dotdot":             "ref: refs/heads/..\n",
+		"lock suffix":        "ref: refs/heads/main.lock\n",
+		"leading dash":       "ref: refs/heads/-x\n",
+		"empty name":         "ref: refs/heads/\n",
+		"wrong prefix":       "ref: refs/tags/v1\n",
+		"CRLF":               "ref: refs/heads/main\r\n",
+		"repository folder":  "ref: refs/heads/.joat\n",
+		"uppercase id style": strings.ToUpper(idA) + "\n",
+	} {
+		write(t, head, content)
+		if _, err := Head(r); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: Head err = %v, want ErrCorrupt", name, err)
+		}
+	}
+}
+
+func TestValidBranch(t *testing.T) {
+	for _, ok := range []string{"main", "dev", "feature-1", "v1.0", "ünï", "a b"} {
+		if err := ValidBranch(ok); err != nil {
+			t.Errorf("ValidBranch(%q) = %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"", ".", "..", "a/b", "x.lock", "-x", "a\nb", "a:b", `a\b`, ".joat", "JOAT~1", "a."} {
+		if err := ValidBranch(bad); err == nil {
+			t.Errorf("ValidBranch(%q) accepted it", bad)
+		}
+	}
+}
+
+func TestBranchReadsAndRefusesCorruptFiles(t *testing.T) {
+	r := newRepo(t)
+	if id, found, err := Branch(r, "main"); err != nil || found || id != "" {
+		t.Errorf("no commits yet: %q, %v, %v; want not found", id, found, err)
+	}
+	path := filepath.Join(r, "refs", "heads", "main")
+	write(t, path, idA+"\n")
+	if id, found, err := Branch(r, "main"); err != nil || !found || id != idA {
+		t.Errorf("Branch = %q, %v, %v", id, found, err)
+	}
+	for name, content := range map[string]string{
+		"no newline": idA,
+		"two lines":  idA + "\n" + idB + "\n",
+		"uppercase":  strings.ToUpper(idA) + "\n",
+		"short":      "abc\n",
+		"empty":      "",
+		"CRLF":       idA + "\r\n",
+	} {
+		write(t, path, content)
+		if _, _, err := Branch(r, "main"); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: err = %v, want ErrCorrupt", name, err)
+		}
+	}
+	if _, _, err := Branch(r, "../x"); err == nil {
+		t.Error("Branch accepted a path-like name")
+	}
+}
+
+func TestUpdateCreatesThenMoves(t *testing.T) {
+	r := newRepo(t)
+	path := filepath.Join(r, "refs", "heads", "main")
+	if err := Update(r, "main", "", idA); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(path); string(data) != idA+"\n" {
+		t.Errorf("branch file = %q, want exactly the ID and a newline", data)
+	}
+	if err := Update(r, "main", idA, idB); err != nil {
+		t.Fatal(err)
+	}
+	if id, _, _ := Branch(r, "main"); id != idB {
+		t.Errorf("branch = %s, want %s", id, idB)
+	}
+	if _, err := os.Stat(path + ".lock"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("lock file left behind after success (stat err %v)", err)
+	}
+}
+
+func TestUpdateRefusesWhenTheBranchMoved(t *testing.T) {
+	r := newRepo(t)
+	if err := Update(r, "main", "", idA); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(r, "refs", "heads", "main")
+	for name, old := range map[string]string{
+		"wrong old value":                  idB,
+		"expects no branch but one exists": "",
+	} {
+		err := Update(r, "main", old, idC)
+		if !errors.Is(err, ErrMoved) {
+			t.Errorf("%s: err = %v, want ErrMoved", name, err)
+		}
+		if data, _ := os.ReadFile(path); string(data) != idA+"\n" {
+			t.Errorf("%s: branch changed to %q", name, data)
+		}
+		if _, serr := os.Stat(path + ".lock"); !errors.Is(serr, os.ErrNotExist) {
+			t.Errorf("%s: lock left behind", name)
+		}
+	}
+	// Expecting a commit on a branch that does not exist.
+	err := Update(r, "other", idA, idB)
+	if !errors.Is(err, ErrMoved) {
+		t.Errorf("missing branch with an old value: err = %v, want ErrMoved", err)
+	}
+	if _, serr := os.Stat(filepath.Join(r, "refs", "heads", "other")); !errors.Is(serr, os.ErrNotExist) {
+		t.Error("a refused update created the branch")
+	}
+}
+
+func TestUpdateRefusesWhileLockedAndKeepsSomeoneElsesLock(t *testing.T) {
+	r := newRepo(t)
+	if err := Update(r, "main", "", idA); err != nil {
+		t.Fatal(err)
+	}
+	lock := filepath.Join(r, "refs", "heads", "main.lock")
+	write(t, lock, "held by someone\n")
+	err := Update(r, "main", idA, idB)
+	if !errors.Is(err, ErrLocked) {
+		t.Fatalf("err = %v, want ErrLocked", err)
+	}
+	if !strings.Contains(err.Error(), lock) || !strings.Contains(err.Error(), "delete") {
+		t.Errorf("error %q should name the lock file and say it can be deleted", err)
+	}
+	if id, _, _ := Branch(r, "main"); id != idA {
+		t.Errorf("branch moved to %s despite the lock", id)
+	}
+	if data, rerr := os.ReadFile(lock); rerr != nil || string(data) != "held by someone\n" {
+		t.Errorf("the other holder's lock file was disturbed: %q, %v", data, rerr)
+	}
+}
+
+func TestUpdateRejectsBadArguments(t *testing.T) {
+	r := newRepo(t)
+	for _, tt := range []struct{ branch, old, id string }{
+		{"../x", "", idA}, {"main", "", "short"}, {"main", "short", idA}, {"main", "", strings.ToUpper(idA)}, {"x.lock", "", idA},
+	} {
+		if err := Update(r, tt.branch, tt.old, tt.id); err == nil {
+			t.Errorf("Update(%q, %q, %q) succeeded", tt.branch, tt.old, tt.id)
+		}
+	}
+}
+
+// Many processes' worth of updaters, all expecting the branch at idA: exactly one wins and
+// the branch ends at the winner's value (run under -race by the eval gate).
+func TestConcurrentUpdatesExactlyOneWins(t *testing.T) {
+	r := newRepo(t)
+	if err := Update(r, "main", "", idA); err != nil {
+		t.Fatal(err)
+	}
+	const workers = 12
+	ids := make([]string, workers)
+	for i := range ids {
+		ids[i] = strings.Repeat("d", 62) + string(rune('0'+i/10)) + string(rune('0'+i%10)) // 64 hex characters, distinct
+	}
+	errs := make([]error, workers)
+	var wg sync.WaitGroup
+	for i := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			errs[i] = Update(r, "main", idA, ids[i])
+		}()
+	}
+	wg.Wait()
+	winner := -1
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			if winner >= 0 {
+				t.Fatalf("two updaters won: %d and %d", winner, i)
+			}
+			winner = i
+		case !errors.Is(err, ErrMoved) && !errors.Is(err, ErrLocked):
+			t.Errorf("updater %d: unexpected error %v", i, err)
+		}
+	}
+	if winner < 0 {
+		t.Fatal("no updater won")
+	}
+	if id, _, _ := Branch(r, "main"); id != ids[winner] {
+		t.Errorf("branch = %s, want the winner's %s", id, ids[winner])
+	}
+}

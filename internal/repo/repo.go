@@ -3,7 +3,8 @@
 // A repository is a directory named DirName inside the project directory:
 //
 //	<project>/.joat/objects/   content-addressed objects (see package store)
-//	<project>/.joat/refs/      branch and tag pointers (used from a later story)
+//	<project>/.joat/refs/      branch pointers: refs/heads/<name> holds a commit ID (package refs)
+//	<project>/.joat/HEAD       which branch is current: "ref: refs/heads/main"
 package repo
 
 import (
@@ -18,6 +19,13 @@ import (
 
 // DirName is the name of the repository directory inside a project.
 const DirName = ".joat"
+
+// DefaultBranch is the branch a new repository starts on.
+const DefaultBranch = "main"
+
+// DefaultHEAD is the content of a new repository's HEAD file. A repository with no HEAD
+// file (made before commits existed) is treated as if it held this.
+const DefaultHEAD = "ref: refs/heads/" + DefaultBranch + "\n"
 
 // ErrAlreadyInitialised is returned by Init when the project already has a repository.
 var ErrAlreadyInitialised = errors.New("already a joat repository")
@@ -46,11 +54,15 @@ func Init(project string) (string, error) {
 		}
 		return "", fmt.Errorf("create repository: %w", err)
 	}
-	for _, sub := range []string{"objects", "refs"} {
+	for _, sub := range []string{"objects", "refs", filepath.Join("refs", "heads")} {
 		if err := os.Mkdir(filepath.Join(root, sub), 0o755); err != nil {
 			os.RemoveAll(root) // we created root just now, so undo a half-built repository
 			return "", fmt.Errorf("create repository: %w", err)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "HEAD"), []byte(DefaultHEAD), 0o644); err != nil {
+		os.RemoveAll(root)
+		return "", fmt.Errorf("create repository: %w", err)
 	}
 	return root, nil
 }
