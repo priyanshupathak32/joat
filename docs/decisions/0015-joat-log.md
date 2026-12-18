@@ -1,6 +1,6 @@
 # 0015 - `joat log`: walking and printing history
 
-- **Status:** proposed (2026-12-18), waiting for the learner's decision. Recommendations are marked **Recommended**. Story: M001-E.
+- **Status:** accepted (2026-12-18). Learner accepted every recommendation (marked **Recommended**). Story: M001-E.
 - **Context:** commits now exist (ADR 0014) and each names its parent, so the history of a branch is a chain: newest commit, its parent, that commit's parent, and so on until a commit with no parent. `joat log` walks that chain and prints it. It is also the first command that reads *many* commits, and the commits are untrusted data (a damaged or hand-made object store must not crash it, loop or print terminal escape codes). Today only `joat cat-file <id>` shows a commit, and you need the ID first.
 - **Options and choices:**
   1. **Which commits to visit.**
