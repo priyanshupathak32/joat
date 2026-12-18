@@ -827,6 +827,9 @@ func TestStatusAfterACommit(t *testing.T) {
 	}
 	// status says there is something to commit, and commit agrees.
 	do("commit", "-m", "second")
+	if err := run([]string{"commit", "-m", "third"}, &bytes.Buffer{}); !errors.Is(err, commit.ErrNothingToCommit) {
+		t.Errorf("commit after a clean status: err = %v, want ErrNothingToCommit", err)
+	}
 	if got := do("status"); !strings.HasPrefix(got, "On branch main\nNothing to commit.\nNot staged (1):") {
 		t.Errorf("status after the second commit = %q", got)
 	}
@@ -851,5 +854,57 @@ func TestStatusRefusesBrokenHistory(t *testing.T) {
 	var out bytes.Buffer
 	if err := run([]string{"status"}, &out); err == nil {
 		t.Errorf("status on a branch naming a missing commit succeeded: %q", out.String())
+	}
+}
+
+// A path dropped from the index after a commit is listed as deleted under "To be committed".
+func TestStatusShowsADeletionInTheIndex(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("JOAT_AUTHOR_NAME", "Test User")
+	t.Setenv("JOAT_AUTHOR_EMAIL", "test@example.com")
+	os.WriteFile("a.txt", []byte("1"), 0o644)
+	os.WriteFile("b.txt", []byte("2"), 0o644)
+	for _, args := range [][]string{{"init"}, {"add", "."}, {"commit", "-m", "first"}} {
+		if err := run(args, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ix, err := index.Read(".joat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix.Remove("a.txt")
+	if err := ix.Write(".joat"); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run([]string{"status"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	want := "On branch main\nTo be committed (1):\n  deleted:  a.txt\nUntracked (1):\n  a.txt\n"
+	if out.String() != want {
+		t.Errorf("status = %q, want %q", out.String(), want)
+	}
+}
+
+// Branch names and paths are made terminal-safe in the status header and lists.
+func TestStatusOutputIsTerminalSafe(t *testing.T) {
+	t.Chdir(t.TempDir())
+	if err := run([]string{"init"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(".joat", "HEAD"), []byte("ref: refs/heads/a\x1b[2Jb\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile("plain.txt", []byte("1"), 0o644)
+	var out bytes.Buffer
+	if err := run([]string{"status"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if strings.ContainsRune(out.String(), 0x1b) {
+		t.Errorf("status wrote a raw escape character: %q", out.String())
+	}
+	if !strings.HasPrefix(out.String(), "On branch ") {
+		t.Errorf("status = %q, want the branch header first", out.String())
 	}
 }

@@ -220,21 +220,26 @@ func writeNode(repo string, n *node) (string, error) {
 // an enormous walk. It is a variable so a test can lower it.
 var maxFlatEntries = 1_000_000
 
+// maxFlatBytes bounds the total length of the file paths Flatten collects. Entries alone are
+// not enough: a path can be 4096 bytes, so a million entries could otherwise hold gigabytes.
+var maxFlatBytes = 256 << 20
+
 // Flatten walks the tree with the given ID and all its subfolders and returns every file as
 // a map from slash path to blob ID. It reads each subfolder through Read, so a blob where
 // a tree should be is a clear error; every path must pass index.ValidatePath (which also
-// bounds how deep the walk can go); and at most maxFlatEntries entries are visited. It does
-// not check that the blobs exist (that is for a later fsck).
+// bounds how deep the walk can go); at most maxFlatEntries entries (files and folders) are
+// visited; and the collected file paths total at most maxFlatBytes. It does not check that
+// the blobs exist (that is for a later fsck).
 func Flatten(repo, id string) (map[string]string, error) {
 	files := make(map[string]string)
-	visited := 0
-	if err := flatten(repo, id, "", files, &visited); err != nil {
+	var visited, pathBytes int
+	if err := flatten(repo, id, "", files, &visited, &pathBytes); err != nil {
 		return nil, err
 	}
 	return files, nil
 }
 
-func flatten(repo, id, prefix string, files map[string]string, visited *int) error {
+func flatten(repo, id, prefix string, files map[string]string, visited, pathBytes *int) error {
 	entries, err := Read(repo, id)
 	if err != nil {
 		return err
@@ -249,10 +254,13 @@ func flatten(repo, id, prefix string, files map[string]string, visited *int) err
 			return fmt.Errorf("%w: tree %s: %v", ErrCorrupt, id, err)
 		}
 		if e.Mode == ModeDir {
-			if err := flatten(repo, e.ID, p+"/", files, visited); err != nil {
+			if err := flatten(repo, e.ID, p+"/", files, visited, pathBytes); err != nil {
 				return err
 			}
 			continue
+		}
+		if *pathBytes += len(p); *pathBytes > maxFlatBytes {
+			return fmt.Errorf("%w: file paths add up to more than %d bytes", ErrCorrupt, maxFlatBytes)
 		}
 		files[p] = e.ID
 	}

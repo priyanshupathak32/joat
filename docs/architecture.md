@@ -74,7 +74,7 @@ flowchart LR
 ```
 
 ### 3. What `joat add` and `joat status` do
-`add` copies content into the object store and records it in the index. `status` never writes: it hashes working files and compares them with the index (ADR 0011). `commit` turns the index into trees and a commit object, then moves the branch under a lock (ADR 0014); if the branch moved meanwhile it fails and the new commit stays unreferenced.
+`add` copies content into the object store and records it in the index. `status` never writes: it reads the last commit's tree and the index, hashes working files, and compares both pairs (ADR 0011, amended). `commit` turns the index into trees and a commit object, then moves the branch under a lock (ADR 0014); if the branch moved meanwhile it fails and the new commit stays unreferenced.
 
 ```mermaid
 sequenceDiagram
@@ -98,9 +98,11 @@ sequenceDiagram
 
     U->>C: joat status
     C->>W: Compute(project)
+    W->>R: ReadTip (HEAD, branch, last commit)
+    W->>O: tree.Flatten(last commit's tree)
     W->>I: Read
-    W->>W: walk the folder, hash each file
-    W-->>C: staged, modified, deleted, untracked
+    W->>W: index vs last commit; walk the folder, hash each file
+    W-->>C: added, changed, removed, modified, deleted, untracked
     C-->>U: report
 
     U->>C: joat commit -m "msg"

@@ -569,6 +569,8 @@ func TestFlattenEmptyTreeAndWrongKind(t *testing.T) {
 	}
 }
 
+// Decode already refuses such a name, so this checks the end result (an error) rather than
+// which layer refused it; the path-length limit that only Flatten enforces is tested below.
 func TestFlattenRefusesUnstageableNames(t *testing.T) {
 	repo := t.TempDir()
 	// ".joat" is a legal tree entry for Decode but never a legal path.
@@ -626,5 +628,51 @@ func TestFlattenSharedSubtreeBlowUpIsCapped(t *testing.T) {
 	defer func() { maxFlatEntries = old }()
 	if _, err := Flatten(repo, id); !errors.Is(err, ErrCorrupt) {
 		t.Errorf("Flatten of a shared-subtree blow-up err = %v, want ErrCorrupt", err)
+	}
+}
+
+// Each name is legal alone (under 1024 bytes) but the combined path is over 4096 bytes: only
+// Flatten's total-path check stops this, and it is what bounds the depth of the walk.
+func TestFlattenRefusesPathsOverTheLengthLimit(t *testing.T) {
+	repo := t.TempDir()
+	id, err := Write(repo, []Entry{{Mode: ModeFile, ID: blob(t, repo, "leaf"), Name: "f.txt"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := strings.Repeat("n", 1000)
+	for level := 0; level < 5; level++ { // 5 x 1001 bytes plus "f.txt" is over 4096
+		if id, err = Write(repo, []Entry{{Mode: ModeDir, ID: id, Name: name}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := Flatten(repo, id); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Flatten of a 5000-byte path err = %v, want ErrCorrupt", err)
+	}
+}
+
+// Few entries but long paths: the byte budget stops it where the entry cap would not.
+func TestFlattenStopsAtThePathByteBudget(t *testing.T) {
+	repo := t.TempDir()
+	leaf, err := Write(repo, []Entry{{Mode: ModeFile, ID: blob(t, repo, "x"), Name: strings.Repeat("f", 500)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var es []Entry
+	for _, n := range []string{"a", "b", "c", "d"} {
+		es = append(es, Entry{Mode: ModeDir, ID: leaf, Name: n})
+	}
+	root, err := Write(repo, es)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := maxFlatBytes
+	defer func() { maxFlatBytes = old }()
+	maxFlatBytes = 4*502 - 1 // four paths of 502 bytes each, one byte short
+	if _, err := Flatten(repo, root); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Flatten over the byte budget err = %v, want ErrCorrupt", err)
+	}
+	maxFlatBytes = 4 * 502
+	if got, err := Flatten(repo, root); err != nil || len(got) != 4 {
+		t.Errorf("Flatten at exactly the budget = %d files, %v; want 4, nil", len(got), err)
 	}
 }

@@ -539,18 +539,22 @@ func TestBrokenHistoryIsAnError(t *testing.T) {
 	branchFile := func(repoDir string) string { return filepath.Join(repoDir, "refs", "heads", "main") }
 	missing := strings.Repeat("ab", 32)
 
-	cases := map[string]func(t *testing.T, project, repoDir, commitID string){
-		"branch names a missing object": func(t *testing.T, _, repoDir, _ string) {
+	type damageCase struct {
+		damage func(t *testing.T, project, repoDir, commitID string)
+		want   error // the kind of failure the message must wrap
+	}
+	cases := map[string]damageCase{
+		"branch names a missing object": {want: store.ErrNotFound, damage: func(t *testing.T, _, repoDir, _ string) {
 			os.WriteFile(branchFile(repoDir), []byte(missing+"\n"), 0o644)
-		},
-		"branch names a blob": func(t *testing.T, _, repoDir, _ string) {
+		}},
+		"branch names a blob": {want: store.ErrWrongType, damage: func(t *testing.T, _, repoDir, _ string) {
 			id, err := store.WriteBlob(repoDir, []byte("x"))
 			if err != nil {
 				t.Fatal(err)
 			}
 			os.WriteFile(branchFile(repoDir), []byte(id+"\n"), 0o644)
-		},
-		"commit's tree is missing": func(t *testing.T, _, repoDir, commitID string) {
+		}},
+		"commit's tree is missing": {want: store.ErrNotFound, damage: func(t *testing.T, _, repoDir, commitID string) {
 			c, err := commit.Read(repoDir, commitID)
 			if err != nil {
 				t.Fatal(err)
@@ -558,8 +562,8 @@ func TestBrokenHistoryIsAnError(t *testing.T) {
 			if err := os.Remove(objectPath(repoDir, c.Tree)); err != nil {
 				t.Fatal(err)
 			}
-		},
-		"folder slot holds a blob": func(t *testing.T, _, repoDir, _ string) {
+		}},
+		"folder slot holds a blob": {want: store.ErrWrongType, damage: func(t *testing.T, _, repoDir, _ string) {
 			blob, err := store.WriteBlob(repoDir, []byte("x"))
 			if err != nil {
 				t.Fatal(err)
@@ -574,15 +578,15 @@ func TestBrokenHistoryIsAnError(t *testing.T) {
 				t.Fatal(err)
 			}
 			os.WriteFile(branchFile(repoDir), []byte(id+"\n"), 0o644)
-		},
+		}},
 	}
-	for name, damage := range cases {
+	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			project, repoDir, commitID := setup(t)
-			damage(t, project, repoDir, commitID)
+			c.damage(t, project, repoDir, commitID)
 			before := snapshot(t, repoDir)
-			if _, err := Compute(project); err == nil {
-				t.Fatal("Compute succeeded on damaged history")
+			if _, err := Compute(project); !errors.Is(err, c.want) {
+				t.Fatalf("Compute on damaged history: err = %v, want it to wrap %v", err, c.want)
 			}
 			if !reflect.DeepEqual(before, snapshot(t, repoDir)) {
 				t.Error("a refused status changed the repository")
@@ -593,4 +597,22 @@ func TestBrokenHistoryIsAnError(t *testing.T) {
 
 func objectPath(repoDir, id string) string {
 	return filepath.Join(repoDir, "objects", id[:2], id[2:])
+}
+
+// The success path after a commit (ReadTip, Flatten, the comparisons) must write nothing.
+func TestStatusAfterACommitChangesNothing(t *testing.T) {
+	project, repoDir := newProject(t)
+	write(t, project, "a/b.txt", "1")
+	write(t, project, "c.txt", "2")
+	add(t, project, ".")
+	commitAll(t, project, "first")
+	write(t, project, "c.txt", "changed")
+	write(t, project, "new.txt", "n")
+	before := snapshot(t, project)
+	for i := 0; i < 2; i++ {
+		compute(t, project)
+	}
+	if !reflect.DeepEqual(before, snapshot(t, project)) {
+		t.Errorf("status changed the project or the repository (repository at %s)", repoDir)
+	}
 }
