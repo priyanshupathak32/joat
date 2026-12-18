@@ -573,7 +573,7 @@ func TestFlattenEmptyTreeAndWrongKind(t *testing.T) {
 // which layer refused it; the path-length limit that only Flatten enforces is tested below.
 func TestFlattenRefusesUnstageableNames(t *testing.T) {
 	repo := t.TempDir()
-	// ".joat" is a legal tree entry for Decode but never a legal path.
+	// ".joat" is refused already by Decode (via ValidateComponent), so Flatten never sees it.
 	body := []byte(ModeFile + " " + blob(t, repo, "z") + " .joat\n")
 	id, err := store.WriteObject(repo, store.KindTree, body)
 	if err != nil {
