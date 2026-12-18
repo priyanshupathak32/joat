@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
@@ -648,6 +650,16 @@ func TestCommitSummaryLineIsTerminalSafe(t *testing.T) {
 // copies of it as real operating-system processes.
 func TestMain(m *testing.M) {
 	if os.Getenv("JOAT_TEST_AS_CLI") == "1" {
+		// A start barrier: wait until the parent creates this file, so the processes begin
+		// together instead of one after another.
+		if gate := os.Getenv("JOAT_TEST_GATE"); gate != "" {
+			for i := 0; i < 500; i++ {
+				if _, err := os.Stat(gate); err == nil {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
 		if err := run(os.Args[1:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "joat:", sanitize(err.Error()))
 			os.Exit(1)
@@ -673,6 +685,9 @@ func TestConcurrentCommitProcesses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	gate := filepath.Join(t.TempDir(), "go")
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
 
 	const procs = 6
 	type result struct {
@@ -683,15 +698,19 @@ func TestConcurrentCommitProcesses(t *testing.T) {
 	done := make(chan struct{})
 	for i := range procs {
 		go func() {
-			cmd := exec.Command(os.Args[0], "commit", "-m", fmt.Sprintf("process %d", i))
+			cmd := exec.CommandContext(ctx, os.Args[0], "commit", "-m", fmt.Sprintf("process %d", i))
 			cmd.Dir = dir
-			cmd.Env = append(os.Environ(), "JOAT_TEST_AS_CLI=1")
+			cmd.Env = append(os.Environ(), "JOAT_TEST_AS_CLI=1", "JOAT_TEST_GATE="+gate)
 			var so, se bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &so, &se
 			err := cmd.Run()
 			results[i] = result{so.String(), se.String(), err}
 			done <- struct{}{}
 		}()
+	}
+	time.Sleep(300 * time.Millisecond) // let every process start and reach the barrier
+	if err := os.WriteFile(gate, nil, 0o644); err != nil {
+		t.Fatal(err)
 	}
 	for range procs {
 		<-done
@@ -721,5 +740,16 @@ func TestConcurrentCommitProcesses(t *testing.T) {
 	}
 	if shown := runOK(t, "cat-file", id); !strings.Contains(shown, "parent "+first+"\n") {
 		t.Errorf("the winner's parent is not the first commit:\n%s", shown)
+	}
+}
+
+func TestCommitSummaryComesFromTheStoredMessage(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	out := runOK(t, "commit", "-m", "fix bug\r\n\r\nmore text\r\n")
+	if !strings.HasSuffix(strings.TrimSpace(out), " fix bug") {
+		t.Errorf("summary = %q, want it to end with the plain subject", out)
 	}
 }

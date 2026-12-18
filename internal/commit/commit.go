@@ -71,15 +71,23 @@ type Commit struct {
 	Message string // as NormalizeMessage returns it: ends in exactly one newline
 }
 
-// NormalizeMessage applies the message rules: valid UTF-8, no NUL, Windows line breaks
-// (CR LF) turned into LF, not empty after trimming trailing whitespace of any kind, and
-// at most 64 KiB in the stored form. It returns the trimmed text plus exactly one final
-// newline, which is the form stored in a commit. A lone CR is kept as it is.
+// NormalizeMessage applies the message rules: valid UTF-8, no NUL, every run of CR
+// characters directly before an LF dropped (so Windows line breaks become LF, and text
+// that was converted twice, "\r\r\n", does too), not empty after trimming trailing
+// whitespace of any kind, and at most 64 KiB in the stored form. It returns the trimmed
+// text plus exactly one final newline, which is the form stored in a commit. A CR that is
+// not followed by LF is kept. Normalising an already normalised message changes nothing.
 func NormalizeMessage(raw string) (string, error) {
 	if !utf8.ValidString(raw) || strings.ContainsRune(raw, 0) {
 		return "", errors.New("message must be valid UTF-8 without NUL")
 	}
-	trimmed := strings.TrimRightFunc(strings.ReplaceAll(raw, "\r\n", "\n"), unicode.IsSpace)
+	text := raw
+	// One ReplaceAll pass turns "\r\r\n" into "\r\n", so repeat until none is left. Each
+	// pass shortens the text, so the loop ends.
+	for strings.Contains(text, "\r\n") {
+		text = strings.ReplaceAll(text, "\r\n", "\n")
+	}
+	trimmed := strings.TrimRightFunc(text, unicode.IsSpace)
 	if trimmed == "" {
 		return "", errors.New("message is empty")
 	}

@@ -285,3 +285,16 @@ func TestMessageSizeBoundaryThroughDo(t *testing.T) {
 		t.Errorf("a message that stores at exactly 64 KiB was refused: %v", err)
 	}
 }
+
+func TestWindowsLineBreaksAreStoredAsLF(t *testing.T) {
+	r := newRepo(t)
+	stage(t, r, map[string]string{"a": "1"})
+	res, err := Do(r, input("subject\r\n\r\nbody line\r\r\nlast\r\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := Read(r, res.ID)
+	if err != nil || c.Message != "subject\n\nbody line\nlast\n" || res.Message != c.Message {
+		t.Errorf("stored %q, result %q, %v", c.Message, res.Message, err)
+	}
+}

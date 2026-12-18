@@ -149,6 +149,8 @@ func TestDecodeRejectsCorruptBodies(t *testing.T) {
 		"trailing space":         tr + au + "\nmsg \n",
 		"NUL in message":         tr + au + "\nm\x00sg\n",
 		"invalid UTF-8 message":  tr + au + "\nm\xffsg\n",
+		"CR LF in message":       tr + au + "\nmsg\r\nmore\n",
+		"CR CR LF in message":    tr + au + "\nmsg\r\r\nmore\n",
 		"zone minutes 60":        tr + "author A <a@b> 1 +0560\n\nmsg\n",
 		"zone hours 24":          tr + "author A <a@b> 1 +2400\n\nmsg\n",
 		"zone without sign":      tr + "author A <a@b> 1 0530\n\nmsg\n",
@@ -188,6 +190,7 @@ func TestEncodeRejectsInvalidCommits(t *testing.T) {
 		"bad zone":            func(c *Commit) { c.Zone = "+2460" },
 		"message not trimmed": func(c *Commit) { c.Message = "m \n" },
 		"message no newline":  func(c *Commit) { c.Message = "m" },
+		"CR LF in message":    func(c *Commit) { c.Message = "a\r\nb\n" },
 		"empty message":       func(c *Commit) { c.Message = "" },
 		"newline in name":     func(c *Commit) { c.Author.Name = "A\nB" },
 		"angle in email":      func(c *Commit) { c.Author.Email = "a>b" },
@@ -290,6 +293,8 @@ func TestNormalizeMessage(t *testing.T) {
 		"line1\n\nline3":       "line1\n\nline3\n",
 		"tabs\t\r\n":           "tabs\n",
 		"windows\r\nlines\r\n": "windows\nlines\n",
+		"a\r\r\nb":             "a\nb\n",
+		"a\r\r\r\nb\r\r\n":     "a\nb\n",
 		"lone\rcarriage":       "lone\rcarriage\n",
 		"nbsp end\u00a0":       "nbsp end\n",
 		"esc \x1b[2J ok":       "esc \x1b[2J ok\n", // data, not printed raw by any command
@@ -362,5 +367,44 @@ func TestReadRejectsAWrongOrNonCanonicalSize(t *testing.T) {
 	// The same body with the right header is fine.
 	if _, err := Read(r, plant(t, r, fmt.Sprintf("commit %d\x00", n)+body)); err != nil {
 		t.Errorf("a correct header was refused: %v", err)
+	}
+}
+
+// Property: for every short string over an alphabet of the awkward characters, normalising
+// twice gives the same text as once, and whatever NormalizeMessage accepts, Encode and
+// Decode accept and give back unchanged. (This is what "refuse half-way, after trees were
+// written" bugs look like: an input accepted early and refused late.)
+func TestNormalizeMessageIsIdempotentAndEncodable(t *testing.T) {
+	alphabet := []string{"a", " ", "\t", "\r", "\n", "\u00a0"}
+	var gen func(prefix string, left int)
+	checked := 0
+	gen = func(prefix string, left int) {
+		once, err := NormalizeMessage(prefix)
+		if err == nil {
+			checked++
+			twice, err2 := NormalizeMessage(once)
+			if err2 != nil || twice != once {
+				t.Fatalf("NormalizeMessage(%q) = %q, but again gives %q, %v", prefix, once, twice, err2)
+			}
+			c := Commit{Tree: emptyTreeID, Author: tester, Time: 1, Zone: "+0000", Message: once}
+			body, err := Encode(c)
+			if err != nil {
+				t.Fatalf("message %q was accepted by NormalizeMessage but Encode refused it: %v", prefix, err)
+			}
+			back, err := Decode(body)
+			if err != nil || back.Message != once {
+				t.Fatalf("message %q did not survive Encode and Decode: %q, %v", prefix, back.Message, err)
+			}
+		}
+		if left == 0 {
+			return
+		}
+		for _, a := range alphabet {
+			gen(prefix+a, left-1)
+		}
+	}
+	gen("", 7)
+	if checked < 1000 {
+		t.Fatalf("only %d messages were accepted; the generator is broken", checked)
 	}
 }

@@ -51,7 +51,7 @@ flowchart TD
 ```
 
 ### 2. What is on disk
-`joat init` creates `.joat/` with `objects/` and `refs/` ([repo.Init](../internal/repo/repo.go)). `objects/` fills when you `add`, `hash-object -w`, `write-tree` or `commit` ([ADR 0005](decisions/0005-blob-object-format.md)); `index` appears on the first `add` ([ADR 0006](decisions/0006-index-format.md)). `HEAD` names the current branch ([ADR 0014](decisions/0014-commit-object-refs-and-head.md)); `refs/heads/main` appears with the first commit.
+`joat init` creates `.joat/` with `objects/`, `refs/heads/` and a `HEAD` file ([repo.Init](../internal/repo/repo.go)). `objects/` fills when you `add`, `hash-object -w`, `write-tree` or `commit` ([ADR 0005](decisions/0005-blob-object-format.md)); `index` appears on the first `add` ([ADR 0006](decisions/0006-index-format.md)). `HEAD` names the current branch ([ADR 0014](decisions/0014-commit-object-refs-and-head.md)); `refs/heads/main` appears with the first commit.
 
 ```mermaid
 flowchart LR

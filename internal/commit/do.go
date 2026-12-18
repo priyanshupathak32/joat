@@ -22,9 +22,10 @@ type Input struct {
 
 // Result describes the commit Do made.
 type Result struct {
-	Branch string
-	ID     string
-	Parent string // "" for the first commit on the branch
+	Branch  string
+	ID      string
+	Parent  string // "" for the first commit on the branch
+	Message string // the message as stored (normalised, ends in one newline)
 }
 
 // Do commits the index to the current branch in the repository at repoDir (the .joat
@@ -91,5 +92,5 @@ func Do(repoDir string, in Input) (Result, error) {
 	if err := refs.Update(repoDir, branch, parent, id); err != nil {
 		return Result{}, err
 	}
-	return Result{Branch: branch, ID: id, Parent: parent}, nil
+	return Result{Branch: branch, ID: id, Parent: parent, Message: message}, nil
 }
