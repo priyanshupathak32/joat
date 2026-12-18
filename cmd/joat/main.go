@@ -8,8 +8,10 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/stage"
@@ -26,7 +28,8 @@ const usage = `usage:
   joat status                    show staged, modified, deleted and untracked files
   joat hash-object [-w] <file>   print the object ID of a file; -w also stores it in the repository
   joat write-tree                store the staged files as tree objects and print the root tree ID
-  joat cat-file <id>             print a stored blob, or list the entries of a stored tree`
+  joat commit -m <message>       commit the staged files; author from JOAT_AUTHOR_NAME and JOAT_AUTHOR_EMAIL
+  joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
 
 func main() {
 	if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -58,6 +61,8 @@ func run(args []string, stdout io.Writer) error {
 		return hashObject(args[1:], stdout)
 	case "write-tree":
 		return writeTree(args[1:], stdout)
+	case "commit":
+		return commitCmd(args[1:], stdout)
 	case "cat-file":
 		return catFile(args[1:], stdout)
 	default:
@@ -241,15 +246,74 @@ func catFile(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	content, err := store.ReadBlob(root, args[0])
-	if errors.Is(err, store.ErrWrongType) {
-		return catTree(root, args[0], stdout)
+	kind, err := store.KindOf(root, args[0])
+	if err != nil {
+		return err
 	}
+	switch kind {
+	case store.KindTree:
+		return catTree(root, args[0], stdout)
+	case store.KindCommit:
+		return catCommit(root, args[0], stdout)
+	}
+	content, err := store.ReadBlob(root, args[0])
 	if err != nil {
 		return err
 	}
 	_, err = stdout.Write(content)
 	return err
+}
+
+// catCommit prints the fields of a commit. Every free-text field (names, email, message
+// lines) goes through display, so a commit cannot rewrite the terminal.
+func catCommit(root, id string, stdout io.Writer) error {
+	c, err := commit.Read(root, id)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "tree %s\n", c.Tree)
+	for _, p := range c.Parents {
+		fmt.Fprintf(stdout, "parent %s\n", p)
+	}
+	fmt.Fprintf(stdout, "author %s <%s> %d %s\n\n", display(c.Author.Name), display(c.Author.Email), c.Time, c.Zone)
+	for _, line := range strings.Split(strings.TrimSuffix(c.Message, "\n"), "\n") {
+		fmt.Fprintln(stdout, display(line))
+	}
+	return nil
+}
+
+// commitCmd implements "joat commit -m <message>". The author comes from two environment
+// variables; there is no config file yet (ADR 0014), and nothing is guessed.
+func commitCmd(args []string, stdout io.Writer) error {
+	if len(args) != 2 || args[0] != "-m" {
+		return usageError(usage)
+	}
+	var author commit.Identity
+	for _, v := range []struct {
+		name string
+		dst  *string
+	}{{"JOAT_AUTHOR_NAME", &author.Name}, {"JOAT_AUTHOR_EMAIL", &author.Email}} {
+		val, ok := os.LookupEnv(v.name)
+		if !ok || val == "" {
+			return fmt.Errorf("set %s to say who is committing", v.name)
+		}
+		*v.dst = val
+	}
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	res, err := commit.Do(root, commit.Input{Author: author, Message: args[1], Now: time.Now()})
+	if err != nil {
+		return err
+	}
+	label := res.Branch
+	if res.Parent == "" {
+		label += " (root-commit)"
+	}
+	subject, _, _ := strings.Cut(strings.TrimSpace(args[1]), "\n")
+	fmt.Fprintf(stdout, "[%s] %s %s\n", label, res.ID, display(subject))
+	return nil
 }
 
 // catTree prints one line per entry: mode, kind, ID, then the name (made safe to print).

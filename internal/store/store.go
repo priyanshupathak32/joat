@@ -1,9 +1,10 @@
 // Package store is JoAT's content-addressed object store.
 //
 // The on-disk format is specified in docs/decisions/0005-blob-object-format.md
-// (blobs) and 0013-tree-object-format.md (trees):
+// (blobs), 0013-tree-object-format.md (trees) and 0014-commit-object-refs-and-head.md
+// (commits):
 //
-//	id   = lowercase hex of sha256("<kind> <size>\0" + body)    kind is "blob" or "tree"
+//	id   = lowercase hex of sha256("<kind> <size>\0" + body)    kind is "blob", "tree" or "commit"
 //	file = zlib(header + body), stored at <repo>/objects/<id[:2]>/<id[2:]>
 package store
 
@@ -27,11 +28,12 @@ const idLen = sha256.Size * 2
 // The object kinds. The kind word is part of the hashed header, so a blob and a tree
 // with identical bytes get different IDs.
 const (
-	KindBlob = "blob"
-	KindTree = "tree"
+	KindBlob   = "blob"
+	KindTree   = "tree"
+	KindCommit = "commit"
 )
 
-func validKind(kind string) bool { return kind == KindBlob || kind == KindTree }
+func validKind(kind string) bool { return kind == KindBlob || kind == KindTree || kind == KindCommit }
 
 // ErrNotFound is returned by ReadBlob and ReadObject when no object has the given ID.
 var ErrNotFound = errors.New("object not found")
@@ -69,6 +71,45 @@ func HashObject(kind string, body []byte) (string, error) {
 		return "", fmt.Errorf("unknown object kind %q", kind)
 	}
 	return hashBytes(encode(kind, body)), nil
+}
+
+// KindOf returns the kind ("blob", "tree" or "commit") named in the header of the stored
+// object with this ID. It decompresses only the first few bytes, so it does not verify the
+// hash or the size; ReadObject does that. It returns ErrNotFound if there is no such object
+// and ErrCorrupt if the header cannot be read.
+func KindOf(repo, id string) (string, error) {
+	if !ValidID(id) {
+		return "", fmt.Errorf("invalid object id %q", id)
+	}
+	f, err := os.Open(objectPath(repo, id))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	zr, err := zlib.NewReader(f)
+	if err != nil {
+		return "", fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
+	}
+	defer zr.Close()
+	// "<kind> <size>\0" is at most 6 + 1 + 20 + 1 bytes. ReadFull returns what it got
+	// with ErrUnexpectedEOF when the object is shorter than the buffer; that is fine.
+	buf := make([]byte, 32)
+	n, err := io.ReadFull(zr, buf)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
+	}
+	header, _, ok := bytes.Cut(buf[:n], []byte{0})
+	if !ok {
+		return "", fmt.Errorf("%w: %s: no header terminator", ErrCorrupt, id)
+	}
+	kind, _, found := strings.Cut(string(header), " ")
+	if !found || !validKind(kind) {
+		return "", fmt.Errorf("%w: %s: bad header %q", ErrCorrupt, id, header)
+	}
+	return kind, nil
 }
 
 // Exists reports whether an object file with this ID is stored. It does not decompress

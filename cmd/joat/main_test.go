@@ -8,8 +8,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
+	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
 const helloID = "8aec4e4876f854f688d0ebfc8f37598f38e5fd6903cccc850ca36591175aeb60"
@@ -458,5 +460,167 @@ func TestWriteTreeErrors(t *testing.T) {
 	}
 	if out.Len() != 0 {
 		t.Errorf("printed %q despite the error", out.String())
+	}
+}
+
+func setAuthor(t *testing.T) {
+	t.Helper()
+	t.Setenv("JOAT_AUTHOR_NAME", "Test User")
+	t.Setenv("JOAT_AUTHOR_EMAIL", "test@example.com")
+}
+
+func runOK(t *testing.T, args ...string) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := run(args, &out); err != nil {
+		t.Fatalf("run(%q): %v", args, err)
+	}
+	return out.String()
+}
+
+func TestCommitFlow(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+
+	out := runOK(t, "commit", "-m", "first line\n\nlonger body")
+	f := strings.Fields(out)
+	if len(f) < 5 || f[0] != "[main" || f[1] != "(root-commit)]" || len(f[2]) != 64 || strings.Join(f[3:], " ") != "first line" {
+		t.Fatalf("commit output = %q", out)
+	}
+	first := f[2]
+
+	shown := runOK(t, "cat-file", first)
+	for _, want := range []string{"tree ", "author Test User <test@example.com> ", "\n\nfirst line\n\nlonger body\n"} {
+		if !strings.Contains(shown, want) {
+			t.Errorf("cat-file of the commit lacks %q:\n%s", want, shown)
+		}
+	}
+	if strings.Contains(shown, "parent ") {
+		t.Error("the first commit shows a parent")
+	}
+	// HEAD names the branch; the branch file holds the ID.
+	if data, _ := os.ReadFile(repo.DirName + "/refs/heads/main"); string(data) != first+"\n" {
+		t.Errorf("branch file = %q", data)
+	}
+
+	if err := os.WriteFile("hello.txt", []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "hello.txt")
+	out = runOK(t, "commit", "-m", "second")
+	f = strings.Fields(out)
+	if f[0] != "[main]" || len(f[1]) != 64 {
+		t.Fatalf("second commit output = %q", out)
+	}
+	if shown := runOK(t, "cat-file", f[1]); !strings.Contains(shown, "parent "+first+"\n") {
+		t.Errorf("second commit does not name the first as parent:\n%s", shown)
+	}
+}
+
+func TestCommitErrors(t *testing.T) {
+	inTempDir(t)
+	if err := run([]string{"commit", "-m", "x"}, &bytes.Buffer{}); err == nil {
+		t.Error("commit outside a repository succeeded")
+	}
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+
+	// Author variables: each missing one is named.
+	t.Setenv("JOAT_AUTHOR_NAME", "")
+	t.Setenv("JOAT_AUTHOR_EMAIL", "a@b")
+	if err := run([]string{"commit", "-m", "x"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "JOAT_AUTHOR_NAME") {
+		t.Errorf("missing name: err = %v", err)
+	}
+	t.Setenv("JOAT_AUTHOR_NAME", "N")
+	t.Setenv("JOAT_AUTHOR_EMAIL", "")
+	if err := run([]string{"commit", "-m", "x"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "JOAT_AUTHOR_EMAIL") {
+		t.Errorf("missing email: err = %v", err)
+	}
+
+	setAuthor(t)
+	for _, args := range [][]string{
+		{"commit"}, {"commit", "-m"}, {"commit", "x"}, {"commit", "-m", "a", "b"}, {"commit", "-x", "a"},
+	} {
+		err := run(args, &bytes.Buffer{})
+		var ue usageError
+		if !errors.As(err, &ue) {
+			t.Errorf("run(%q) err = %v, want a usage error", args, err)
+		}
+	}
+	if err := run([]string{"commit", "-m", "  "}, &bytes.Buffer{}); err == nil {
+		t.Error("an empty message was accepted")
+	}
+	if _, err := os.Stat(repo.DirName + "/refs/heads/main"); err == nil {
+		t.Error("a refused commit created the branch")
+	}
+
+	runOK(t, "commit", "-m", "ok")
+	err := run([]string{"commit", "-m", "again"}, &bytes.Buffer{})
+	if !errors.Is(err, commit.ErrNothingToCommit) {
+		t.Errorf("second commit of the same files: err = %v, want ErrNothingToCommit", err)
+	}
+}
+
+func TestCommitNothingStaged(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	if err := run([]string{"commit", "-m", "x"}, &bytes.Buffer{}); !errors.Is(err, commit.ErrNothingToCommit) {
+		t.Errorf("err = %v, want ErrNothingToCommit", err)
+	}
+}
+
+func TestCommitWorksWithoutAHeadFileAndRefusesADetachedOne(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	if err := os.Remove(repo.DirName + "/HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	if out := runOK(t, "commit", "-m", "x"); !strings.HasPrefix(out, "[main (root-commit)] ") {
+		t.Errorf("output = %q", out)
+	}
+	if err := os.WriteFile(repo.DirName+"/HEAD", []byte(strings.Repeat("a", 64)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("hello.txt", []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "hello.txt")
+	if err := run([]string{"commit", "-m", "y"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "detached") {
+		t.Errorf("err = %v, want a detached HEAD refusal", err)
+	}
+}
+
+// A commit is data: its message may hold escape sequences. cat-file must not pass them to
+// the terminal, and neither may the one-line summary that commit prints.
+func TestCatFileMakesCommitTextSafe(t *testing.T) {
+	inTempDir(t)
+	runOK(t, "init")
+	root := repo.DirName
+	treeID, err := tree.Write(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := commit.Write(root, commit.Commit{
+		Tree:   treeID,
+		Author: commit.Identity{Name: "Eve\u202eevil", Email: "e@x"},
+		Time:   1, Zone: "+0000",
+		Message: "clean first line\n\x1b[2Jwipe\x07\nsecond line\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := runOK(t, "cat-file", id)
+	for _, r := range out {
+		if r == 0x1b || r == 0x07 || r == '\u202e' {
+			t.Fatalf("cat-file printed an unsafe character %U:\n%q", r, out)
+		}
+	}
+	if !strings.Contains(out, "clean first line") || !strings.Contains(out, "second line") {
+		t.Errorf("safe lines were lost: %q", out)
 	}
 }

@@ -1,11 +1,11 @@
 # JoAT architecture at a glance
 
-Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the browser. Everything under "Built" matches the code at the time of writing (checked against the imports and functions in `cmd/joat` and `internal/`). Diagram 5 mixes both and colours each part. Everything else under "Planned" is a map from [ADR 0012](decisions/0012-platform-roadmap-and-service-boundaries.md), not built.
+Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the browser. Everything under "Built" matches the code at the time of writing (checked against the imports and functions in `cmd/joat` and `internal/`). Diagram 5 is built as well. Diagrams 6 and 7 are a map from [ADR 0012](decisions/0012-platform-roadmap-and-service-boundaries.md), not built.
 
 ## Built
 
 ### 1. Packages and who imports whom
-Arrows point from the importer to the package it uses. There are no cycles; `store` and `textsafe` import no other JoAT package, and `tree` sits on top of `index` and `store`.
+Arrows point from the importer to the package it uses. There are no cycles; `store` and `textsafe` import no other JoAT package, `tree` sits on top of `index` and `store`, and `commit` on top of `tree` and `refs`.
 
 ```mermaid
 flowchart TD
@@ -17,6 +17,8 @@ flowchart TD
     store["store<br/>blob and tree objects"]
     textsafe["textsafe<br/>safe printing of names"]
     tree["tree<br/>folder listings, joat write-tree"]
+    commit["commit<br/>joat commit, commit objects"]
+    refs["refs<br/>HEAD and branch files, lock"]
 
     cli --> stage
     cli --> status
@@ -25,8 +27,17 @@ flowchart TD
     cli --> store
     cli --> textsafe
     cli --> tree
+    cli --> commit
     tree --> index
     tree --> store
+    commit --> tree
+    commit --> index
+    commit --> refs
+    commit --> repo
+    commit --> store
+    refs --> index
+    refs --> repo
+    refs --> store
     stage --> index
     stage --> repo
     stage --> store
@@ -41,7 +52,7 @@ flowchart TD
 ```
 
 ### 2. What is on disk
-`joat init` creates `.joat/` with `objects/` and `refs/` ([repo.Init](../internal/repo/repo.go)). `objects/` fills when you `add`, `hash-object -w` or `write-tree` ([ADR 0005](decisions/0005-blob-object-format.md)); `index` appears on the first `add` ([ADR 0006](decisions/0006-index-format.md)). `refs/` is empty until commits exist.
+`joat init` creates `.joat/` with `objects/` and `refs/` ([repo.Init](../internal/repo/repo.go)). `objects/` fills when you `add`, `hash-object -w`, `write-tree` or `commit` ([ADR 0005](decisions/0005-blob-object-format.md)); `index` appears on the first `add` ([ADR 0006](decisions/0006-index-format.md)). `HEAD` names the current branch ([ADR 0014](decisions/0014-commit-object-refs-and-head.md)); `refs/heads/main` appears with the first commit.
 
 ```mermaid
 flowchart LR
@@ -50,17 +61,19 @@ flowchart LR
     joat[".joat/"]
     objects["objects/<br/>ab/cdef... one file per object<br/>zlib of 'kind size NUL bytes'<br/>named by SHA-256"]
     index["index<br/>joat-index 1<br/>mode id path, sorted"]
-    refs["refs/<br/>empty until M001-D"]
+    head["HEAD<br/>ref: refs/heads/main"]
+    refs["refs/heads/main<br/>newest commit ID<br/>main.lock only while committing"]
 
     project --> work
     project --> joat
     joat --> objects
     joat --> index
+    joat --> head
     joat --> refs
 ```
 
 ### 3. What `joat add` and `joat status` do
-`add` copies content into the object store and records it in the index. `status` never writes: it hashes working files and compares them with the index (ADR 0011).
+`add` copies content into the object store and records it in the index. `status` never writes: it hashes working files and compares them with the index (ADR 0011). `commit` turns the index into trees and a commit object, then moves the branch under a lock (ADR 0014); if the branch moved meanwhile it fails and the new commit stays unreferenced.
 
 ```mermaid
 sequenceDiagram
@@ -70,6 +83,8 @@ sequenceDiagram
     participant O as store (objects/)
     participant I as index (.joat/index)
     participant W as status
+    participant K as commit
+    participant R as refs
 
     U->>C: joat add notes.txt
     C->>S: Add(project, args)
@@ -86,10 +101,19 @@ sequenceDiagram
     W->>W: walk the folder, hash each file
     W-->>C: staged, modified, deleted, untracked
     C-->>U: report
+
+    U->>C: joat commit -m "msg"
+    C->>K: Do(repo, author, message, now)
+    K->>I: Read, then tree.Build (trees into objects/)
+    K->>O: write the commit object
+    K->>R: Update(main, expected parent, new commit)
+    R->>R: take main.lock, check the branch, rename over it
+    K-->>C: branch and new ID
+    C-->>U: [main] id subject
 ```
 
 ### 4. The states a file moves through
-These are the four groups `joat status` reports today. There is no commit yet, so "staged" is as far as a file gets.
+These are the four groups `joat status` reports today. `joat commit` exists, but `status` does not compare with the last commit yet (story M001-D3), so a committed file still shows as "staged".
 
 ```mermaid
 stateDiagram-v2
@@ -99,13 +123,13 @@ stateDiagram-v2
     Modified --> Staged: joat add again
     Staged --> Deleted: file removed after add
     Deleted --> [*]
-    Staged --> Committed: M001-D (not built)
+    Staged --> Committed: joat commit (built; status does not show it until M001-D3)
 ```
 
-## Built and planned
+## The object graph, then the plans
 
-### 5. Today and the next object types
-Blobs and trees exist (`joat write-tree`, [ADR 0013](decisions/0013-tree-object-format.md)). M001-D2 adds commits (a snapshot plus parent), and then `refs/` holds branch names. This is the picture a future `joat viz` would draw from real data (see the backlog).
+### 5. The object graph
+Blobs, trees ([ADR 0013](decisions/0013-tree-object-format.md)), commits and a branch file ([ADR 0014](decisions/0014-commit-object-refs-and-head.md)) all exist. This is the picture a future `joat viz` would draw from real data (see the backlog).
 
 ```mermaid
 flowchart LR
@@ -119,11 +143,10 @@ flowchart LR
     t1 --> b2
     classDef built fill:#dff5e1,stroke:#2e7d32,color:#1b1b1b
     classDef planned fill:#fff3cd,stroke:#b58900,color:#1b1b1b
-    class b0,b1,b2,t1,t2 built
-    class ref,c1,c2 planned
+    class b0,b1,b2,t1,t2,ref,c1,c2 built
 ```
 
-Green: exists. Yellow: planned. Note `b.txt` is one blob shared by both snapshots; that sharing is what content addressing buys.
+Everything in this diagram exists. Note `b.txt` is one blob shared by both snapshots; that sharing is what content addressing buys.
 
 ### 6. Phase order (ADR 0012, planned)
 Each phase must meet the depth bar before the next starts. Only M001 is under way, and only its first half.
@@ -173,4 +196,4 @@ flowchart TB
 ## How to check these against the code
 - Package graph: `grep -rn "joat/internal" cmd internal --include=*.go | grep -v _test` lists every import used in diagram 1.
 - On-disk layout: run `joat init` in an empty folder, then `joat add` a file, and list `.joat/`.
-- Diagram 5 is built only where green (blobs and trees, in `internal/store` and `internal/tree`); commits and refs are plans. Diagrams 6 and 7 are plans; they are not evidence of anything built.
+- Diagram 5 is built (objects in `internal/store`, `internal/tree`, `internal/commit`, the branch file in `internal/refs`). Diagrams 6 and 7 are plans; they are not evidence of anything built.

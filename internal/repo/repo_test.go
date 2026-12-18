@@ -23,10 +23,14 @@ func TestInitFreshDir(t *testing.T) {
 	if root != filepath.Join(project, DirName) {
 		t.Errorf("root = %s", root)
 	}
-	for _, sub := range []string{"objects", "refs"} {
+	for _, sub := range []string{"objects", "refs", filepath.Join("refs", "heads")} {
 		if !isDir(filepath.Join(root, sub)) {
 			t.Errorf("%s/ was not created", sub)
 		}
+	}
+	head, err := os.ReadFile(filepath.Join(root, "HEAD"))
+	if err != nil || string(head) != "ref: refs/heads/main\n" {
+		t.Errorf("HEAD = %q, %v; want %q", head, err, "ref: refs/heads/main\n")
 	}
 }
 
@@ -117,8 +121,8 @@ func TestInitLeavesExactlyTwoFolders(t *testing.T) {
 		t.Fatal(err)
 	}
 	entries, _ := os.ReadDir(root)
-	if len(entries) != 2 {
-		t.Errorf("repository has %d entries, want 2 (objects, refs)", len(entries))
+	if len(entries) != 3 {
+		t.Errorf("repository has %d entries, want 3 (HEAD, objects, refs)", len(entries))
 	}
 }
 

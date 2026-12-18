@@ -237,7 +237,7 @@ func TestKindIsPartOfTheID(t *testing.T) {
 	if want := "6ef19b41225c5369f1c104d45d8d85efa9b057b53b14b4b9b939dd74decc5321"; empty != want {
 		t.Errorf("empty tree ID = %s, want %s", empty, want)
 	}
-	if _, err := HashObject("commit", nil); err == nil {
+	if _, err := HashObject("widget", nil); err == nil {
 		t.Error("HashObject accepted an unknown kind")
 	}
 }
@@ -261,10 +261,10 @@ func TestReadObjectChecksTheKind(t *testing.T) {
 	if got, err := ReadObject(repo, KindTree, treeID); err != nil || string(got) != "hello" {
 		t.Errorf("ReadObject(tree) = %q, %v", got, err)
 	}
-	if _, err := WriteObject(repo, "commit", nil); err == nil {
+	if _, err := WriteObject(repo, "widget", nil); err == nil {
 		t.Error("WriteObject accepted an unknown kind")
 	}
-	if _, err := ReadObject(repo, "commit", blobID); err == nil {
+	if _, err := ReadObject(repo, "widget", blobID); err == nil {
 		t.Error("ReadObject accepted an unknown kind")
 	}
 }
@@ -312,5 +312,59 @@ func TestExists(t *testing.T) {
 	}
 	if ok, err := Exists(repo, other); err != nil || ok {
 		t.Errorf("Exists(folder) = %v, %v, want false", ok, err)
+	}
+}
+
+func TestKindOf(t *testing.T) {
+	repo := t.TempDir()
+	blobID, _ := WriteBlob(repo, []byte("x"))
+	emptyBlob, _ := WriteBlob(repo, nil) // the whole object is only 7 bytes: shorter than the header buffer
+	treeID, _ := WriteObject(repo, KindTree, nil)
+	commitID, err := WriteObject(repo, KindCommit, []byte("anything: the body is not checked here"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A blob far bigger than the header buffer.
+	bigID, _ := WriteBlob(repo, bytes.Repeat([]byte("z"), 5000))
+	for id, want := range map[string]string{blobID: KindBlob, emptyBlob: KindBlob, bigID: KindBlob, treeID: KindTree, commitID: KindCommit} {
+		if got, err := KindOf(repo, id); err != nil || got != want {
+			t.Errorf("KindOf(%s) = %q, %v; want %q", id, got, err, want)
+		}
+	}
+	if _, err := KindOf(repo, strings.Repeat("0", 64)); !errors.Is(err, ErrNotFound) {
+		t.Errorf("absent: err = %v, want ErrNotFound", err)
+	}
+	if _, err := KindOf(repo, "../x"); err == nil || errors.Is(err, ErrNotFound) {
+		t.Errorf("invalid id: err = %v", err)
+	}
+
+	// Damaged headers are ErrCorrupt, not a guess.
+	for name, raw := range map[string][]byte{
+		"unknown kind":       []byte("widget 3\x00abc"),
+		"no terminator":      []byte("blob 3"),
+		"no space in header": []byte("blob\x00abc"),
+	} {
+		id := hashBytes(raw)
+		plant(t, filepath.Join(repo, "objects", id[:2], id[2:]), zlibBytes(t, raw))
+		if _, err := KindOf(repo, id); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: err = %v, want ErrCorrupt", name, err)
+		}
+	}
+	notZlib := strings.Repeat("1", 64)
+	plant(t, filepath.Join(repo, "objects", notZlib[:2], notZlib[2:]), []byte("garbage"))
+	if _, err := KindOf(repo, notZlib); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("not zlib: err = %v, want ErrCorrupt", err)
+	}
+}
+
+func TestCommitKindHashesDifferentlyFromTheOthers(t *testing.T) {
+	a, _ := HashObject(KindBlob, []byte("same"))
+	b, _ := HashObject(KindTree, []byte("same"))
+	c, err := HashObject(KindCommit, []byte("same"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a == c || b == c {
+		t.Error("a commit shares an ID with a blob or tree of identical bytes")
 	}
 }
