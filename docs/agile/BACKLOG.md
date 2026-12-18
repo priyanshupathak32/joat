@@ -16,7 +16,8 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-F1 | Fix: `add` stores the on-disk spelling of a typed path (case, Unicode form, 8.3 names) | S | Merged (PR #8), case/Unicode/8.3 verified natively in CI |
 | M001-X1 | CI runs gofmt, vet, build and `go test -race` on Linux, Windows and macOS (first native run of the Windows/macOS-specific code); fix what it finds | S | Done (PR #7): first run green on all three OS, all 6 packages natively on Windows |
 | M001-D1 | Tree objects, `tree.Build`, `joat write-tree`, `cat-file` lists trees (ADR 0013) | M | Built on branch `story/M001-D1-trees`, critic r3 clean, eval green; not yet pushed; awaiting learner defend |
-| M001-D2 | Commit objects, `joat commit`, HEAD and refs, `status` against HEAD | M | Todo (needs its own ADR first) |
+| M001-D2 | Commit objects, HEAD and branch file with a lock-protected update, `joat commit -m`, `cat-file` for commits (ADR 0014) | M | ADR 0014 proposed (branch `docs/ADR-0014-commit-format`), waiting for learner; code not started |
+| M001-D3 | `status` compares the index with the HEAD tree (flatten a tree to path -> blob); amend ADR 0011 | M | Todo, after D2 |
 | M001-E | History (`joat log`) | M | Todo |
 | M001-V1 | Mermaid architecture diagrams in `docs/architecture.md`, linked from the README | S | Written (branch `docs/visual-architecture`); awaiting merge |
 | M001-V2 | `joat viz`: print the object graph and index as Mermaid (later also DOT), a learning and debugging aid, not the product UI | M | Todo, after M001-D (needs commits and trees to be worth drawing) |
