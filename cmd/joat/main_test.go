@@ -657,11 +657,19 @@ func TestMain(m *testing.M) {
 			os.WriteFile(ready, nil, 0o644) // tell the parent this process is up
 		}
 		if gate := os.Getenv("JOAT_TEST_GATE"); gate != "" {
-			for i := 0; i < 500; i++ {
+			// Wait at least as long as the parent allows for everyone to start; if the gate
+			// never opens, fail loudly instead of racing alone and passing by accident.
+			opened := false
+			for i := 0; i < 6000 && !opened; i++ {
 				if _, err := os.Stat(gate); err == nil {
+					opened = true
 					break
 				}
 				time.Sleep(10 * time.Millisecond)
+			}
+			if !opened {
+				fmt.Fprintln(os.Stderr, "joat test child: the start gate never opened")
+				os.Exit(3)
 			}
 		}
 		if err := run(os.Args[1:], os.Stdout); err != nil {

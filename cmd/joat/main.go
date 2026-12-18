@@ -312,7 +312,7 @@ func commitCmd(args []string, stdout io.Writer) error {
 		label += " (root-commit)"
 	}
 	subject, _, _ := strings.Cut(strings.TrimSpace(res.Message), "\n") // first real line of the stored message
-	fmt.Fprintf(stdout, "[%s] %s %s\n", label, res.ID, display(subject))
+	fmt.Fprintf(stdout, "[%s] %s %s\n", display(label), res.ID, display(subject))
 	return nil
 }
 

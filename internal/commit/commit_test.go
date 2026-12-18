@@ -425,3 +425,25 @@ func TestHostileMessagesAreCheap(t *testing.T) {
 		t.Errorf("hostile messages took %v; normalisation is not linear", d)
 	}
 }
+
+// A quadratic dropCRBeforeLF would need minutes for 8 MB of CRs; a linear one needs milliseconds.
+func TestDropCRBeforeLFIsLinear(t *testing.T) {
+	in := strings.Repeat("\r", 8_000_000) + "\nx"
+	start := time.Now()
+	if got := dropCRBeforeLF(in); got != "\nx" {
+		t.Fatalf("dropCRBeforeLF dropped the wrong bytes (len %d)", len(got))
+	}
+	if d := time.Since(start); d > 2*time.Second {
+		t.Errorf("dropCRBeforeLF took %v on 8 MB; it is not linear", d)
+	}
+}
+
+// validate must refuse an oversized message with its own early size error, before any
+// normalisation work runs (NormalizeMessage would also refuse it, but with a different text).
+func TestValidateRefusesOversizeBeforeNormalising(t *testing.T) {
+	c := Commit{Tree: emptyTreeID, Author: Identity{Name: "A", Email: "a@b"}, Zone: "+0000", Message: strings.Repeat("a", maxMessageLen) + "\n"}
+	err := c.validate()
+	if err == nil || !strings.Contains(err.Error(), "longer than") {
+		t.Errorf("validate(oversize) = %v, want the early size error", err)
+	}
+}
