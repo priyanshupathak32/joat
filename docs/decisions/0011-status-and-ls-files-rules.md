@@ -17,7 +17,7 @@
 - **Known gaps (deferred):** an unreadable untracked folder aborts the whole status; whole-file reads, no streaming; a pipe swapped in between scan and open can block; no test for a file replaced by a folder between listing and `Lstat`. (The case mismatch between `add` and `status` was fixed in `add`, ADR 0008.)
 - **Revisit if:** commits land (heading and meaning of "staged"), status gets slow on big trees (stat cache), or an unreadable folder in a big tree becomes a real annoyance.
 
-## Amendment for M001-D3: `status` compares with the last commit (proposed 2026-12-18)
+## Amendment for M001-D3: `status` compares with the last commit (accepted 2026-12-18, all recommendations)
 
 - **Context:** rule 1 said "staged" would change meaning once commits exist. They do now (ADR 0014). `status` must answer two separate questions: what is *going into the next commit* (index versus the last commit), and what has changed *since staging* (working folder versus index). Today it only answers the second.
 - **Options and decisions (recommendation first in each):**

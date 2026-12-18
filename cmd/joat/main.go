@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ const usage = `usage:
   joat init [dir]                create a repository in dir (default: current directory)
   joat add <path>...             stage files and folders (run from the repository root)
   joat ls-files [-s]             list staged paths; -s adds mode and object ID
-  joat status                    show staged, modified, deleted and untracked files
+  joat status                    show what will be committed, what is not staged, and untracked files
   joat hash-object [-w] <file>   print the object ID of a file; -w also stores it in the repository
   joat write-tree                store the staged files as tree objects and print the root tree ID
   joat commit -m <message>       commit the staged files; author from JOAT_AUTHOR_NAME and JOAT_AUTHOR_EMAIL
@@ -180,29 +181,45 @@ func showStatus(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	sections := []struct {
-		title string
-		paths []string
-	}{
-		{"Staged", res.Staged},
-		{"Modified since staging", res.Modified},
-		{"Deleted since staging", res.Deleted},
-		{"Untracked", res.Untracked},
+	header := "On branch " + display(res.Branch)
+	if !res.HasCommits {
+		header += ", no commits yet"
 	}
-	printed := false
-	for _, s := range sections {
-		if len(s.paths) == 0 {
-			continue
+	fmt.Fprintln(stdout, header)
+
+	// Each group merges several lists into one list sorted by path, one label per line.
+	type line struct{ path, label string }
+	group := func(title string, parts ...[]line) {
+		var all []line
+		for _, p := range parts {
+			all = append(all, p...)
 		}
-		printed = true
-		fmt.Fprintf(stdout, "%s (%d):\n", s.title, len(s.paths))
-		for _, p := range s.paths {
-			fmt.Fprintf(stdout, "  %s\n", display(p))
+		if len(all) == 0 {
+			return
+		}
+		slices.SortStableFunc(all, func(a, b line) int { return strings.Compare(a.path, b.path) })
+		fmt.Fprintf(stdout, "%s (%d):\n", title, len(all))
+		for _, l := range all {
+			if l.label == "" {
+				fmt.Fprintf(stdout, "  %s\n", display(l.path))
+				continue
+			}
+			fmt.Fprintf(stdout, "  %-9s %s\n", l.label, display(l.path))
 		}
 	}
-	if !printed {
-		fmt.Fprintln(stdout, "Nothing staged, no untracked files.")
+	label := func(paths []string, text string) []line {
+		out := make([]line, len(paths))
+		for i, p := range paths {
+			out[i] = line{p, text}
+		}
+		return out
 	}
+	if len(res.Added)+len(res.Changed)+len(res.Removed) == 0 {
+		fmt.Fprintln(stdout, "Nothing to commit.")
+	}
+	group("To be committed", label(res.Added, "new:"), label(res.Changed, "modified:"), label(res.Removed, "deleted:"))
+	group("Not staged", label(res.Modified, "modified:"), label(res.Deleted, "deleted:"))
+	group("Untracked", label(res.Untracked, ""))
 	if res.Skipped > 0 {
 		fmt.Fprintf(stdout, "(%d items skipped: links, special files or names that cannot be staged)\n", res.Skipped)
 	}

@@ -42,6 +42,8 @@ flowchart TD
     stage --> store
     stage --> textsafe
     status --> index
+    status --> commit
+    status --> tree
     status --> repo
     status --> store
     status --> textsafe
@@ -112,7 +114,7 @@ sequenceDiagram
 ```
 
 ### 4. The states a file moves through
-These are the four groups `joat status` reports today. `joat commit` exists, but `status` does not compare with the last commit yet (story M001-D3), so a committed file still shows as "staged".
+`joat status` now compares twice (ADR 0011, amended for M001-D3): the index against the last commit ("To be committed": new, modified, deleted) and the working folder against the index ("Not staged"), then lists untracked files. A path can be in both of the first two groups. The diagram shows the life of one file.
 
 ```mermaid
 stateDiagram-v2
@@ -122,7 +124,8 @@ stateDiagram-v2
     Modified --> Staged: joat add again
     Staged --> Deleted: file removed after add
     Deleted --> [*]
-    Staged --> Committed: joat commit (built; status does not show it until M001-D3)
+    Staged --> Committed: joat commit (status then shows nothing to commit)
+    Committed --> Modified: edit after commit
 ```
 
 ## The object graph, then the plans

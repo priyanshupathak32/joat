@@ -1,6 +1,8 @@
 // Package status compares the working folder with the index ("joat status").
 //
-// There are no commits yet (story M001-D), so "staged" simply means "in the index".
+// It answers two questions (ADR 0011, amended for M001-D3): what will go into the next
+// commit (the index compared with the last commit's tree) and what has changed since
+// staging (the working folder compared with the index).
 // Files are compared by content hash, never by timestamp (a timestamp can lie in both
 // directions; a hash cannot).
 package status
@@ -16,20 +18,26 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/store"
 	"github.com/priyanshupathak32/joat/internal/textsafe"
+	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
 // Result lists paths (forward slashes, sorted in byte order) by state. A path can be in
-// Staged and in Modified or Deleted at the same time: it was staged, then changed.
+// Added or Changed and also in Modified or Deleted: it was staged, then changed again.
 type Result struct {
-	Staged    []string // every path in the index
-	Modified  []string // staged, but the working file differs, or a link or special file is there now
-	Deleted   []string // staged, but no longer in the working folder
-	Untracked []string // plain files in the working folder that are not staged
-	Skipped   int      // items that "joat add" would refuse: links, special files, unstageable names
+	Branch     string   // the current branch
+	HasCommits bool     // false on a branch with no commits yet
+	Added      []string // in the index, not in the last commit
+	Changed    []string // in both, with different content
+	Removed    []string // in the last commit, no longer in the index
+	Modified   []string // staged, but the working file differs, or a link or special file is there now
+	Deleted    []string // staged, but no longer in the working folder
+	Untracked  []string // plain files in the working folder that are not staged
+	Skipped    int      // items that "joat add" would refuse: links, special files, unstageable names
 }
 
 // Compute reads the index and scans the working folder under project (the folder that
@@ -44,6 +52,17 @@ func Compute(project string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	tip, err := commit.ReadTip(repoDir)
+	if err != nil {
+		return res, err
+	}
+	res.Branch, res.HasCommits = tip.Branch, tip.Commit != ""
+	var committed map[string]string // path -> blob ID in the last commit; empty with no commits
+	if res.HasCommits {
+		if committed, err = tree.Flatten(repoDir, tip.Tree); err != nil {
+			return res, fmt.Errorf("branch %s: last commit: %w", tip.Branch, err)
+		}
+	}
 	ix, err := index.Read(repoDir)
 	if err != nil {
 		return res, err
@@ -57,8 +76,15 @@ func Compute(project string) (Result, error) {
 	}
 	res.Skipped = skipped
 
+	staged := make(map[string]bool, len(ix.Entries()))
 	for _, e := range ix.Entries() {
-		res.Staged = append(res.Staged, e.Path)
+		staged[e.Path] = true
+		switch old, ok := committed[e.Path]; {
+		case !ok:
+			res.Added = append(res.Added, e.Path)
+		case old != e.ID:
+			res.Changed = append(res.Changed, e.Path)
+		}
 		c, isFile := files[e.Path]
 		switch {
 		case isFile:
@@ -81,18 +107,19 @@ func Compute(project string) (Result, error) {
 		}
 	}
 
-	tracked := make(map[string]bool, len(ix.Entries()))
-	for _, p := range res.Staged {
-		tracked[p] = true
+	for _, p := range slices.Sorted(maps.Keys(committed)) {
+		if !staged[p] {
+			res.Removed = append(res.Removed, p)
+		}
 	}
 	for _, p := range slices.Sorted(maps.Keys(files)) {
-		if !tracked[p] {
+		if !staged[p] {
 			res.Untracked = append(res.Untracked, p)
 		}
 	}
 	// A link or special file that is not staged is not "untracked" (it cannot be added).
 	for p := range others {
-		if !tracked[p] {
+		if !staged[p] {
 			res.Skipped++
 		}
 	}

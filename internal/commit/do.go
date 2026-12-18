@@ -48,31 +48,24 @@ func Do(repoDir string, in Input) (Result, error) {
 		return Result{}, err
 	}
 
-	branch, err := refs.Head(repoDir)
+	tip, err := ReadTip(repoDir)
 	if err != nil {
 		return Result{}, err
 	}
-	parent, hasParent, err := refs.Branch(repoDir, branch)
-	if err != nil {
-		return Result{}, err
-	}
+	branch, parent := tip.Branch, tip.Commit
 	ix, err := index.Read(repoDir)
 	if err != nil {
 		return Result{}, err
 	}
 
 	var parents []string
-	var parentTree string
-	if hasParent {
-		pc, err := Read(repoDir, parent)
-		if err != nil {
-			return Result{}, fmt.Errorf("branch %s: %w", branch, err)
-		}
-		parents, parentTree = []string{parent}, pc.Tree
+	if parent != "" {
+		parents = []string{parent}
 	} else if len(ix.Entries()) == 0 {
 		// Checked before tree.Build, which would store the empty tree.
 		return Result{}, fmt.Errorf("%w: nothing is staged (use joat add)", ErrNothingToCommit)
 	}
+	hasParent, parentTree := parent != "", tip.Tree
 
 	root, err := tree.Build(repoDir, ix)
 	if err != nil {
@@ -93,4 +86,35 @@ func Do(repoDir string, in Input) (Result, error) {
 		return Result{}, err
 	}
 	return Result{Branch: branch, ID: id, Parent: parent, Message: message}, nil
+}
+
+// Tip is where the current branch stands: its name, the newest commit on it and that
+// commit's root tree. Commit and Tree are empty on a branch with no commits yet.
+type Tip struct {
+	Branch string
+	Commit string
+	Tree   string
+}
+
+// ReadTip reads HEAD and the branch it names in the repository at repoDir (the .joat
+// directory). A branch file that names a missing or non-commit object is an error, never
+// "no commits": treating damage as an empty history would show every file as new.
+// Both "joat commit" and "joat status" use it, so they agree about the last commit.
+func ReadTip(repoDir string) (Tip, error) {
+	branch, err := refs.Head(repoDir)
+	if err != nil {
+		return Tip{}, err
+	}
+	id, found, err := refs.Branch(repoDir, branch)
+	if err != nil {
+		return Tip{}, err
+	}
+	if !found {
+		return Tip{Branch: branch}, nil
+	}
+	c, err := Read(repoDir, id)
+	if err != nil {
+		return Tip{}, fmt.Errorf("branch %s: %w", branch, err)
+	}
+	return Tip{Branch: branch, Commit: id, Tree: c.Tree}, nil
 }

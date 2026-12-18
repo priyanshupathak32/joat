@@ -214,3 +214,47 @@ func writeNode(repo string, n *node) (string, error) {
 	}
 	return Write(repo, entries)
 }
+
+// maxFlatEntries bounds the number of tree entries Flatten will visit. A tree object can name
+// the same subtree many times, so a small hostile object graph could otherwise expand into
+// an enormous walk. It is a variable so a test can lower it.
+var maxFlatEntries = 1_000_000
+
+// Flatten walks the tree with the given ID and all its subfolders and returns every file as
+// a map from slash path to blob ID. It reads each subfolder through Read, so a blob where
+// a tree should be is a clear error; every path must pass index.ValidatePath (which also
+// bounds how deep the walk can go); and at most maxFlatEntries entries are visited. It does
+// not check that the blobs exist (that is for a later fsck).
+func Flatten(repo, id string) (map[string]string, error) {
+	files := make(map[string]string)
+	visited := 0
+	if err := flatten(repo, id, "", files, &visited); err != nil {
+		return nil, err
+	}
+	return files, nil
+}
+
+func flatten(repo, id, prefix string, files map[string]string, visited *int) error {
+	entries, err := Read(repo, id)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		*visited++
+		if *visited > maxFlatEntries {
+			return fmt.Errorf("%w: more than %d entries", ErrCorrupt, maxFlatEntries)
+		}
+		p := prefix + e.Name
+		if err := index.ValidatePath(p); err != nil {
+			return fmt.Errorf("%w: tree %s: %v", ErrCorrupt, id, err)
+		}
+		if e.Mode == ModeDir {
+			if err := flatten(repo, e.ID, p+"/", files, visited); err != nil {
+				return err
+			}
+			continue
+		}
+		files[p] = e.ID
+	}
+	return nil
+}

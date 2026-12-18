@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -513,5 +514,117 @@ func TestConcurrentBuildsAgree(t *testing.T) {
 		if ids[i] != ids[0] {
 			t.Errorf("worker %d got %s, worker 0 got %s", i, ids[i], ids[0])
 		}
+	}
+}
+
+func setFile(t *testing.T, ix *index.Index, path, id string) {
+	t.Helper()
+	if err := ix.Set(index.Entry{Path: path, Mode: index.ModeFile, ID: id}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFlatten(t *testing.T) {
+	repo := t.TempDir()
+	ix := index.New()
+	a := blob(t, repo, "a")
+	b := blob(t, repo, "b")
+	c := blob(t, repo, "c")
+	setFile(t, ix, "top.txt", a)
+	setFile(t, ix, "d/mid.txt", b)
+	setFile(t, ix, "d/e/deep.txt", c)
+	root, err := Build(repo, ix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := Flatten(repo, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"top.txt": a, "d/mid.txt": b, "d/e/deep.txt": c}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("Flatten = %v, want %v", got, want)
+	}
+}
+
+func TestFlattenEmptyTreeAndWrongKind(t *testing.T) {
+	repo := t.TempDir()
+	empty, err := Write(repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := Flatten(repo, empty); err != nil || len(got) != 0 {
+		t.Errorf("Flatten(empty) = %v, %v; want no files", got, err)
+	}
+	if _, err := Flatten(repo, blob(t, repo, "x")); !errors.Is(err, store.ErrWrongType) {
+		t.Errorf("Flatten(blob) err = %v, want ErrWrongType", err)
+	}
+	// A blob in a folder slot.
+	bad, err := store.WriteObject(repo, store.KindTree, []byte(ModeDir+" "+blob(t, repo, "y")+" d\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Flatten(repo, bad); !errors.Is(err, store.ErrWrongType) {
+		t.Errorf("Flatten(tree with a blob as folder) err = %v, want ErrWrongType", err)
+	}
+}
+
+func TestFlattenRefusesUnstageableNames(t *testing.T) {
+	repo := t.TempDir()
+	// ".joat" is a legal tree entry for Decode but never a legal path.
+	body := []byte(ModeFile + " " + blob(t, repo, "z") + " .joat\n")
+	id, err := store.WriteObject(repo, store.KindTree, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Flatten(repo, id); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Flatten(tree naming .joat) err = %v, want ErrCorrupt", err)
+	}
+}
+
+func TestFlattenStopsAtTheEntryLimit(t *testing.T) {
+	repo := t.TempDir()
+	ix := index.New()
+	for _, n := range []string{"a", "b", "c", "d", "e"} {
+		setFile(t, ix, n+".txt", blob(t, repo, n))
+	}
+	root, err := Build(repo, ix)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := maxFlatEntries
+	maxFlatEntries = 4
+	defer func() { maxFlatEntries = old }()
+	if _, err := Flatten(repo, root); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Flatten over the limit err = %v, want ErrCorrupt", err)
+	}
+	maxFlatEntries = 5
+	if _, err := Flatten(repo, root); err != nil {
+		t.Errorf("Flatten at exactly the limit: %v", err)
+	}
+}
+
+// One tree named many times in a row must not expand without bound.
+func TestFlattenSharedSubtreeBlowUpIsCapped(t *testing.T) {
+	repo := t.TempDir()
+	leaf, err := Write(repo, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := leaf
+	for level := 0; level < 12; level++ { // 12 levels, 4 names each: 4^12 visits if not capped
+		var es []Entry
+		for _, n := range []string{"a", "b", "c", "d"} {
+			es = append(es, Entry{Mode: ModeDir, ID: id, Name: n})
+		}
+		if id, err = Write(repo, es); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := maxFlatEntries
+	maxFlatEntries = 10_000
+	defer func() { maxFlatEntries = old }()
+	if _, err := Flatten(repo, id); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Flatten of a shared-subtree blow-up err = %v, want ErrCorrupt", err)
 	}
 }

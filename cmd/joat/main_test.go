@@ -223,7 +223,7 @@ func TestStatusCommand(t *testing.T) {
 	if err := run([]string{"status"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if want := "Untracked (1):\n  hello.txt\n"; out.String() != want {
+	if want := "On branch main, no commits yet\nNothing to commit.\nUntracked (1):\n  hello.txt\n"; out.String() != want {
 		t.Errorf("status = %q, want %q", out.String(), want)
 	}
 
@@ -240,7 +240,7 @@ func TestStatusCommand(t *testing.T) {
 	if err := run([]string{"status"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	want := "Staged (1):\n  hello.txt\nModified since staging (1):\n  hello.txt\nUntracked (1):\n  new.txt\n"
+	want := "On branch main, no commits yet\nTo be committed (1):\n  new:      hello.txt\nNot staged (1):\n  modified: hello.txt\nUntracked (1):\n  new.txt\n"
 	if out.String() != want {
 		t.Errorf("status = %q, want %q", out.String(), want)
 	}
@@ -251,7 +251,7 @@ func TestStatusCommand(t *testing.T) {
 	if err := run([]string{"status"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	want = "Staged (1):\n  hello.txt\nDeleted since staging (1):\n  hello.txt\n"
+	want = "On branch main, no commits yet\nTo be committed (1):\n  new:      hello.txt\nNot staged (1):\n  deleted:  hello.txt\n"
 	if out.String() != want {
 		t.Errorf("status = %q, want %q", out.String(), want)
 	}
@@ -337,7 +337,7 @@ func TestStatusOfAnEmptyRepository(t *testing.T) {
 	if err := run([]string{"status"}, &out); err != nil {
 		t.Fatal(err)
 	}
-	if want := "Nothing staged, no untracked files.\n"; out.String() != want {
+	if want := "On branch main, no commits yet\nNothing to commit.\n"; out.String() != want {
 		t.Errorf("status = %q, want %q", out.String(), want)
 	}
 }
@@ -787,5 +787,69 @@ func TestCommitSummarySkipsLeadingBlankLines(t *testing.T) {
 	out := runOK(t, "commit", "-m", "\n\nfix bug\nsecond line")
 	if !strings.HasSuffix(strings.TrimRight(out, "\n"), " fix bug") {
 		t.Errorf("summary = %q, want the first real line", out)
+	}
+}
+
+// After a commit, status separates "to be committed" (index versus the last commit)
+// from "not staged" (working folder versus the index), and the two agree with joat commit.
+func TestStatusAfterACommit(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("JOAT_AUTHOR_NAME", "Test User")
+	t.Setenv("JOAT_AUTHOR_EMAIL", "test@example.com")
+	do := func(args ...string) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := run(args, &out); err != nil {
+			t.Fatalf("run(%q): %v", args, err)
+		}
+		return out.String()
+	}
+	do("init")
+	os.WriteFile("a.txt", []byte("1"), 0o644)
+	os.WriteFile("b.txt", []byte("2"), 0o644)
+	do("add", ".")
+	do("commit", "-m", "first")
+	if got, want := do("status"), "On branch main\nNothing to commit.\n"; got != want {
+		t.Errorf("clean status = %q, want %q", got, want)
+	}
+
+	os.WriteFile("a.txt", []byte("one"), 0o644) // staged below
+	os.WriteFile("c.txt", []byte("3"), 0o644)   // staged below
+	os.WriteFile("b.txt", []byte("two"), 0o644) // not staged
+	os.WriteFile("d.txt", []byte("4"), 0o644)   // untracked
+	do("add", "a.txt", "c.txt")
+	want := "On branch main\n" +
+		"To be committed (2):\n  modified: a.txt\n  new:      c.txt\n" +
+		"Not staged (1):\n  modified: b.txt\n" +
+		"Untracked (1):\n  d.txt\n"
+	if got := do("status"); got != want {
+		t.Errorf("status = %q, want %q", got, want)
+	}
+	// status says there is something to commit, and commit agrees.
+	do("commit", "-m", "second")
+	if got := do("status"); !strings.HasPrefix(got, "On branch main\nNothing to commit.\nNot staged (1):") {
+		t.Errorf("status after the second commit = %q", got)
+	}
+}
+
+func TestStatusRefusesBrokenHistory(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("JOAT_AUTHOR_NAME", "Test User")
+	t.Setenv("JOAT_AUTHOR_EMAIL", "test@example.com")
+	for _, args := range [][]string{{"init"}, {"add", "."}} {
+		os.WriteFile("a.txt", []byte("1"), 0o644)
+		if err := run(args, &bytes.Buffer{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := run([]string{"commit", "-m", "first"}, &bytes.Buffer{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(".joat", "refs", "heads", "main"), []byte(strings.Repeat("ab", 32)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := run([]string{"status"}, &out); err == nil {
+		t.Errorf("status on a branch naming a missing commit succeeded: %q", out.String())
 	}
 }
