@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -985,7 +986,7 @@ func TestLogUsageErrorsReadNothing(t *testing.T) {
 	for _, args := range [][]string{
 		{"log", "-n", "0"}, {"log", "-n", "abc"}, {"log", "-n"}, {"log", "-n", "-1"},
 		{"log", "-n", "2", "-n", "3"}, {"log", "--oneline", "--oneline"},
-		{"log", "--bogus"}, {"log", "extra"}, {"log", "-n", "1.5"},
+		{"log", "--bogus"}, {"log", "extra"}, {"log", "-n", "1.5"}, {"log", "-n", "+2"},
 	} {
 		err := run(args, &bytes.Buffer{})
 		var ue usageError
@@ -1000,6 +1001,9 @@ func TestLogWithoutCommitsAndOutsideARepository(t *testing.T) {
 	if err := run([]string{"log"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
 		t.Errorf("log outside a repository: %v, want ErrNotRepo", err)
 	}
+	if _, err := os.Stat(repo.DirName); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("log outside a repository left %s behind (stat err = %v)", repo.DirName, err)
+	}
 	runOK(t, "init")
 	if got, want := runOK(t, "log"), "No commits yet on branch main.\n"; got != want {
 		t.Errorf("log = %q, want %q", got, want)
@@ -1010,14 +1014,28 @@ func TestLogIsReadOnly(t *testing.T) {
 	fixedHistory(t)
 	snap := func() map[string]string {
 		out := map[string]string{}
-		filepath.WalkDir(".joat", func(p string, d os.DirEntry, err error) error {
-			if err == nil && !d.IsDir() {
-				data, _ := os.ReadFile(p)
-				fi, _ := d.Info()
-				out[p] = fi.ModTime().String() + string(data)
+		err := filepath.WalkDir(".joat", func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
 			}
+			if d.IsDir() {
+				out[p] = "dir" // no modification time: NTFS updates it lazily; a new folder still adds a key
+				return nil
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			fi, err := d.Info()
+			if err != nil {
+				return err
+			}
+			out[p] = fi.ModTime().String() + string(data)
 			return nil
 		})
+		if err != nil {
+			t.Fatal(err)
+		}
 		return out
 	}
 	before := snap()
@@ -1099,8 +1117,8 @@ func TestLogDamagedHistoryShowsWhatItCanThenFails(t *testing.T) {
 	}
 	var out bytes.Buffer
 	err := run([]string{"log"}, &out)
-	if !errors.Is(err, store.ErrNotFound) || !strings.Contains(err.Error(), ids[1]) {
-		t.Errorf("err = %v, want not-found naming the second commit", err)
+	if !errors.Is(err, store.ErrNotFound) || !strings.Contains(err.Error(), ids[1]) || !strings.Contains(err.Error(), ids[0]) {
+		t.Errorf("err = %v, want not-found naming the second commit and the missing first one", err)
 	}
 	if !strings.Contains(out.String(), "third") || !strings.Contains(out.String(), "second") || strings.Contains(out.String(), "first") {
 		t.Errorf("log printed %q before failing; want third and second only", out.String())
@@ -1119,10 +1137,22 @@ func TestLogDamagedHistoryShowsWhatItCanThenFails(t *testing.T) {
 // Closing the reading end of the output (like "joat log | head") ends the command quietly.
 func TestLogStopsQuietlyWhenTheReaderGoesAway(t *testing.T) {
 	fixedHistory(t)
-	r, w := io.Pipe()
+	// A real operating-system pipe (not fd 1 or 2, so no SIGPIPE): the write fails with EPIPE on
+	// Linux and macOS and with ERROR_NO_DATA on Windows, which is what isBrokenPipe must accept.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	r.Close()
+	defer w.Close()
 	if err := run([]string{"log"}, w); err != nil {
-		t.Errorf("log into a closed pipe returned %v, want nil", err)
+		t.Errorf("log into a closed OS pipe returned %v, want nil", err)
+	}
+	// The in-memory pipe reports io.ErrClosedPipe, also accepted.
+	pr, pw := io.Pipe()
+	pr.Close()
+	if err := run([]string{"log"}, pw); err != nil {
+		t.Errorf("log into a closed io.Pipe returned %v, want nil", err)
 	}
 }
 
@@ -1135,5 +1165,27 @@ func TestLogReportsOtherWriteErrors(t *testing.T) {
 	fixedHistory(t)
 	if err := run([]string{"log"}, failingWriter{}); err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Errorf("log into a failing writer: err = %v, want disk full", err)
+	}
+}
+
+// Failures to write are reported on every path, including the "no commits" line.
+func TestLogReportsWriteErrorsOnAnEmptyBranch(t *testing.T) {
+	inTempDir(t)
+	runOK(t, "init")
+	if err := run([]string{"log"}, failingWriter{}); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("log on an empty branch into a failing writer: err = %v, want disk full", err)
+	}
+}
+
+// A tab in a message (pasted code) is shown as spaces, not as a quoted string.
+func TestLogShowsTabsAsSpaces(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "subject\n\n\tindented")
+	out := runOK(t, "log")
+	if !strings.Contains(out, "\n        indented\n") || strings.Contains(out, `\t`) {
+		t.Errorf("log = %q, want the tab shown as four spaces after the indent", out)
 	}
 }

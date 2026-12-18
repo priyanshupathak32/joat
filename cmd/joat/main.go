@@ -320,8 +320,9 @@ func logCmd(args []string, stdout io.Writer) error {
 				return usageError(usage)
 			}
 			i++
+			// Digits only: Atoi alone would also take "+2".
 			n, err := strconv.Atoi(args[i])
-			if err != nil || n < 1 {
+			if err != nil || n < 1 || strings.Trim(args[i], "0123456789") != "" {
 				return usageError(usage)
 			}
 			limit = n
@@ -337,42 +338,66 @@ func logCmd(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	out := &stickyWriter{w: stdout}
 	if tip.Commit == "" {
-		fmt.Fprintf(stdout, "No commits yet on branch %s.\n", display(tip.Branch))
-		return nil
+		fmt.Fprintf(out, "No commits yet on branch %s.\n", display(tip.Branch))
+		return logResult(out.err)
 	}
 	first := true
 	err = commit.Walk(root, tip.Commit, limit, func(id string, c commit.Commit) error {
-		var werr error
 		if oneline {
 			subject, _, _ := strings.Cut(strings.TrimSpace(c.Message), "\n")
-			_, werr = fmt.Fprintf(stdout, "%s %s\n", id[:12], display(subject))
-			return werr
+			fmt.Fprintf(out, "%s %s\n", shortID(id), display(subject))
+			return out.err
 		}
 		if !first {
-			fmt.Fprintln(stdout)
+			fmt.Fprintln(out)
 		}
 		first = false
-		fmt.Fprintf(stdout, "commit %s\n", id)
+		fmt.Fprintf(out, "commit %s\n", id)
 		if len(c.Parents) > 1 {
-			fmt.Fprintf(stdout, "Merge: %s\n", strings.Join(c.Parents[1:], " "))
+			fmt.Fprintf(out, "Merge: %s\n", strings.Join(c.Parents[1:], " "))
 		}
-		fmt.Fprintf(stdout, "Author: %s <%s>\n", display(c.Author.Name), display(c.Author.Email))
-		fmt.Fprintf(stdout, "Date:   %s\n\n", c.When().Format("Mon Jan 2 15:04:05 2006 -0700"))
+		fmt.Fprintf(out, "Author: %s <%s>\n", display(c.Author.Name), display(c.Author.Email))
+		fmt.Fprintf(out, "Date:   %s\n\n", c.When().Format("Mon Jan 2 15:04:05 2006 -0700"))
 		for _, line := range strings.Split(strings.TrimSuffix(c.Message, "\n"), "\n") {
 			if line == "" {
-				_, werr = fmt.Fprintln(stdout)
+				fmt.Fprintln(out)
 			} else {
-				_, werr = fmt.Fprintf(stdout, "    %s\n", display(line))
-			}
-			if werr != nil {
-				return werr
+				// A tab is a control character, but ordinary in pasted code: show it as four spaces.
+				fmt.Fprintf(out, "    %s\n", display(strings.ReplaceAll(line, "\t", "    ")))
 			}
 		}
-		return nil
+		return out.err
 	})
+	return logResult(err)
+}
+
+// shortID is the abbreviated form of an object ID used by "log --oneline": its first 12 hex
+// characters. M001-L2 (hexid.Short) is meant to replace it.
+func shortID(id string) string { return id[:12] }
+
+// stickyWriter remembers the first write error, so code that prints many lines can check once.
+type stickyWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (s *stickyWriter) Write(p []byte) (int, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	n, err := s.w.Write(p)
+	s.err = err
+	return n, err
+}
+
+// logResult turns a closed reader (for example "joat log | head" on Windows) into a quiet
+// stop; any other error is reported. On Linux and macOS a write to a closed standard output
+// pipe ends the process with SIGPIPE before this runs, which is equally quiet.
+func logResult(err error) error {
 	if isBrokenPipe(err) {
-		return nil // the reader (for example "head") went away; stop quietly
+		return nil
 	}
 	return err
 }

@@ -43,13 +43,11 @@ func Walk(repoDir, start string, limit int, visit func(id string, c Commit) erro
 // (Decode never lets one through) is shown as UTC.
 func (c Commit) When() time.Time {
 	t := time.Unix(c.Time, 0).UTC()
-	if len(c.Zone) != 5 || (c.Zone[0] != '+' && c.Zone[0] != '-') {
+	if !validZone(c.Zone) {
 		return t
 	}
-	var h, m int
-	if _, err := fmt.Sscanf(c.Zone[1:], "%02d%02d", &h, &m); err != nil {
-		return t
-	}
+	h := int(c.Zone[1]-'0')*10 + int(c.Zone[2]-'0')
+	m := int(c.Zone[3]-'0')*10 + int(c.Zone[4]-'0')
 	offset := h*3600 + m*60
 	if c.Zone[0] == '-' {
 		offset = -offset

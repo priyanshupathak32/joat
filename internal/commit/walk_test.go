@@ -102,6 +102,14 @@ func TestWalkWithABlobAsParentOrStart(t *testing.T) {
 	if got, err = collect(t, r, blob, 0); !errors.Is(err, store.ErrWrongType) || len(got) != 0 {
 		t.Errorf("start is a blob: visited %v, err = %v; want nothing and ErrWrongType", got, err)
 	}
+	// An error on the start commit is not described as a damaged parent.
+	if strings.Contains(err.Error(), "history is damaged") {
+		t.Errorf("start-commit error wrongly blames a parent: %v", err)
+	}
+	missing := strings.Repeat("ab", 32)
+	if _, err = collect(t, r, missing, 0); !errors.Is(err, store.ErrNotFound) || strings.Contains(err.Error(), "history is damaged") {
+		t.Errorf("missing start commit: err = %v, want a plain not-found", err)
+	}
 }
 
 // Only the first parent is followed; the others stay visible in Parents.
@@ -130,6 +138,8 @@ func TestWhenUsesTheStoredZone(t *testing.T) {
 		{"-0700", "2023-11-14 15:13:20 -0700"},
 		{"+0000", "2023-11-14 22:13:20 +0000"},
 		{"bogus", "2023-11-14 22:13:20 +0000"}, // never stored by Decode; falls back to UTC
+		{"+9999", "2023-11-14 22:13:20 +0000"}, // out of range: UTC, not a +99:99 offset
+		{"+-1-3", "2023-11-14 22:13:20 +0000"},
 	} {
 		c := Commit{Time: 1700000000, Zone: tc.zone}
 		if got := c.When().Format("2006-01-02 15:04:05 -0700"); got != tc.want {

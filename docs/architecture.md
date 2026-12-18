@@ -17,7 +17,7 @@ flowchart TD
     store["store<br/>blob, tree and commit objects"]
     textsafe["textsafe<br/>safe printing of names"]
     tree["tree<br/>folder listings, joat write-tree"]
-    commit["commit<br/>joat commit, commit objects"]
+    commit["commit<br/>joat commit, joat log (Walk), commit objects"]
     refs["refs<br/>HEAD and branch files, lock"]
 
     cli --> stage
