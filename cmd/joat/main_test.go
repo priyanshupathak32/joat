@@ -5,9 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -16,6 +19,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
+	"github.com/priyanshupathak32/joat/internal/store"
 	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
@@ -909,5 +913,286 @@ func TestStatusOutputIsTerminalSafe(t *testing.T) {
 	}
 	if !strings.HasPrefix(out.String(), "On branch ") {
 		t.Errorf("status = %q, want the branch header first", out.String())
+	}
+}
+
+// --- joat log (ADR 0015) ---
+
+// fixedHistory makes three commits ("first", "second\n\nbody line", "third") with fixed clocks
+// in three different zones and returns their IDs, oldest first.
+func fixedHistory(t *testing.T) []string {
+	t.Helper()
+	inTempDir(t)
+	runOK(t, "init")
+	author := commit.Identity{Name: "Test User", Email: "test@example.com"}
+	base := time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC)
+	steps := []struct {
+		msg  string
+		when time.Time
+	}{
+		{"first", base.In(time.FixedZone("", 5*3600+30*60))},
+		{"second\n\nbody line", base.Add(time.Hour).In(time.FixedZone("", -7*3600))},
+		{"third", base.Add(2 * time.Hour).In(time.UTC)},
+	}
+	var ids []string
+	for i, s := range steps {
+		if err := os.WriteFile("hello.txt", []byte(fmt.Sprint("version ", i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runOK(t, "add", "hello.txt")
+		res, err := commit.Do(".joat", commit.Input{Author: author, Message: s.msg, Now: s.when})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, res.ID)
+	}
+	return ids
+}
+
+func TestLogPrintsEveryCommitNewestFirstInTheStoredZone(t *testing.T) {
+	ids := fixedHistory(t)
+	want := "commit " + ids[2] + "\nAuthor: Test User <test@example.com>\nDate:   Wed Nov 15 00:13:20 2023 +0000\n\n    third\n" +
+		"\ncommit " + ids[1] + "\nAuthor: Test User <test@example.com>\nDate:   Tue Nov 14 16:13:20 2023 -0700\n\n    second\n\n    body line\n" +
+		"\ncommit " + ids[0] + "\nAuthor: Test User <test@example.com>\nDate:   Wed Nov 15 03:43:20 2023 +0530\n\n    first\n"
+	if got := runOK(t, "log"); got != want {
+		t.Errorf("log =\n%q\nwant\n%q", got, want)
+	}
+}
+
+func TestLogLimitAndOneline(t *testing.T) {
+	ids := fixedHistory(t)
+	short := func(i int) string { return ids[i][:12] }
+	cases := []struct {
+		args []string
+		want string
+	}{
+		{[]string{"log", "--oneline"}, short(2) + " third\n" + short(1) + " second\n" + short(0) + " first\n"},
+		{[]string{"log", "--oneline", "-n", "2"}, short(2) + " third\n" + short(1) + " second\n"},
+		{[]string{"log", "-n", "1", "--oneline"}, short(2) + " third\n"},
+		{[]string{"log", "-n", "99", "--oneline"}, short(2) + " third\n" + short(1) + " second\n" + short(0) + " first\n"},
+	}
+	for _, c := range cases {
+		if got := runOK(t, c.args...); got != c.want {
+			t.Errorf("%q = %q, want %q", c.args, got, c.want)
+		}
+	}
+	if got := runOK(t, "log", "-n", "1"); strings.Count(got, "commit ") != 1 || !strings.Contains(got, "third") {
+		t.Errorf("log -n 1 = %q", got)
+	}
+}
+
+func TestLogUsageErrorsReadNothing(t *testing.T) {
+	inTempDir(t) // not a repository: a usage error must win over "not a repository"
+	for _, args := range [][]string{
+		{"log", "-n", "0"}, {"log", "-n", "abc"}, {"log", "-n"}, {"log", "-n", "-1"},
+		{"log", "-n", "2", "-n", "3"}, {"log", "--oneline", "--oneline"},
+		{"log", "--bogus"}, {"log", "extra"}, {"log", "-n", "1.5"}, {"log", "-n", "+2"},
+	} {
+		err := run(args, &bytes.Buffer{})
+		var ue usageError
+		if !errors.As(err, &ue) {
+			t.Errorf("run(%q) = %v, want a usage error", args, err)
+		}
+	}
+}
+
+func TestLogWithoutCommitsAndOutsideARepository(t *testing.T) {
+	inTempDir(t)
+	if err := run([]string{"log"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("log outside a repository: %v, want ErrNotRepo", err)
+	}
+	if _, err := os.Stat(repo.DirName); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("log outside a repository left %s behind (stat err = %v)", repo.DirName, err)
+	}
+	runOK(t, "init")
+	if got, want := runOK(t, "log"), "No commits yet on branch main.\n"; got != want {
+		t.Errorf("log = %q, want %q", got, want)
+	}
+}
+
+func TestLogIsReadOnly(t *testing.T) {
+	fixedHistory(t)
+	snap := func() map[string]string {
+		out := map[string]string{}
+		err := filepath.WalkDir(".joat", func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if d.IsDir() {
+				out[p] = "dir" // no modification time: NTFS updates it lazily; a new folder still adds a key
+				return nil
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			fi, err := d.Info()
+			if err != nil {
+				return err
+			}
+			out[p] = fi.ModTime().String() + string(data)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := snap()
+	runOK(t, "log")
+	runOK(t, "log", "--oneline", "-n", "2")
+	if !reflect.DeepEqual(before, snap()) {
+		t.Error("log changed the repository")
+	}
+}
+
+func TestLogMakesTextSafeAndKeepsBlankLines(t *testing.T) {
+	inTempDir(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	author := commit.Identity{Name: "Eve\x1b[2J", Email: "eve@example.com"}
+	if _, err := commit.Do(".joat", commit.Input{Author: author, Message: "subject \x1b]0;pwned\x07\n\n\nbody\x1b[31m", Now: time.Unix(1700000000, 0).UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"log"}, {"log", "--oneline"}} {
+		out := runOK(t, args...)
+		if strings.ContainsRune(out, 0x1b) || strings.ContainsRune(out, 0x07) {
+			t.Errorf("%q wrote a raw control character: %q", args, out)
+		}
+	}
+	full := runOK(t, "log")
+	// Two blank lines inside the message stay blank (and without trailing spaces, checked below),
+	// and the unsafe parts are shown in quoted form.
+	if !strings.Contains(full, "\n\n\n    ") || !strings.Contains(full, `\x1b`) {
+		t.Errorf("log output does not show the message block as expected: %q", full)
+	}
+	for _, line := range strings.Split(full, "\n") {
+		if line != strings.TrimRight(line, " ") {
+			t.Errorf("trailing space in %q", line)
+		}
+	}
+}
+
+func TestLogShowsExtraParentsOnAMergeLine(t *testing.T) {
+	ids := fixedHistory(t)
+	side := handMadeCommit(t, nil, "side")
+	merge := handMadeCommit(t, []string{ids[2], side}, "merge")
+	if err := os.WriteFile(filepath.Join(".joat", "refs", "heads", "main"), []byte(merge+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := runOK(t, "log")
+	if !strings.Contains(out, "commit "+merge+"\nMerge: "+side+"\nAuthor:") {
+		t.Errorf("log lacks the Merge line:\n%s", out)
+	}
+	if strings.Count(out, "\ncommit ")+1 != 4 { // merge, third, second, first; the side commit is not followed
+		t.Errorf("log shows the wrong number of commits:\n%s", out)
+	}
+	if strings.Count(out, "Merge:") != 1 {
+		t.Errorf("only the merge commit has a Merge line:\n%s", out)
+	}
+}
+
+func handMadeCommit(t *testing.T, parents []string, msg string) string {
+	t.Helper()
+	treeID, err := store.WriteObject(".joat", store.KindTree, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := commit.Encode(commit.Commit{Tree: treeID, Parents: parents,
+		Author: commit.Identity{Name: "Test User", Email: "test@example.com"}, Time: 1700000000, Zone: "+0000", Message: msg + "\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.WriteObject(".joat", store.KindCommit, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func TestLogDamagedHistoryShowsWhatItCanThenFails(t *testing.T) {
+	ids := fixedHistory(t)
+	if err := os.Remove(filepath.Join(".joat", "objects", ids[0][:2], ids[0][2:])); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err := run([]string{"log"}, &out)
+	if !errors.Is(err, store.ErrNotFound) || !strings.Contains(err.Error(), ids[1]) || !strings.Contains(err.Error(), ids[0]) {
+		t.Errorf("err = %v, want not-found naming the second commit and the missing first one", err)
+	}
+	if !strings.Contains(out.String(), "third") || !strings.Contains(out.String(), "second") || strings.Contains(out.String(), "first") {
+		t.Errorf("log printed %q before failing; want third and second only", out.String())
+	}
+
+	// A branch naming a missing object fails before anything is printed.
+	if err := os.WriteFile(filepath.Join(".joat", "refs", "heads", "main"), []byte(strings.Repeat("ab", 32)+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run([]string{"log"}, &out); err == nil || out.Len() != 0 {
+		t.Errorf("log on a branch naming a missing object: err = %v, output %q; want an error and no output", err, out.String())
+	}
+}
+
+// Closing the reading end of the output (like "joat log | head") ends the command quietly.
+func TestLogStopsQuietlyWhenTheReaderGoesAway(t *testing.T) {
+	fixedHistory(t)
+	// A real operating-system pipe (not fd 1 or 2, so no SIGPIPE): the write fails with EPIPE on
+	// Linux and macOS and with ERROR_NO_DATA on Windows, which is what isBrokenPipe must accept.
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	defer w.Close()
+	if err := run([]string{"log"}, w); err != nil {
+		t.Errorf("log into a closed OS pipe returned %v, want nil", err)
+	}
+	// The in-memory pipe reports io.ErrClosedPipe, also accepted.
+	pr, pw := io.Pipe()
+	pr.Close()
+	if err := run([]string{"log"}, pw); err != nil {
+		t.Errorf("log into a closed io.Pipe returned %v, want nil", err)
+	}
+}
+
+// Any other write failure (a full disk, say) is still reported.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
+
+func TestLogReportsOtherWriteErrors(t *testing.T) {
+	fixedHistory(t)
+	if err := run([]string{"log"}, failingWriter{}); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("log into a failing writer: err = %v, want disk full", err)
+	}
+}
+
+// Failures to write are reported on every path, including the "no commits" line.
+func TestLogReportsWriteErrorsOnAnEmptyBranch(t *testing.T) {
+	inTempDir(t)
+	runOK(t, "init")
+	if err := run([]string{"log"}, failingWriter{}); err == nil || !strings.Contains(err.Error(), "disk full") {
+		t.Errorf("log on an empty branch into a failing writer: err = %v, want disk full", err)
+	}
+}
+
+// A tab in a message (pasted code) is shown as spaces, not as a quoted string.
+func TestLogShowsTabsAsSpaces(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "subject\n\n\tindented")
+	out := runOK(t, "log")
+	if !strings.Contains(out, "\n        indented\n") || strings.Contains(out, `\t`) {
+		t.Errorf("log = %q, want the tab shown as four spaces after the indent", out)
+	}
+	runOK(t, "add", "hello.txt")
+	os.WriteFile("hello.txt", []byte("v2"), 0o644)
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "fix\tthing")
+	if one := runOK(t, "log", "--oneline", "-n", "1"); !strings.HasSuffix(one, " fix    thing\n") {
+		t.Errorf("log --oneline = %q, want the tab shown as four spaces", one)
 	}
 }

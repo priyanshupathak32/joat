@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -30,6 +32,7 @@ const usage = `usage:
   joat hash-object [-w] <file>   print the object ID of a file; -w also stores it in the repository
   joat write-tree                store the staged files as tree objects and print the root tree ID
   joat commit -m <message>       commit the staged files; author from JOAT_AUTHOR_NAME and JOAT_AUTHOR_EMAIL
+  joat log [--oneline] [-n N]    show the history of the current branch, newest first
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
 
 func main() {
@@ -64,6 +67,8 @@ func run(args []string, stdout io.Writer) error {
 		return writeTree(args[1:], stdout)
 	case "commit":
 		return commitCmd(args[1:], stdout)
+	case "log":
+		return logCmd(args[1:], stdout)
 	case "cat-file":
 		return catFile(args[1:], stdout)
 	default:
@@ -297,6 +302,120 @@ func catCommit(root, id string, stdout io.Writer) error {
 		fmt.Fprintln(stdout, display(line))
 	}
 	return nil
+}
+
+// logCmd implements "joat log [--oneline] [-n N]" (ADR 0015). It prints each commit as soon
+// as it is read, so a damaged old commit does not hide the newer ones.
+func logCmd(args []string, stdout io.Writer) error {
+	oneline, limit := false, 0
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--oneline":
+			if oneline {
+				return usageError(usage)
+			}
+			oneline = true
+		case "-n":
+			if i+1 >= len(args) || limit != 0 {
+				return usageError(usage)
+			}
+			i++
+			// Digits only: Atoi alone would also take "+2".
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n < 1 || strings.Trim(args[i], "0123456789") != "" {
+				return usageError(usage)
+			}
+			limit = n
+		default:
+			return usageError(usage)
+		}
+	}
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	tip, err := commit.ReadTip(root)
+	if err != nil {
+		return err
+	}
+	out := &stickyWriter{w: stdout}
+	if tip.Commit == "" {
+		fmt.Fprintf(out, "No commits yet on branch %s.\n", display(tip.Branch))
+		return logResult(out.err)
+	}
+	first := true
+	err = commit.Walk(root, tip.Commit, limit, func(id string, c commit.Commit) error {
+		if oneline {
+			subject, _, _ := strings.Cut(strings.TrimSpace(c.Message), "\n")
+			fmt.Fprintf(out, "%s %s\n", shortID(id), displayLine(subject))
+			return out.err
+		}
+		if !first {
+			fmt.Fprintln(out)
+		}
+		first = false
+		fmt.Fprintf(out, "commit %s\n", id)
+		if len(c.Parents) > 1 {
+			fmt.Fprintf(out, "Merge: %s\n", strings.Join(c.Parents[1:], " "))
+		}
+		fmt.Fprintf(out, "Author: %s <%s>\n", display(c.Author.Name), display(c.Author.Email))
+		fmt.Fprintf(out, "Date:   %s\n\n", c.When().Format("Mon Jan 2 15:04:05 2006 -0700"))
+		for _, line := range strings.Split(strings.TrimSuffix(c.Message, "\n"), "\n") {
+			if line == "" {
+				fmt.Fprintln(out)
+			} else {
+				fmt.Fprintf(out, "    %s\n", displayLine(line))
+			}
+		}
+		return out.err
+	})
+	return logResult(err)
+}
+
+// displayLine is display for one line of a commit message. A tab is a control character, but
+// ordinary in pasted code, so it is shown as four spaces instead of getting the line quoted.
+func displayLine(line string) string { return display(strings.ReplaceAll(line, "\t", "    ")) }
+
+// shortID is the abbreviated form of an object ID used by "log --oneline": its first 12 hex
+// characters. M001-L2 (hexid.Short) is meant to replace it.
+func shortID(id string) string { return id[:12] }
+
+// stickyWriter remembers the first write error, so code that prints many lines can check once.
+type stickyWriter struct {
+	w   io.Writer
+	err error
+}
+
+func (s *stickyWriter) Write(p []byte) (int, error) {
+	if s.err != nil {
+		return 0, s.err
+	}
+	n, err := s.w.Write(p)
+	s.err = err
+	return n, err
+}
+
+// logResult turns a closed reader (for example "joat log | head" on Windows) into a quiet
+// stop; any other error is reported. On Linux and macOS a write to a closed standard output
+// pipe ends the process with SIGPIPE before this runs, which is equally quiet.
+func logResult(err error) error {
+	if isBrokenPipe(err) {
+		return nil
+	}
+	return err
+}
+
+// isBrokenPipe reports whether err means the reading end of the output closed.
+func isBrokenPipe(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	var errno syscall.Errno
+	// Windows: ERROR_BROKEN_PIPE (109) and ERROR_NO_DATA (232).
+	return runtime.GOOS == "windows" && errors.As(err, &errno) && (errno == 109 || errno == 232)
 }
 
 // commitCmd implements "joat commit -m <message>". The author comes from two environment

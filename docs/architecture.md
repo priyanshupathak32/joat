@@ -17,7 +17,7 @@ flowchart TD
     store["store<br/>blob, tree and commit objects"]
     textsafe["textsafe<br/>safe printing of names"]
     tree["tree<br/>folder listings, joat write-tree"]
-    commit["commit<br/>joat commit, commit objects"]
+    commit["commit<br/>joat commit, joat log (Walk), commit objects"]
     refs["refs<br/>HEAD and branch files, lock"]
 
     cli --> stage
@@ -74,7 +74,7 @@ flowchart LR
 ```
 
 ### 3. What `joat add` and `joat status` do
-`add` copies content into the object store and records it in the index. `status` never writes: it reads the last commit's tree and the index, hashes working files, and compares both pairs (ADR 0011, amended). `commit` turns the index into trees and a commit object, then moves the branch under a lock (ADR 0014); if the branch moved meanwhile it fails and the new commit stays unreferenced.
+`add` copies content into the object store and records it in the index. `status` never writes: it reads the last commit's tree and the index, hashes working files, and compares both pairs (ADR 0011, amended). `commit` turns the index into trees and a commit object, then moves the branch under a lock (ADR 0014); if the branch moved meanwhile it fails and the new commit stays unreferenced. `log` reads the branch tip and walks the first-parent chain with `commit.Walk`, printing each commit as it is read (ADR 0015); it never writes.
 
 ```mermaid
 sequenceDiagram
