@@ -29,3 +29,19 @@ fn two_arguments_is_a_usage_error() {
     assert!(out.stdout.is_empty());
     assert!(String::from_utf8_lossy(&out.stderr).contains("usage:"));
 }
+
+#[cfg(unix)]
+#[test]
+fn an_argument_that_is_not_utf8_does_not_panic() {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+    let out = Command::new(env!("CARGO_BIN_EXE_joat-hello"))
+        .arg(OsStr::from_bytes(b"Ad\xffa"))
+        .output()
+        .expect("the binary starts");
+    assert!(out.status.success());
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout),
+        "Hello, Ad\u{fffd}a!\n"
+    );
+}

@@ -53,12 +53,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install the stable toolchain with rustfmt and clippy
-        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: Install the pinned toolchain with rustfmt and clippy
+        # Keep the version equal to $rustVersion in scripts/eval.ps1 (ADR 0021).
+        run: |
+          rustup toolchain install 1.100 --profile minimal --component rustfmt --component clippy
+          rustup default 1.100
       - name: fmt, clippy, build, test
         run: |
           set -e
-          for manifest in $(find rust -name Cargo.toml); do
+          crates=$(find rust -name Cargo.toml -not -path '*/target/*')
+          test -n "$crates" || { echo "no crate found under rust/"; exit 1; }
+          echo "$crates" | while IFS= read -r manifest; do
             dir=$(dirname "$manifest")
             echo "== $dir"
             (cd "$dir" && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo build --locked && cargo test --locked)
