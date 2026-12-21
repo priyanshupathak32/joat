@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/priyanshupathak32/joat/internal/commit"
+	"github.com/priyanshupathak32/joat/internal/fsck"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
@@ -1510,5 +1511,38 @@ func TestDiffHostileFileName(t *testing.T) {
 	got := runOK(t, "diff", "--staged")
 	if strings.Contains(got, "\x1b") || !strings.Contains(got, `evil\x1b[2Jname.txt`) {
 		t.Errorf("file name not escaped:\n%q", got)
+	}
+}
+
+func TestFsckCommand(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	if err := run([]string{"fsck"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("outside a repository: err = %v", err)
+	}
+	runOK(t, "init")
+	if got := runOK(t, "fsck"); got != "checked 0 objects (0 blobs, 0 trees, 0 commits)\nno problems found\n" {
+		t.Errorf("empty repository: %q", got)
+	}
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	if got := runOK(t, "fsck"); got != "checked 3 objects (1 blobs, 1 trees, 1 commits)\nno problems found\n" {
+		t.Errorf("healthy: %q", got)
+	}
+
+	// Damage: remove the blob. The report is printed and the command fails.
+	if err := os.Remove(repo.DirName + "/objects/" + helloID[:2] + "/" + helloID[2:]); err != nil {
+		t.Skip("cannot remove the object file here: ", err)
+	}
+	var out bytes.Buffer
+	err := run([]string{"fsck"}, &out)
+	if !errors.Is(err, fsck.ErrInconsistent) {
+		t.Errorf("err = %v, want ErrInconsistent", err)
+	}
+	if !strings.Contains(out.String(), "problem: ") || strings.Contains(out.String(), "no problems found") {
+		t.Errorf("output:\n%s", out.String())
+	}
+	if err := run([]string{"fsck", "x"}, &bytes.Buffer{}); err == nil {
+		t.Error("extra argument accepted")
 	}
 }

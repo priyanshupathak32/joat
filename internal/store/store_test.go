@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -366,5 +367,33 @@ func TestCommitKindHashesDifferentlyFromTheOthers(t *testing.T) {
 	}
 	if a == c || b == c {
 		t.Error("a commit shares an ID with a blob or tree of identical bytes")
+	}
+}
+
+func TestListReturnsSortedIDsAndStrays(t *testing.T) {
+	dir := t.TempDir()
+	if ids, strays, err := List(dir); err != nil || len(ids) != 0 || len(strays) != 0 {
+		t.Fatalf("no objects folder: %v %v %v", ids, strays, err)
+	}
+	a, _ := WriteBlob(dir, []byte("a"))
+	b, _ := WriteBlob(dir, []byte("b"))
+	if err := os.WriteFile(filepath.Join(dir, "objects", a[:2], "tmp-123"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "objects", "README"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "objects", "zz"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ids, strays, err := List(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.IsSorted(ids) || !slices.Equal(ids, slices.Sorted(slices.Values([]string{a, b}))) {
+		t.Errorf("ids = %v", ids)
+	}
+	if len(strays) != 3 {
+		t.Errorf("strays = %v, want README, zz and the tmp file", strays)
 	}
 }
