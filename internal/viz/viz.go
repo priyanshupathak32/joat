@@ -24,10 +24,13 @@ import (
 // edge limit also bounds the work done on a repository with huge trees.
 const (
 	DefaultCommits = 30
-	MaxCommits     = 200
-	maxEdges       = 500
-	maxBytes       = 45000
-	labelMax       = 40
+	// DefaultObjectCommits is the default with --objects: every drawn commit redraws all the
+	// entries of its root tree, so many commits quickly pass the edge limit.
+	DefaultObjectCommits = 3
+	MaxCommits           = 200
+	maxEdges             = 500
+	maxBytes             = 45000
+	labelMax             = 40
 )
 
 // ErrTooBig is returned when the diagram would pass Mermaid's limits.
@@ -35,7 +38,7 @@ var ErrTooBig = errors.New("the diagram is too large to draw (Mermaid allows abo
 
 // Options selects what Graph draws.
 type Options struct {
-	Commits int  // at most this many commits in total; <= 0 means DefaultCommits
+	Commits int  // at most this many commits in total; <= 0 means DefaultCommits (DefaultObjectCommits with Objects)
 	Objects bool // also draw trees and blobs, and the staged files
 }
 
@@ -92,6 +95,9 @@ func (d *drawer) check() error {
 func Graph(repoDir string, o Options, w io.Writer) error {
 	if o.Commits <= 0 {
 		o.Commits = DefaultCommits
+		if o.Objects {
+			o.Commits = DefaultObjectCommits
+		}
 	}
 	if o.Commits > MaxCommits {
 		return fmt.Errorf("the commit limit is at most %d", MaxCommits)
@@ -191,7 +197,7 @@ func Graph(repoDir string, o Options, w io.Writer) error {
 		}
 	}
 	if hidden {
-		if err := d.node("MORE([\"older commits not shown\"])"); err != nil {
+		if err := d.node("MORE([\"more commits not shown\"])"); err != nil {
 			return err
 		}
 	}

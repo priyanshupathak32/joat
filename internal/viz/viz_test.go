@@ -133,7 +133,7 @@ func TestLimitShowsAVisibleMarkerAndKeepsBranches(t *testing.T) {
 		t.Errorf("the older commit was drawn with a limit of 1:\n%s", out)
 	}
 	c2 := alias(t, out, "c", f.second[:8])
-	for _, want := range []string{c2 + " --> MORE\n", "MORE([\"older commits not shown\"])\n"} {
+	for _, want := range []string{c2 + " --> MORE\n", "MORE([\"more commits not shown\"])\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
@@ -146,7 +146,7 @@ func TestLimitShowsAVisibleMarkerAndKeepsBranches(t *testing.T) {
 
 func TestBranchBeyondTheLimitStillDrawnPointingAtMore(t *testing.T) {
 	f := twoCommits(t, "second")
-	// "aaa" is sorted first and points at the older commit; main and dev point at the newest.
+	// zzz sorts last and points at the older commit; dev and main point at the newest.
 	if err := os.WriteFile(filepath.Join(f.rd, "refs", "heads", "zzz"), []byte(f.first+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -157,6 +157,20 @@ func TestBranchBeyondTheLimitStillDrawnPointingAtMore(t *testing.T) {
 	}
 	if !strings.Contains(out, "HEAD --> br1\n") { // main still draws HEAD
 		t.Errorf("HEAD lost:\n%s", out)
+	}
+}
+
+func TestHeadOnABranchCutByTheLimit(t *testing.T) {
+	f := twoCommits(t, "second")
+	if err := os.WriteFile(filepath.Join(f.rd, "refs", "heads", "zzz"), []byte(f.first+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(f.rd, "HEAD"), []byte("ref: refs/heads/zzz\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := graph(t, f.rd, Options{Commits: 1})
+	if !strings.Contains(out, "HEAD --> br2\n") || !strings.Contains(out, "br2 --> MORE\n") {
+		t.Errorf("HEAD on a cut branch:\n%s", out)
 	}
 }
 
@@ -248,10 +262,19 @@ func TestLabelTurnsSyntaxIntoEntities(t *testing.T) {
 }
 
 func TestHostileCommitMessageCannotInjectSyntax(t *testing.T) {
-	f := twoCommits(t, "x\"]\n    evil --> c1\n%% <img src=x onerror=alert(1)> \"")
+	// The payload is on the first line, so it reaches label(); the second line must be dropped.
+	f := twoCommits(t, "x\"]\n    evil --> c1 %% <img src=x onerror=alert(1)> \"\nsecond line")
 	out := graph(t, f.rd, Options{})
-	if strings.Contains(out, "evil") || !strings.Contains(out, "<br/>x#34;#93;\"]") {
+	if strings.Contains(out, "second line") || !strings.Contains(out, "<br/>x#34;#93;\"]") {
 		t.Errorf("message was not cut to its first line and escaped:\n%s", out)
+	}
+	g := twoCommits(t, "a\"] evil --> c1 %% <img src=x onerror=alert(1)> \"")
+	out = graph(t, g.rd, Options{})
+	if !strings.Contains(out, "a#34;#93; evil --#62; c1 #37;#37; #60;img") {
+		t.Errorf("payload not escaped:\n%s", out)
+	}
+	if strings.Contains(out, "<img") || strings.Contains(out, "%%") {
+		t.Errorf("raw payload in output:\n%s", out)
 	}
 	assertInert(t, out)
 }
@@ -396,5 +419,33 @@ func TestTooManyCharactersIsTooBig(t *testing.T) {
 	err := Graph(f.rd, Options{Objects: true}, &b)
 	if !errors.Is(err, ErrTooBig) || b.Len() != 0 {
 		t.Errorf("err = %v, output %d bytes; want ErrTooBig and nothing written", err, b.Len())
+	}
+}
+
+// Every drawn commit redraws its whole root tree, so --objects defaults to few commits:
+// the default works where an explicit large -n is too big.
+func TestObjectsDefaultsToFewCommits(t *testing.T) {
+	f := twoCommits(t, "second")
+	for i := 0; i < 30; i++ {
+		if err := os.WriteFile(filepath.Join(f.dir, fmt.Sprintf("f%02d.txt", i)), []byte("0"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 20; i++ {
+		if err := os.WriteFile(filepath.Join(f.dir, "f00.txt"), []byte(fmt.Sprint(i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stage.Add(f.dir, []string{"."}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := commit.Do(f.rd, commit.Input{Author: commit.Identity{Name: "T", Email: "t@example.com"}, Message: fmt.Sprint("c", i), Now: time.Date(2026, 12, 22, 10, i, 0, 0, time.UTC)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := Graph(f.rd, Options{Objects: true}, &bytes.Buffer{}); err != nil {
+		t.Errorf("default --objects: %v", err)
+	}
+	if err := Graph(f.rd, Options{Objects: true, Commits: 20}, &bytes.Buffer{}); !errors.Is(err, ErrTooBig) {
+		t.Errorf("-n 20 --objects: err = %v, want ErrTooBig", err)
 	}
 }

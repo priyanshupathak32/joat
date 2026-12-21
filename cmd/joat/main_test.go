@@ -1572,7 +1572,8 @@ func TestVizCommand(t *testing.T) {
 			t.Errorf("%v: err = %v, output %q; want a usage error and no output", args, err, out.String())
 		}
 	}
-	if err := run([]string{"viz", "-n", "201"}, &bytes.Buffer{}); err == nil {
-		t.Error("-n above the maximum accepted")
+	var big bytes.Buffer
+	if err := run([]string{"viz", "-n", "201"}, &big); err == nil || big.Len() != 0 || !strings.Contains(err.Error(), "at most") {
+		t.Errorf("-n above the maximum: err = %v, output %q", err, big.String())
 	}
 }
