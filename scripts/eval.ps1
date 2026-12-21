@@ -69,6 +69,37 @@ Step 'go test'  {
     } else { go test @race -count=1 ./... }
 }
 
+# Rust (ADR 0009, ADR 0021): every crate under rust/ gets fmt, clippy, build and test. Like Go it
+# runs in a container when Docker is up (the toolchain and cargo's download cache live in named
+# volumes; the build output goes to a volume, not into the project folder).
+# The toolchain is pinned (ADR 0021); keep it equal to the version in .github/workflows/ci.yml. The
+# rustup volume is named after it, so changing the version starts from a fresh toolchain.
+$rustVersion = '1.100'
+$manifests = @(Get-ChildItem -Path rust -Recurse -Filter Cargo.toml -File -ErrorAction SilentlyContinue |
+    Where-Object { $_.FullName -notmatch '[\\/]target[\\/]' })
+foreach ($manifest in $manifests) {
+    $crate = $manifest.DirectoryName.Substring($PWD.Path.Length).TrimStart('\', '/') -replace '\\', '/'
+    $cargoSteps = 'rustup component add rustfmt clippy >/dev/null && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo build --locked && cargo test --locked'
+    Step "cargo ($crate)" {
+        # cargo and rustup write progress to stderr; that is not a failure (the exit code is).
+        $ErrorActionPreference = 'Continue'
+        if ($useDocker) {
+            docker run --rm -v "${PWD}:/src" -w "/src/$crate" -v joat-rustup-${rustVersion}:/usr/local/rustup -v joat-cargocache:/usr/local/cargo/registry -v joat-rusttarget:/target -e CARGO_TARGET_DIR=/target rust:${rustVersion} sh -c $cargoSteps
+        } elseif (Get-Command cargo -ErrorAction SilentlyContinue) {
+            Push-Location $crate
+            try {
+                cargo fmt --check; if ($LASTEXITCODE -ne 0) { return }
+                cargo clippy --all-targets --locked -- -D warnings; if ($LASTEXITCODE -ne 0) { return }
+                cargo build --locked; if ($LASTEXITCODE -ne 0) { return }
+                cargo test --locked
+            } finally { Pop-Location }
+        } else {
+            Write-Host "No Docker and no cargo: the Rust crate is NOT checked. Eval is NOT green." -ForegroundColor Yellow
+            $global:LASTEXITCODE = 1
+        }
+    }
+}
+
 if ($startedDocker) {
     Write-Host "Stopping Docker Desktop (started by this script)..." -ForegroundColor Cyan
     $ErrorActionPreference = 'Continue'

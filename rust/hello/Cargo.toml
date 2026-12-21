@@ -1,0 +1,9 @@
+[package]
+name = "joat-hello"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+description = "Toolchain check for JoAT: the smallest Rust crate that runs the full eval (ADR 0009, ADR 0021)."
+publish = false
+
+[dependencies]
