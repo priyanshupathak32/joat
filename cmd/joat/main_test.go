@@ -18,6 +18,7 @@ import (
 
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/store"
 	"github.com/priyanshupathak32/joat/internal/tree"
@@ -1194,5 +1195,54 @@ func TestLogShowsTabsAsSpaces(t *testing.T) {
 	runOK(t, "commit", "-m", "fix\tthing")
 	if one := runOK(t, "log", "--oneline", "-n", "1"); !strings.HasSuffix(one, " fix    thing\n") {
 		t.Errorf("log --oneline = %q, want the tab shown as four spaces", one)
+	}
+}
+
+func TestBranchCommand(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	if err := run([]string{"branch"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("branch outside a repository: err = %v, want ErrNotRepo", err)
+	}
+	runOK(t, "init")
+	if out := runOK(t, "branch"); out != "" {
+		t.Errorf("no commits: branch listed %q", out)
+	}
+	if err := run([]string{"branch", "dev"}, &bytes.Buffer{}); !errors.Is(err, refs.ErrNoCommits) {
+		t.Errorf("create before the first commit: err = %v", err)
+	}
+	runOK(t, "add", "hello.txt")
+	f := strings.Fields(runOK(t, "commit", "-m", "first"))
+	id := f[2]
+
+	out := runOK(t, "branch", "dev")
+	if out != "created branch dev at "+id[:12]+"\n" {
+		t.Errorf("create output = %q", out)
+	}
+	if got := runOK(t, "branch"); got != "  dev\n* main\n" {
+		t.Errorf("list = %q", got)
+	}
+	if data, _ := os.ReadFile(repo.DirName + "/HEAD"); string(data) != "ref: refs/heads/main\n" {
+		t.Errorf("HEAD changed: %q", data)
+	}
+	if err := run([]string{"branch", "dev"}, &bytes.Buffer{}); !errors.Is(err, refs.ErrExists) {
+		t.Errorf("duplicate: err = %v", err)
+	}
+	var ue usageError
+	if err := run([]string{"branch", "a", "b"}, &bytes.Buffer{}); !errors.As(err, &ue) {
+		t.Errorf("two arguments: err = %v, want a usage error", err)
+	}
+	for _, bad := range []string{"-d", "x/y", ""} {
+		if err := run([]string{"branch", bad}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "invalid branch name") {
+			t.Errorf("branch %q: err = %v, want invalid branch name", bad, err)
+		}
+	}
+	// A name with an escape character is legal on some systems; it must print quoted.
+	// Where the file system refuses it (Windows) there is nothing to print.
+	var escOut bytes.Buffer
+	if err := run([]string{"branch", "new\x1b[2Jname"}, &escOut); err == nil {
+		if strings.Contains(escOut.String(), "\x1b") || strings.Contains(runOK(t, "branch"), "\x1b") {
+			t.Errorf("a raw escape was printed: %q", escOut.String())
+		}
 	}
 }

@@ -186,3 +186,69 @@ func renameOver(src, dst string) error {
 	}
 	return err
 }
+
+// ErrExists is returned by Create when the branch already exists.
+var ErrExists = errors.New("branch already exists")
+
+// ErrNoCommits is returned by Create when the current branch has no commit to point at.
+var ErrNoCommits = errors.New("the current branch has no commits yet")
+
+// List returns the names of the branches that have a file, sorted bytewise (ADR 0016).
+// Lock files, folders, anything that is not a regular file and names ValidBranch refuses
+// are skipped; a branch file that does not hold exactly "<id>\n" fails the call.
+func List(repoDir string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(repoDir, "refs", "heads"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list branches: %w", err)
+	}
+	var names []string
+	for _, e := range entries { // ReadDir returns entries sorted by file name
+		if !e.Type().IsRegular() || ValidBranch(e.Name()) != nil {
+			continue
+		}
+		if _, found, err := Branch(repoDir, e.Name()); err != nil {
+			return nil, err
+		} else if found {
+			names = append(names, e.Name())
+		}
+	}
+	return names, nil
+}
+
+// Create makes branch name point at the commit the current branch points at, and returns
+// that commit ID. HEAD is not changed. It refuses an invalid name, an existing branch and
+// a current branch with no commits.
+func Create(repoDir, name string) (string, error) {
+	if err := ValidBranch(name); err != nil {
+		return "", err
+	}
+	cur, err := Head(repoDir)
+	if err != nil {
+		return "", err
+	}
+	id, found, err := Branch(repoDir, cur)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", fmt.Errorf("%w: commit first, then create a branch", ErrNoCommits)
+	}
+	if _, exists, err := Branch(repoDir, name); err != nil {
+		return "", err
+	} else if exists {
+		return "", fmt.Errorf("%w: %s", ErrExists, name)
+	}
+	if err := Update(repoDir, name, "", id); err != nil {
+		if errors.Is(err, ErrLocked) {
+			return "", fmt.Errorf("%w: another branch command is running for %s, or a crash left %s.lock in refs/heads", ErrLocked, name, name)
+		}
+		if errors.Is(err, ErrMoved) { // lost a race with another creator of the same name
+			return "", fmt.Errorf("%w: %s", ErrExists, name)
+		}
+		return "", err
+	}
+	return id, nil
+}
