@@ -62,7 +62,7 @@ func Compute(a, b []string) ([]Op, error) {
 	}
 	ma, mb := a[p:len(a)-s], b[p:len(b)-s]
 	n, m := len(ma), len(mb)
-	if (n+1)*(m+1) > maxCells { // n, m are line counts of in-memory strings: no overflow
+	if int64(n+1)*int64(m+1) > maxCells { // 64-bit product: it cannot wrap on 32-bit systems
 		return nil, ErrTooLarge
 	}
 

@@ -612,21 +612,35 @@ func diffCmd(args []string, stdout io.Writer) error {
 	var pairs []pair
 	if staged {
 		for _, p := range st.Added {
-			e, _ := ix.Get(p)
+			e, ok := ix.Get(p)
+			if !ok {
+				return changedWhileRunning(p)
+			}
 			pairs = append(pairs, pair{p, absent, fromBlob(e.ID)})
 		}
 		for _, p := range st.Changed {
-			e, _ := ix.Get(p)
-			pairs = append(pairs, pair{p, fromBlob(committed[p]), fromBlob(e.ID)})
+			e, ok := ix.Get(p)
+			old, had := committed[p]
+			if !ok || !had {
+				return changedWhileRunning(p)
+			}
+			pairs = append(pairs, pair{p, fromBlob(old), fromBlob(e.ID)})
 		}
 		for _, p := range st.Removed {
-			pairs = append(pairs, pair{p, fromBlob(committed[p]), absent})
+			old, had := committed[p]
+			if !had {
+				return changedWhileRunning(p)
+			}
+			pairs = append(pairs, pair{p, fromBlob(old), absent})
 		}
 	} else {
 		paths := append(slices.Clone(st.Modified), st.Deleted...)
 		slices.Sort(paths)
 		for _, p := range paths {
-			e, _ := ix.Get(p)
+			e, ok := ix.Get(p)
+			if !ok {
+				return changedWhileRunning(p)
+			}
 			pairs = append(pairs, pair{p, fromBlob(e.ID), workingFile(p)})
 		}
 	}
@@ -638,15 +652,15 @@ func diffCmd(args []string, stdout io.Writer) error {
 		if err == nil && out == "" {
 			continue
 		}
-		fmt.Fprintln(w, displayLine("diff --joat a/"+pr.path+" b/"+pr.path))
+		fmt.Fprintln(w, diffEscape("diff --joat a/"+pr.path+" b/"+pr.path))
 		if err != nil {
 			// One unreadable or oversized file does not hide the others.
-			fmt.Fprintln(w, display("cannot show changes: "+sanitize(err.Error())))
+			fmt.Fprintln(w, "cannot show changes: "+sanitize(err.Error()))
 			continue
 		}
 		for _, line := range strings.SplitAfter(out, "\n") {
 			if line != "" {
-				fmt.Fprintln(w, displayLine(strings.TrimSuffix(line, "\n")))
+				fmt.Fprintln(w, diffEscape(strings.TrimSuffix(line, "\n")))
 			}
 		}
 	}
@@ -670,13 +684,64 @@ func pairDiff(path string, oldSide, newSide func() (string, bool, error)) (strin
 	if !newOK {
 		newName = "/dev/null"
 	}
-	return diff.Unified(oldName, newName, oldText, newText)
+	out, err := diff.Unified(oldName, newName, oldText, newText)
+	if err == nil && out == "" && oldOK != newOK {
+		// An empty file that was added or removed has no lines to show, but it did change.
+		out = "--- " + oldName + "\n+++ " + newName + "\n"
+	}
+	return out, err
 }
 
-// workingFile returns the current content of a working path: absent if it is gone, an
-// error if it is not a plain file or is too large.
+func changedWhileRunning(path string) error {
+	return fmt.Errorf("%s changed while diff was running; run it again", textsafe.Quote(path))
+}
+
+// diffEscape makes one line of diff output safe to print. Unlike display it keeps the
+// leading marker and tabs, and escapes only the unsafe characters (a CR from a CRLF file
+// shows as \r), so the other characters of the line stay readable.
+func diffEscape(line string) string {
+	var sb strings.Builder
+	for i := 0; i < len(line); {
+		r, size := utf8.DecodeRuneInString(line[i:])
+		switch {
+		case r == utf8.RuneError && size == 1:
+			fmt.Fprintf(&sb, "\\x%02x", line[i])
+		case r != '\t' && textsafe.Unsafe(r):
+			q := strconv.QuoteToGraphic(string(r))
+			sb.WriteString(q[1 : len(q)-1])
+		default:
+			sb.WriteString(line[i : i+size])
+		}
+		i += size
+	}
+	return sb.String()
+}
+
+// workingFile returns the current content of a working path (relative to the repository
+// root, which is the current folder). It is absent when the path, or a folder above it,
+// is gone or is no longer a folder or a plain file; a link anywhere on the way is an error,
+// so nothing outside the repository is ever read. The file is opened once and checked
+// against the earlier Lstat (as status does), then read through a limit.
 func workingFile(p string) func() (string, bool, error) {
 	return func() (string, bool, error) {
+		parts := strings.Split(p, "/")
+		for i := 1; i < len(parts); i++ {
+			fi, err := os.Lstat(strings.Join(parts[:i], "/"))
+			if errors.Is(err, os.ErrNotExist) {
+				return "", false, nil
+			}
+			if err != nil {
+				return "", false, err
+			}
+			switch {
+			case fi.Mode()&os.ModeSymlink == 0 && fi.IsDir():
+				// a real folder: keep walking down
+			case fi.Mode().IsRegular():
+				return "", false, nil // a plain file where a folder was: the tracked file is gone
+			default:
+				return "", false, errors.New("a link or special file in the path")
+			}
+		}
 		fi, err := os.Lstat(p)
 		if errors.Is(err, os.ErrNotExist) {
 			return "", false, nil
@@ -684,13 +749,24 @@ func workingFile(p string) func() (string, bool, error) {
 		if err != nil {
 			return "", false, err
 		}
+		if fi.IsDir() {
+			return "", false, nil // a folder where the file was
+		}
 		if !fi.Mode().IsRegular() {
 			return "", false, errors.New("not a regular file")
 		}
 		if fi.Size() > maxDiffBytes {
 			return "", false, diff.ErrTooLarge
 		}
-		b, err := os.ReadFile(p)
+		f, err := os.Open(p)
+		if err != nil {
+			return "", false, err
+		}
+		defer f.Close()
+		if fi2, err := f.Stat(); err != nil || !os.SameFile(fi, fi2) {
+			return "", false, errors.New("changed while being read")
+		}
+		b, err := io.ReadAll(io.LimitReader(f, maxDiffBytes+1))
 		if err != nil {
 			return "", false, err
 		}

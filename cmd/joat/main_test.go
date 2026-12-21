@@ -1411,3 +1411,104 @@ func TestDiffIsTerminalSafeAndHandlesBinaryAndBadArguments(t *testing.T) {
 		}
 	}
 }
+
+func TestDiffEmptyFilesAndTabsAndCRLF(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	if err := os.WriteFile("empty.txt", nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "empty.txt")
+	if got := runOK(t, "diff", "--staged"); got != "diff --joat a/empty.txt b/empty.txt\n--- /dev/null\n+++ b/empty.txt\n" {
+		t.Errorf("added empty file:\n%q", got)
+	}
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	os.Remove("empty.txt")
+	if got := runOK(t, "diff"); got != "diff --joat a/empty.txt b/empty.txt\n--- a/empty.txt\n+++ /dev/null\n" {
+		t.Errorf("deleted empty file:\n%q", got)
+	}
+
+	// Tabs stay tabs; a CR is shown as \r without quoting the whole line.
+	if err := os.WriteFile("hello.txt", []byte("a\tb\r\nsecond\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := runOK(t, "diff")
+	if !strings.Contains(got, "\n+a\tb\\r\n+second\n") {
+		t.Errorf("tab/CRLF output:\n%q", got)
+	}
+}
+
+func TestDiffDoesNotReadThroughLinksOrBreakOnFolders(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	if err := os.MkdirAll("sub", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("sub/f.txt", []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "sub")
+	runOK(t, "commit", "-m", "first")
+
+	// A folder replaces the file: shown as a deletion, not an error.
+	os.Remove("sub/f.txt")
+	if err := os.Mkdir("sub/f.txt", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := runOK(t, "diff"); !strings.Contains(got, "+++ /dev/null\n@@ -1,1 +0,0 @@\n-tracked\n") {
+		t.Errorf("folder in place of a file:\n%s", got)
+	}
+	os.Remove("sub/f.txt")
+
+	// A link replaces the parent folder; its target holds a file with the same name.
+	outside := t.TempDir()
+	if err := os.WriteFile(outside+"/f.txt", []byte("SECRET\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll("sub"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, "sub"); err != nil {
+		t.Skip("cannot make a symlink here")
+	}
+	got := runOK(t, "diff")
+	if strings.Contains(got, "SECRET") {
+		t.Errorf("diff read a file through a link:\n%s", got)
+	}
+}
+
+func TestDiffEscapeKeepsTheMarkerAndTabs(t *testing.T) {
+	for in, want := range map[string]string{
+		"+plain":            "+plain",
+		"-a\tb":             "-a\tb",
+		"+x\x1b[2Jy":        `+x\x1b[2Jy`,
+		" end\r":            ` end\r`,
+		"+rtl\u202eabc":     `+rtl\u202eabc`,
+		"+bad\xffbyte":      `+bad\xffbyte`,
+		"+caf\u00e9 \u4e16": "+caf\u00e9 \u4e16",
+	} {
+		if got := diffEscape(in); got != want {
+			t.Errorf("diffEscape(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestDiffHostileFileName(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	name := "evil\x1b[2Jname.txt"
+	if err := os.WriteFile(name, []byte("one\n"), 0o644); err != nil {
+		t.Skip("this file system refuses that name")
+	}
+	if err := run([]string{"add", name}, &bytes.Buffer{}); err != nil {
+		t.Skip("add refuses that name here")
+	}
+	got := runOK(t, "diff", "--staged")
+	if strings.Contains(got, "\x1b") || !strings.Contains(got, `evil\x1b[2Jname.txt`) {
+		t.Errorf("file name not escaped:\n%q", got)
+	}
+}
