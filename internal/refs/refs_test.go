@@ -341,3 +341,28 @@ func TestConcurrentCreateOfOneName(t *testing.T) {
 		t.Errorf("Branch = %q, %v, %v", got, found, err)
 	}
 }
+
+func TestSetHead(t *testing.T) {
+	r := newRepo(t)
+	if err := SetHead(r, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if data, _ := os.ReadFile(filepath.Join(r, "HEAD")); string(data) != "ref: refs/heads/dev\n" {
+		t.Errorf("HEAD = %q", data)
+	}
+	if got, err := Head(r); err != nil || got != "dev" {
+		t.Errorf("Head = %q, %v", got, err)
+	}
+	for _, bad := range []string{"", "-x", "a/b", "x.lock"} {
+		if err := SetHead(r, bad); err == nil {
+			t.Errorf("SetHead(%q) succeeded", bad)
+		}
+	}
+	if entries, _ := os.ReadDir(r); len(entries) > 0 {
+		for _, e := range entries {
+			if strings.HasPrefix(e.Name(), "HEAD-tmp-") {
+				t.Errorf("temp file left behind: %s", e.Name())
+			}
+		}
+	}
+}

@@ -1246,3 +1246,38 @@ func TestBranchCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckoutCommand(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	if err := run([]string{"checkout", "main"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("outside a repository: err = %v", err)
+	}
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	runOK(t, "branch", "dev")
+	if got := runOK(t, "checkout", "main"); got != "Already on 'main'\n" {
+		t.Errorf("same branch: %q", got)
+	}
+	if got := runOK(t, "checkout", "dev"); got != "Switched to branch 'dev'\n" {
+		t.Errorf("switch: %q", got)
+	}
+	if got := runOK(t, "branch"); got != "* dev\n  main\n" {
+		t.Errorf("branch list = %q", got)
+	}
+	if got := runOK(t, "log", "--oneline"); !strings.Contains(got, "first") {
+		t.Errorf("log on dev = %q", got)
+	}
+	if err := os.WriteFile("hello.txt", []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"checkout", "main"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "hello.txt") {
+		t.Errorf("dirty checkout: err = %v, want the file named", err)
+	}
+	for _, args := range [][]string{{"checkout"}, {"checkout", "a", "b"}, {"checkout", "nope"}} {
+		if err := run(args, &bytes.Buffer{}); err == nil {
+			t.Errorf("run(%q) succeeded", args)
+		}
+	}
+}

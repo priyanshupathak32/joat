@@ -1,0 +1,328 @@
+// Package checkout implements "joat checkout <branch>" (ADR 0017): it moves HEAD, the index
+// and the working files from the current branch's commit to another branch's commit, and
+// refuses rather than overwrite anything.
+package checkout
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/priyanshupathak32/joat/internal/commit"
+	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/refs"
+	"github.com/priyanshupathak32/joat/internal/repo"
+	"github.com/priyanshupathak32/joat/internal/status"
+	"github.com/priyanshupathak32/joat/internal/store"
+	"github.com/priyanshupathak32/joat/internal/textsafe"
+	"github.com/priyanshupathak32/joat/internal/tree"
+)
+
+// ErrDirty is returned when staged or changed work would be lost by switching.
+var ErrDirty = errors.New("you have changes that checkout would lose")
+
+// ErrConflict is returned when an untracked item is in the way of a file the switch must write.
+var ErrConflict = errors.New("untracked files are in the way")
+
+// ErrNoSuchBranch is returned when the branch does not exist.
+var ErrNoSuchBranch = errors.New("no such branch")
+
+// Result says what Switch did.
+type Result struct {
+	Branch  string
+	Already bool // the branch was already current; nothing changed
+	Written int  // files created or changed
+	Removed int  // files deleted
+}
+
+// maxNamed caps how many paths an error names.
+const maxNamed = 5
+
+// Switch moves the repository at project (the folder that contains .joat) to the branch.
+func Switch(project, branch string) (Result, error) {
+	res := Result{Branch: branch}
+	if err := refs.ValidBranch(branch); err != nil {
+		return res, err
+	}
+	repoDir, err := repo.Check(project)
+	if err != nil {
+		return res, err
+	}
+	cur, err := refs.Head(repoDir)
+	if err != nil {
+		return res, err
+	}
+	if cur == branch { // also true on a fresh repository, where main has no file yet
+		res.Already = true
+		return res, nil
+	}
+	targetID, found, err := refs.Branch(repoDir, branch)
+	if err != nil {
+		return res, err
+	}
+	if !found {
+		return res, fmt.Errorf("%w: %s (see: joat branch)", ErrNoSuchBranch, textsafe.Quote(branch))
+	}
+
+	// 1. The tree must be clean, so index = current commit = working files.
+	st, err := status.Compute(project)
+	if err != nil {
+		return res, err
+	}
+	var dirty []string
+	for _, group := range [][]string{st.Added, st.Changed, st.Removed, st.Modified, st.Deleted} {
+		dirty = append(dirty, group...)
+	}
+	if len(dirty) > 0 {
+		slices.Sort(dirty)
+		return res, fmt.Errorf("%w: commit them first (%s)", ErrDirty, named(slices.Compact(dirty)))
+	}
+
+	// 2. Both trees, flattened.
+	tip, err := commit.ReadTip(repoDir)
+	if err != nil {
+		return res, err
+	}
+	var from map[string]string
+	if tip.Commit != "" {
+		if from, err = tree.Flatten(repoDir, tip.Tree); err != nil {
+			return res, fmt.Errorf("branch %s: %w", cur, err)
+		}
+	}
+	tc, err := commit.Read(repoDir, targetID)
+	if err != nil {
+		return res, fmt.Errorf("branch %s: %w", branch, err)
+	}
+	to, err := tree.Flatten(repoDir, tc.Tree)
+	if err != nil {
+		return res, fmt.Errorf("branch %s: %w", branch, err)
+	}
+
+	var remove, write []string
+	for p, id := range from {
+		if to[p] != id { // gone, or different: a different file is simply rewritten
+			if _, ok := to[p]; !ok {
+				remove = append(remove, p)
+			}
+		}
+	}
+	for p, id := range to {
+		if from[p] != id {
+			write = append(write, p)
+		}
+	}
+	slices.Sort(remove)
+	slices.Sort(write)
+
+	// 3. Every blob to be written must be intact before anything changes.
+	for _, p := range write {
+		if _, err := store.ReadBlob(repoDir, to[p]); err != nil {
+			return res, fmt.Errorf("branch %s: file %s: %w", branch, textsafe.Quote(p), err)
+		}
+	}
+
+	// 4. Nothing untracked may be in the way.
+	// root must be absolute: pruneEmptyParents compares paths, and "." would never match.
+	root, err := filepath.Abs(project)
+	if err != nil {
+		return res, err
+	}
+	if err := checkConflicts(root, write, from, to); err != nil {
+		return res, err
+	}
+
+	// 5. Change the working folder, then the index, then HEAD.
+	for _, p := range remove {
+		path := filepath.Join(root, filepath.FromSlash(p))
+		if err := retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return res, fmt.Errorf("remove %s: %w", textsafe.Quote(p), err)
+		}
+		pruneEmptyParents(root, path)
+	}
+	for _, p := range write {
+		if err := writeFile(repoDir, root, p, to[p]); err != nil {
+			return res, err
+		}
+	}
+	ix := index.New()
+	for _, p := range slices.Sorted(maps.Keys(to)) {
+		if err := ix.Set(index.Entry{Path: p, Mode: index.ModeFile, ID: to[p]}); err != nil {
+			return res, err
+		}
+	}
+	if err := ix.Write(repoDir); err != nil {
+		return res, err
+	}
+	if err := refs.SetHead(repoDir, branch); err != nil {
+		return res, err
+	}
+	res.Written, res.Removed = len(write), len(remove)
+	return res, nil
+}
+
+func named(paths []string) string {
+	var q []string
+	for i, p := range paths {
+		if i == maxNamed {
+			q = append(q, fmt.Sprintf("and %d more", len(paths)-maxNamed))
+			break
+		}
+		q = append(q, textsafe.Quote(p))
+	}
+	return strings.Join(q, ", ")
+}
+
+// checkConflicts refuses when a path the switch must create is already occupied by
+// something the switch would not remove. A path in "write" that is also in "from" is a
+// tracked file (the tree is clean, so it holds the old content) and is replaced in place.
+func checkConflicts(root string, write []string, from, to map[string]string) error {
+	var bad []string
+	for _, p := range write {
+		if _, tracked := from[p]; tracked {
+			continue
+		}
+		c, err := conflict(root, p, from, to)
+		if err != nil {
+			return fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
+		}
+		if c {
+			bad = append(bad, p)
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("%w: move or delete them first (%s)", ErrConflict, named(bad))
+	}
+	return nil
+}
+
+// conflict reports whether creating file p would collide with an untracked item. An error
+// from the file system other than "does not exist" is returned as it is, not called a conflict.
+func conflict(root, p string, from, to map[string]string) (bool, error) {
+	parts := strings.Split(p, "/")
+	// Every ancestor must be absent, a real folder, or a tracked file that goes away.
+	for i := 1; i < len(parts); i++ {
+		anc := strings.Join(parts[:i], "/")
+		fi, err := os.Lstat(filepath.Join(root, filepath.FromSlash(anc)))
+		if errors.Is(err, fs.ErrNotExist) {
+			return false, nil // nothing deeper can exist either
+		}
+		if err != nil {
+			return false, err
+		}
+		if fi.IsDir() {
+			continue
+		}
+		if _, tracked := from[anc]; tracked {
+			if _, keeps := to[anc]; !keeps {
+				return false, nil // the old file is removed first, then the folder is made; nothing is below it
+			}
+		}
+		return true, nil
+	}
+	fi, err := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !fi.IsDir() {
+		return true, nil // an untracked file, a link, a special file
+	}
+	// A folder where a file must go is fine only if it holds nothing but tracked files that
+	// the switch deletes (the folder is then empty and is removed first).
+	return !onlyRemoved(root, p, from, to), nil
+}
+
+// onlyRemoved reports whether folder rel is non-empty at every level and holds only tracked
+// files that the switch deletes. An empty folder is not "about to be removed": nothing
+// deletes it, so the new file could not be written.
+func onlyRemoved(root, rel string, from, to map[string]string) bool {
+	ok := true
+	filepath.WalkDir(filepath.Join(root, filepath.FromSlash(rel)), func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			ok = false
+			return filepath.SkipAll
+		}
+		if d.IsDir() {
+			if entries, rerr := os.ReadDir(path); rerr != nil || len(entries) == 0 {
+				ok = false
+				return filepath.SkipAll
+			}
+			return nil
+		}
+		r, _ := filepath.Rel(root, path)
+		r = filepath.ToSlash(r)
+		if _, tracked := from[r]; !tracked || d.Type() != 0 {
+			ok = false
+			return filepath.SkipAll
+		}
+		if _, keeps := to[r]; keeps {
+			ok = false
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	return ok
+}
+
+// pruneEmptyParents removes the now-empty folders above path, stopping at root. os.Remove
+// refuses a folder that still holds anything, so untracked files are never lost.
+func pruneEmptyParents(root, path string) {
+	for dir := filepath.Dir(path); dir != root && strings.HasPrefix(dir, root); dir = filepath.Dir(dir) {
+		if os.Remove(dir) != nil {
+			return
+		}
+	}
+}
+
+// writeFile writes blob id to the working file for slash path p: into a temp file in the
+// same folder, synced, then renamed over the target.
+func writeFile(repoDir, root, p, id string) error {
+	content, err := store.ReadBlob(repoDir, id)
+	if err != nil {
+		return fmt.Errorf("file %s: %w", textsafe.Quote(p), err)
+	}
+	path := filepath.Join(root, filepath.FromSlash(p))
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".joat-tmp-*")
+	if err != nil {
+		return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
+	}
+	name := tmp.Name()
+	_, werr := tmp.Write(content)
+	merr := tmp.Chmod(0o644)
+	serr := tmp.Sync()
+	cerr := tmp.Close()
+	if err := errors.Join(werr, merr, serr, cerr); err != nil {
+		os.Remove(name)
+		return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
+	}
+	if err := retry(func() error { return os.Rename(name, path) }); err != nil {
+		os.Remove(name)
+		return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
+	}
+	return nil
+}
+
+// retry runs f up to 10 times, 10 ms apart, until it succeeds or reports that the file does
+// not exist. On Windows, deleting or replacing a file that another program (an editor, a
+// virus scanner) has open fails for a moment; elsewhere the first attempt succeeds.
+func retry(f func() error) error {
+	var err error
+	for attempt := 0; attempt < 10; attempt++ {
+		if err = f(); err == nil || errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
+}
