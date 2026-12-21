@@ -14,6 +14,3 @@ fn main() -> ExitCode {
     println!("{}", joat_hello::greeting(&name));
     ExitCode::SUCCESS
 }
-
-
-fn   _ugly( ) {   }
