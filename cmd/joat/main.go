@@ -734,7 +734,7 @@ func workingFile(p string) func() (string, bool, error) {
 				return "", false, err
 			}
 			switch {
-			case fi.Mode()&os.ModeSymlink == 0 && fi.IsDir():
+			case fi.IsDir() && fi.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0:
 				// a real folder: keep walking down
 			case fi.Mode().IsRegular():
 				return "", false, nil // a plain file where a folder was: the tracked file is gone
@@ -752,6 +752,7 @@ func workingFile(p string) func() (string, bool, error) {
 		if fi.IsDir() {
 			return "", false, nil // a folder where the file was
 		}
+		os.SameFile(fi, fi) // pin the file's identity now: on Windows Go reads it lazily, after a swap
 		if !fi.Mode().IsRegular() {
 			return "", false, errors.New("not a regular file")
 		}

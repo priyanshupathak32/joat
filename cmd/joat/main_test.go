@@ -1475,8 +1475,8 @@ func TestDiffDoesNotReadThroughLinksOrBreakOnFolders(t *testing.T) {
 		t.Skip("cannot make a symlink here")
 	}
 	got := runOK(t, "diff")
-	if strings.Contains(got, "SECRET") {
-		t.Errorf("diff read a file through a link:\n%s", got)
+	if strings.Contains(got, "SECRET") || !strings.Contains(got, "cannot show changes: a link or special file in the path") {
+		t.Errorf("diff read a file through a link, or lost the path:\n%s", got)
 	}
 }
 
