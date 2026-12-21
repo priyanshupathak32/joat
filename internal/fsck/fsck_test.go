@@ -3,6 +3,7 @@ package fsck
 import (
 	"bytes"
 	"compress/zlib"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -346,7 +347,11 @@ func listing(t *testing.T, dir string) string {
 		}
 		fi, _ := d.Info()
 		rel, _ := filepath.Rel(dir, p)
-		sb.WriteString(rel + " " + fi.ModTime().String() + " " + string(rune(fi.Size()%1000)) + "\n")
+		if d.IsDir() { // Windows updates a folder's time lazily, so only its name is compared
+			sb.WriteString(rel + "/\n")
+			return nil
+		}
+		sb.WriteString(fmt.Sprintf("%s %s %d\n", rel, fi.ModTime(), fi.Size()))
 		return nil
 	})
 	return sb.String()
