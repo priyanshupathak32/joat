@@ -1554,13 +1554,13 @@ func TestVizCommand(t *testing.T) {
 		t.Errorf("outside a repository: err = %v", err)
 	}
 	runOK(t, "init")
-	if got := runOK(t, "viz"); !strings.HasPrefix(got, "flowchart BT\n") || !strings.Contains(got, "no commits yet") {
+	if got := runOK(t, "viz"); !strings.HasPrefix(got, "flowchart TB\n") || !strings.Contains(got, "no commits yet") {
 		t.Errorf("empty repository: %q", got)
 	}
 	runOK(t, "add", "hello.txt")
 	runOK(t, "commit", "-m", "first")
 	got := runOK(t, "viz")
-	if !strings.Contains(got, "<br/>first\"]") || !strings.Contains(got, "HEAD{{\"HEAD\"}} --> br0") {
+	if !strings.Contains(got, "<br/>first\"]") || !strings.Contains(got, "HEAD --> br0") {
 		t.Errorf("one commit:\n%s", got)
 	}
 	if obj := runOK(t, "viz", "--objects", "-n", "5"); !strings.Contains(obj, "blob ") || !strings.Contains(obj, "IDX") {
@@ -1572,7 +1572,7 @@ func TestVizCommand(t *testing.T) {
 			t.Errorf("%v: err = %v, output %q; want a usage error and no output", args, err, out.String())
 		}
 	}
-	if err := run([]string{"viz", "-n", "501"}, &bytes.Buffer{}); err == nil {
+	if err := run([]string{"viz", "-n", "201"}, &bytes.Buffer{}); err == nil {
 		t.Error("-n above the maximum accepted")
 	}
 }

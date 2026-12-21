@@ -3,8 +3,10 @@ package viz
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -78,13 +80,23 @@ func graph(t *testing.T, rd string, o Options) string {
 	return b.String()
 }
 
+// alias finds the node name drawn for the object whose ID starts with id8.
+func alias(t *testing.T, out, kind, id8 string) string {
+	t.Helper()
+	m := regexp.MustCompile(`(?m)^    (` + kind + `\d+)(?:\[|\{\{|\[/)"[a-z ]*` + id8).FindStringSubmatch(out)
+	if m == nil {
+		t.Fatalf("no %s node for %s in:\n%s", kind, id8, out)
+	}
+	return m[1]
+}
+
 func TestEmptyRepository(t *testing.T) {
 	rd, err := repo.Init(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	out := graph(t, rd, Options{})
-	if !strings.HasPrefix(out, "flowchart BT\n") || !strings.Contains(out, "no commits yet") || strings.Contains(out, "-->") {
+	if !strings.HasPrefix(out, "flowchart TB\n") || !strings.Contains(out, "no commits yet") || strings.Contains(out, "-->") {
 		t.Errorf("empty repository drew:\n%s", out)
 	}
 }
@@ -92,39 +104,59 @@ func TestEmptyRepository(t *testing.T) {
 func TestCommitsBranchesAndHead(t *testing.T) {
 	f := twoCommits(t, "second")
 	out := graph(t, f.rd, Options{})
+	c1, c2 := alias(t, out, "c", f.first[:8]), alias(t, out, "c", f.second[:8])
 	for _, want := range []string{
-		"flowchart BT\n",
-		"    c" + f.first + "[\"" + f.first[:8] + "<br/>first\"]\n",
-		"    c" + f.second + "[\"" + f.second[:8] + "<br/>second\"]\n",
-		"    c" + f.second + " --> c" + f.first + "\n",
-		"    br0([\"dev\"]) --> c" + f.second + "\n",
-		"    br1([\"main\"]) --> c" + f.second + "\n",
-		"    HEAD{{\"HEAD\"}} --> br1\n",
+		"flowchart TB\n",
+		"    " + c1 + "[\"" + f.first[:8] + "<br/>first\"]\n",
+		"    " + c2 + "[\"" + f.second[:8] + "<br/>second\"]\n",
+		"    " + c2 + " --> " + c1 + "\n",
+		"    br0([\"dev\"])\n    br0 --> " + c2 + "\n",
+		"    br1([\"main\"])\n    br1 --> " + c2 + "\n",
+		"    HEAD{{\"HEAD\"}}\n    HEAD --> br1\n",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	if strings.Contains(out, "blob") || strings.Contains(out, "tree") {
-		t.Errorf("objects drawn without --objects:\n%s", out)
+	if strings.Contains(out, "blob") || strings.Contains(out, "tree") || strings.Contains(out, "MORE") {
+		t.Errorf("unexpected content without --objects or a limit:\n%s", out)
 	}
 	if again := graph(t, f.rd, Options{}); again != out {
 		t.Error("two runs on the same repository differ")
 	}
 }
 
-func TestLimitHidesOldCommitsAndSaysSo(t *testing.T) {
+func TestLimitShowsAVisibleMarkerAndKeepsBranches(t *testing.T) {
 	f := twoCommits(t, "second")
 	out := graph(t, f.rd, Options{Commits: 1})
-	if strings.Contains(out, "c"+f.first) {
+	if strings.Contains(out, f.first[:8]) {
 		t.Errorf("the older commit was drawn with a limit of 1:\n%s", out)
 	}
-	if !strings.Contains(out, "older commits are not shown") {
-		t.Errorf("no truncation note:\n%s", out)
+	c2 := alias(t, out, "c", f.second[:8])
+	for _, want := range []string{c2 + " --> MORE\n", "MORE([\"older commits not shown\"])\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
 	}
 	var b bytes.Buffer
 	if err := Graph(f.rd, Options{Commits: MaxCommits + 1}, &b); err == nil {
 		t.Error("a limit above the maximum was accepted")
+	}
+}
+
+func TestBranchBeyondTheLimitStillDrawnPointingAtMore(t *testing.T) {
+	f := twoCommits(t, "second")
+	// "aaa" is sorted first and points at the older commit; main and dev point at the newest.
+	if err := os.WriteFile(filepath.Join(f.rd, "refs", "heads", "zzz"), []byte(f.first+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out := graph(t, f.rd, Options{Commits: 1})
+	// dev is first in order, so its commit takes the only slot; zzz's tip is not drawn.
+	if !strings.Contains(out, "([\"zzz\"])\n    br2 --> MORE\n") {
+		t.Errorf("a branch whose commit is beyond the limit is not shown pointing at MORE:\n%s", out)
+	}
+	if !strings.Contains(out, "HEAD --> br1\n") { // main still draws HEAD
+		t.Errorf("HEAD lost:\n%s", out)
 	}
 }
 
@@ -134,7 +166,7 @@ func TestHeadOnABranchWithoutCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := graph(t, f.rd, Options{})
-	if !strings.Contains(out, "HEAD{{\"HEAD<br/>unborn, no commits yet\"}}") {
+	if !strings.Contains(out, "HEAD{{\"HEAD<br/>unborn, no commits yet\"}}") || strings.Contains(out, "HEAD -->") {
 		t.Errorf("unborn HEAD not shown:\n%s", out)
 	}
 }
@@ -142,17 +174,17 @@ func TestHeadOnABranchWithoutCommits(t *testing.T) {
 func TestObjectsDrawsTreesBlobsAndIndex(t *testing.T) {
 	f := twoCommits(t, "second")
 	out := graph(t, f.rd, Options{Objects: true})
-	for _, want := range []string{"tree ", "blob ", "-->|\"a.txt\"|", "-->|\"sub\"|", "-->|\"b.txt\"|", "IDX[(\"index\")]", "IDX -->|\"sub/b.txt\"|"} {
+	for _, want := range []string{"{{\"tree ", "[/\"blob ", "-->|\"a.txt\"|", "-->|\"sub\"|", "-->|\"b.txt\"|", "IDX[(\"index\")]", "IDX -->|\"sub/b.txt\"|"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in:\n%s", want, out)
 		}
 	}
-	// "sub/b.txt" is the same content in both commits, so it is one blob node.
+	// b.txt has the same content in both commits and in the index: one blob node.
 	if n := strings.Count(out, "[/\"blob "); n != 3 { // a.txt one, a.txt two, b.txt
 		t.Errorf("%d blob nodes, want 3 (shared content drawn once):\n%s", n, out)
 	}
 	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
-		if line != "flowchart BT" && !strings.HasPrefix(line, "    ") {
+		if line != "flowchart TB" && !strings.HasPrefix(line, "    ") {
 			t.Errorf("line is not indented: %q", line)
 		}
 	}
@@ -178,16 +210,15 @@ func TestMergeCommitDrawsEveryParent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := graph(t, f.rd, Options{})
-	_ = mid // not on any branch, so it is not drawn
-	if strings.Contains(out, "c"+mid) {
+	if out := graph(t, f.rd, Options{}); strings.Contains(out, mid[:8]) {
 		t.Error("a commit no branch reaches was drawn")
 	}
 	if err := os.WriteFile(filepath.Join(f.rd, "refs", "heads", "merged"), []byte(mid+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out = graph(t, f.rd, Options{})
-	for _, want := range []string{"c" + mid + " --> c" + f.second + "\n", "c" + mid + " --> c" + otherID + "\n"} {
+	out := graph(t, f.rd, Options{})
+	cm, c2, co := alias(t, out, "c", mid[:8]), alias(t, out, "c", f.second[:8]), alias(t, out, "c", otherID[:8])
+	for _, want := range []string{cm + " --> " + c2 + "\n", cm + " --> " + co + "\n"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing edge %q in:\n%s", want, out)
 		}
@@ -204,6 +235,8 @@ func TestLabelTurnsSyntaxIntoEntities(t *testing.T) {
 		"tab\there":             "tab?here",
 		"bad\xffbyte":           "bad?byte",
 		"back`tick;semi":        "back#96;tick#59;semi",
+		"style:a#b":             "style#58;a#35;b",
+		"%%{init}%%":            "#37;#37;#123;init#125;#37;#37;",
 		strings.Repeat("a", 50): strings.Repeat("a", 40) + "...",
 		"\u202eright-to-left":   "?right-to-left",
 	}
@@ -220,27 +253,148 @@ func TestHostileCommitMessageCannotInjectSyntax(t *testing.T) {
 	if strings.Contains(out, "evil") || !strings.Contains(out, "<br/>x#34;#93;\"]") {
 		t.Errorf("message was not cut to its first line and escaped:\n%s", out)
 	}
+	assertInert(t, out)
+}
+
+// assertInert checks that no line has a raw angle bracket (other than our own <br/>) or an
+// unbalanced quote, which is what a label that broke out of its quotes would leave.
+func assertInert(t *testing.T, out string) {
+	t.Helper()
 	for _, line := range strings.Split(strings.TrimSuffix(out, "\n"), "\n") {
-		if strings.Contains(strings.ReplaceAll(line, "<br/>", ""), "<") {
-			t.Errorf("raw angle bracket in %q", line)
-		}
-		if strings.Count(line, `"`)%2 != 0 {
-			t.Errorf("unbalanced quotes in %q", line)
+		if strings.Contains(strings.ReplaceAll(line, "<br/>", ""), "<") || strings.Count(line, `"`)%2 != 0 || strings.Contains(line, "%%") {
+			t.Errorf("suspicious line %q", line)
 		}
 	}
 }
 
-func TestCorruptRepositoryIsAnError(t *testing.T) {
+// Names that are legal on every file system but are syntax in Mermaid: branch, file and
+// folder names must be escaped everywhere they are printed (node labels, tree edges, index edges).
+func TestHostileBranchAndFileNamesAreEscaped(t *testing.T) {
 	f := twoCommits(t, "second")
-	if err := os.WriteFile(filepath.Join(f.rd, "refs", "heads", "bad"), []byte("nonsense\n"), 0o644); err != nil {
+	if _, err := refs.Create(f.rd, "x#y;z`w"); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"h#1;x&y.txt", "d;'e/f`g.txt"} {
+		p := filepath.Join(f.dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(rel), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := stage.Add(f.dir, []string{"h#1;x&y.txt", "d;'e"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := commit.Do(f.rd, commit.Input{Author: commit.Identity{Name: "T", Email: "t@example.com"}, Message: "names", Now: time.Date(2026, 12, 21, 11, 0, 0, 0, time.UTC)}); err != nil {
+		t.Fatal(err)
+	}
+	out := graph(t, f.rd, Options{Objects: true})
+	for _, want := range []string{
+		`(["x#35;y#59;z#96;w"])`,
+		`-->|"h#35;1#59;x#38;y.txt"|`,
+		`-->|"d#59;'e"|`,
+		`-->|"f#96;g.txt"|`,
+		`IDX -->|"d#59;'e/f#96;g.txt"|`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	assertInert(t, out)
+	if strings.ContainsAny(strings.ReplaceAll(out, "<br/>", ""), "`&") {
+		t.Errorf("raw backtick or ampersand in output:\n%s", out)
+	}
+}
+
+func overwrite(t *testing.T, path, content string) {
+	t.Helper()
+	_ = os.Chmod(path, 0o644) // objects are read-only
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDamageIsAnErrorWithNoOutput(t *testing.T) {
+	objPath := func(rd, id string) string { return filepath.Join(rd, "objects", id[:2], id[2:]) }
+	cases := []struct {
+		name    string
+		objects bool
+		damage  func(t *testing.T, f fixture)
+	}{
+		{"branch file", false, func(t *testing.T, f fixture) {
+			overwrite(t, filepath.Join(f.rd, "refs", "heads", "bad"), "nonsense\n")
+		}},
+		{"commit object", false, func(t *testing.T, f fixture) { overwrite(t, objPath(f.rd, f.second), "junk") }},
+		{"parent commit", false, func(t *testing.T, f fixture) { os.Remove(objPath(f.rd, f.first)) }},
+		{"tree object", true, func(t *testing.T, f fixture) {
+			c, err := commit.Read(f.rd, f.second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			overwrite(t, objPath(f.rd, c.Tree), "junk")
+		}},
+		{"index", true, func(t *testing.T, f fixture) { overwrite(t, filepath.Join(f.rd, "index"), "junk") }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := twoCommits(t, "second")
+			tc.damage(t, f)
+			var b bytes.Buffer
+			if err := Graph(f.rd, Options{Objects: tc.objects}, &b); err == nil {
+				t.Error("no error")
+			}
+			if b.Len() != 0 {
+				t.Errorf("partial output: %q", b.String())
+			}
+		})
+	}
+	// A corrupt branch file is the specific, matchable error.
+	f := twoCommits(t, "second")
+	overwrite(t, filepath.Join(f.rd, "refs", "heads", "bad"), "nonsense\n")
+	if err := Graph(f.rd, Options{}, &bytes.Buffer{}); !errors.Is(err, refs.ErrCorrupt) {
+		t.Errorf("err = %v, want refs.ErrCorrupt", err)
+	}
+}
+
+// Too many edges (here: one tree with many files) is ErrTooBig, with no output and without
+// first building a huge string.
+func TestTooManyEdgesIsTooBig(t *testing.T) {
+	f := twoCommits(t, "second")
+	for i := 0; i < maxEdges; i++ {
+		if err := os.WriteFile(filepath.Join(f.dir, fmt.Sprintf("f%04d.txt", i)), []byte(fmt.Sprint(i)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := stage.Add(f.dir, []string{"."}); err != nil {
 		t.Fatal(err)
 	}
 	var b bytes.Buffer
-	err := Graph(f.rd, Options{}, &b)
-	if err == nil || !errors.Is(err, refs.ErrCorrupt) {
-		t.Errorf("err = %v, want a corrupt-branch error", err)
+	if err := Graph(f.rd, Options{Objects: true}, &b); !errors.Is(err, ErrTooBig) || b.Len() != 0 {
+		t.Errorf("err = %v, output %d bytes; want ErrTooBig and nothing written", err, b.Len())
 	}
-	if b.Len() != 0 {
-		t.Error("partial output written before the error")
+	// Without --objects the same repository is small.
+	if err := Graph(f.rd, Options{}, &bytes.Buffer{}); err != nil {
+		t.Errorf("commits only: %v", err)
+	}
+}
+
+// Long names that all need escaping (each ";" becomes a 4-character entity) pass Mermaid's
+// character limit well before the 500-edge limit.
+func TestTooManyCharactersIsTooBig(t *testing.T) {
+	f := twoCommits(t, "second")
+	for i := 0; i < 250; i++ {
+		name := fmt.Sprintf("%s%04d", strings.Repeat(";", 35), i)
+		if err := os.WriteFile(filepath.Join(f.dir, name), []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := stage.Add(f.dir, []string{"."}); err != nil {
+		t.Fatal(err)
+	}
+	var b bytes.Buffer
+	err := Graph(f.rd, Options{Objects: true}, &b)
+	if !errors.Is(err, ErrTooBig) || b.Len() != 0 {
+		t.Errorf("err = %v, output %d bytes; want ErrTooBig and nothing written", err, b.Len())
 	}
 }

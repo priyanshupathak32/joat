@@ -19,30 +19,82 @@ import (
 	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
-// Limits. They keep the output readable (and renderable: Mermaid refuses very large graphs).
+// Limits. Mermaid refuses to render a diagram over 500 edges or 50,000 characters (its
+// defaults), so a bigger one is an error here instead of a picture that will not draw. The
+// edge limit also bounds the work done on a repository with huge trees.
 const (
 	DefaultCommits = 30
-	MaxCommits     = 500
-	maxNodes       = 2000
+	MaxCommits     = 200
+	maxEdges       = 500
+	maxBytes       = 45000
 	labelMax       = 40
 )
 
-// ErrTooBig is returned when --objects would print more than maxNodes tree and blob nodes.
-var ErrTooBig = errors.New("the object graph is too large to draw; lower -n or leave out --objects")
+// ErrTooBig is returned when the diagram would pass Mermaid's limits.
+var ErrTooBig = errors.New("the diagram is too large to draw (Mermaid allows about 500 edges and 50,000 characters); lower -n or leave out --objects")
 
 // Options selects what Graph draws.
 type Options struct {
-	Commits int  // at most this many commits in total, newest first per branch; <= 0 means DefaultCommits
+	Commits int  // at most this many commits in total; <= 0 means DefaultCommits
 	Objects bool // also draw trees and blobs, and the staged files
 }
 
-// Graph writes the Mermaid text for the repository at repoDir (the .joat folder).
+// drawer builds the text. Node names are short aliases (c1, t2, b3, br0) handed out in the
+// order objects are first drawn, not the 64-character IDs, which keeps the text small; the
+// real ID appears (first 8 characters) in the label.
+type drawer struct {
+	b     strings.Builder
+	edges int
+	alias map[string]string
+	count map[byte]int
+}
+
+func newDrawer() *drawer {
+	d := &drawer{alias: map[string]string{}, count: map[byte]int{}}
+	d.b.WriteString("flowchart TB\n")
+	return d
+}
+
+// name returns the alias for an object of the given kind ('c', 't' or 'b') and whether it
+// is new (so its node has to be written).
+func (d *drawer) name(kind byte, id string) (string, bool) {
+	key := string(kind) + id
+	if a, ok := d.alias[key]; ok {
+		return a, false
+	}
+	d.count[kind]++
+	a := fmt.Sprintf("%c%d", kind, d.count[kind])
+	d.alias[key] = a
+	return a, true
+}
+
+func (d *drawer) node(format string, a ...any) error {
+	fmt.Fprintf(&d.b, "    "+format+"\n", a...)
+	return d.check()
+}
+
+func (d *drawer) edge(format string, a ...any) error {
+	if d.edges++; d.edges > maxEdges {
+		return ErrTooBig
+	}
+	return d.node(format, a...)
+}
+
+func (d *drawer) check() error {
+	if d.b.Len() > maxBytes {
+		return ErrTooBig
+	}
+	return nil
+}
+
+// Graph writes the Mermaid text for the repository at repoDir (the .joat folder). Nothing is
+// written to w unless the whole diagram could be built.
 func Graph(repoDir string, o Options, w io.Writer) error {
 	if o.Commits <= 0 {
 		o.Commits = DefaultCommits
 	}
 	if o.Commits > MaxCommits {
-		return fmt.Errorf("-n is at most %d", MaxCommits)
+		return fmt.Errorf("the commit limit is at most %d", MaxCommits)
 	}
 	head, err := refs.Head(repoDir)
 	if err != nil {
@@ -52,11 +104,7 @@ func Graph(repoDir string, o Options, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	// A branch that is HEAD's target but has no commits yet is not in the list; it is
-	// still worth showing as the place the next commit will go.
-	type tip struct {
-		name, id string
-	}
+	type tip struct{ name, id string }
 	var tips []tip
 	for _, n := range names {
 		id, found, err := refs.Branch(repoDir, n)
@@ -68,23 +116,18 @@ func Graph(repoDir string, o Options, w io.Writer) error {
 		}
 	}
 
-	// Breadth first over all parents, so every branch gets its newest commits drawn
-	// before any branch's old history uses up the limit.
+	// Breadth first over all parents (by generation, not by date). When there are more
+	// distinct tips than the limit, the branches sorted last show no commits at all.
 	commits := map[string]commit.Commit{}
 	var order, queue []string
 	for _, t := range tips {
 		queue = append(queue, t.id)
 	}
-	truncated := false
 	for len(queue) > 0 {
 		id := queue[0]
 		queue = queue[1:]
-		if _, seen := commits[id]; seen {
+		if _, seen := commits[id]; seen || len(order) >= o.Commits {
 			continue
-		}
-		if len(order) >= o.Commits {
-			truncated = true
-			break
 		}
 		c, err := commit.Read(repoDir, id)
 		if err != nil {
@@ -95,114 +138,139 @@ func Graph(repoDir string, o Options, w io.Writer) error {
 		queue = append(queue, c.Parents...)
 	}
 
-	var b strings.Builder
-	b.WriteString("flowchart BT\n")
+	d := newDrawer()
+	hidden := false // something points at a commit that is not drawn
 	for _, id := range order {
-		c := commits[id]
-		fmt.Fprintf(&b, "    c%s[\"%s<br/>%s\"]\n", id, id[:8], label(firstLine(c.Message)))
-	}
-	for _, id := range order {
-		for _, p := range commits[id].Parents {
-			if _, shown := commits[p]; shown {
-				fmt.Fprintf(&b, "    c%s --> c%s\n", id, p)
-			}
-		}
-	}
-	if truncated {
-		b.WriteString("    %% older commits are not shown (raise -n)\n")
-	}
-	for i, t := range tips {
-		if _, shown := commits[t.id]; !shown {
-			continue
-		}
-		fmt.Fprintf(&b, "    br%d([\"%s\"]) --> c%s\n", i, label(t.name), t.id)
-	}
-	// HEAD points at a branch, not at a commit, so draw it that way.
-	headIdx := slices.IndexFunc(tips, func(t tip) bool { return t.name == head })
-	if headIdx >= 0 {
-		// Even when the branch's commit is older than the limit, HEAD still names the branch.
-		if _, shown := commits[tips[headIdx].id]; shown {
-			fmt.Fprintf(&b, "    HEAD{{\"HEAD\"}} --> br%d\n", headIdx)
-		} else {
-			fmt.Fprintf(&b, "    HEAD{{\"HEAD<br/>%s\"}}\n", label(head))
-		}
-	} else {
-		fmt.Fprintf(&b, "    HEAD{{\"HEAD<br/>%s, no commits yet\"}}\n", label(head))
-	}
-
-	if o.Objects {
-		if err := objects(repoDir, order, commits, &b); err != nil {
+		a, _ := d.name('c', id)
+		if err := d.node("%s[\"%s<br/>%s\"]", a, id[:8], label(firstLine(commits[id].Message))); err != nil {
 			return err
 		}
 	}
-	_, err = io.WriteString(w, b.String())
+	for _, id := range order {
+		a, _ := d.name('c', id)
+		for _, p := range commits[id].Parents {
+			if _, shown := commits[p]; shown {
+				pa, _ := d.name('c', p)
+				if err := d.edge("%s --> %s", a, pa); err != nil {
+					return err
+				}
+			} else {
+				hidden = true
+				if err := d.edge("%s --> MORE", a); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	for i, t := range tips {
+		target := "MORE"
+		if _, shown := commits[t.id]; shown {
+			target, _ = d.name('c', t.id)
+		} else {
+			hidden = true
+		}
+		if err := d.node("br%d([\"%s\"])", i, label(t.name)); err != nil {
+			return err
+		}
+		if err := d.edge("br%d --> %s", i, target); err != nil {
+			return err
+		}
+		if t.name == head {
+			if err := d.node("HEAD{{\"HEAD\"}}"); err != nil {
+				return err
+			}
+			if err := d.edge("HEAD --> br%d", i); err != nil {
+				return err
+			}
+		}
+	}
+	if !slices.ContainsFunc(tips, func(t tip) bool { return t.name == head }) {
+		// HEAD names a branch that has no commits yet: the place the next commit will go.
+		if err := d.node("HEAD{{\"HEAD<br/>%s, no commits yet\"}}", label(head)); err != nil {
+			return err
+		}
+	}
+	if hidden {
+		if err := d.node("MORE([\"older commits not shown\"])"); err != nil {
+			return err
+		}
+	}
+
+	if o.Objects {
+		if err := objects(repoDir, d, order, commits); err != nil {
+			return err
+		}
+	}
+	_, err = io.WriteString(w, d.b.String())
 	return err
 }
 
 // objects adds the tree and blob nodes behind every drawn commit, and the index.
-func objects(repoDir string, order []string, commits map[string]commit.Commit, b *strings.Builder) error {
-	nodes := 0
-	seen := map[string]bool{}
-	var walk func(id string) error
-	walk = func(id string) error {
-		if seen[id] {
-			return nil
+func objects(repoDir string, d *drawer, order []string, commits map[string]commit.Commit) error {
+	blob := func(id string) (string, error) {
+		a, isNew := d.name('b', id)
+		if isNew {
+			return a, d.node("%s[/\"blob %s\"/]", a, id[:8])
 		}
-		seen[id] = true
-		if nodes++; nodes > maxNodes {
-			return ErrTooBig
+		return a, nil
+	}
+	var walk func(id string) (string, error)
+	walk = func(id string) (string, error) {
+		a, isNew := d.name('t', id)
+		if !isNew {
+			return a, nil
 		}
-		fmt.Fprintf(b, "    t%s{{\"tree %s\"}}\n", id, id[:8])
+		if err := d.node("%s{{\"tree %s\"}}", a, id[:8]); err != nil {
+			return "", err
+		}
 		entries, err := tree.Read(repoDir, id)
 		if err != nil {
-			return fmt.Errorf("tree %s: %w", id, err)
+			return "", err
 		}
 		for _, e := range entries {
+			var child string
 			if e.Mode == tree.ModeDir {
-				if err := walk(e.ID); err != nil {
-					return err
-				}
-				fmt.Fprintf(b, "    t%s -->|\"%s\"| t%s\n", id, label(e.Name), e.ID)
-				continue
+				child, err = walk(e.ID)
+			} else {
+				child, err = blob(e.ID)
 			}
-			if !seen["b"+e.ID] {
-				seen["b"+e.ID] = true
-				if nodes++; nodes > maxNodes {
-					return ErrTooBig
-				}
-				fmt.Fprintf(b, "    b%s[/\"blob %s\"/]\n", e.ID, e.ID[:8])
+			if err != nil {
+				return "", err
 			}
-			fmt.Fprintf(b, "    t%s -->|\"%s\"| b%s\n", id, label(e.Name), e.ID)
+			if err := d.edge("%s -->|\"%s\"| %s", a, label(e.Name), child); err != nil {
+				return "", err
+			}
 		}
-		return nil
+		return a, nil
 	}
 	for _, id := range order {
-		t := commits[id].Tree
-		if err := walk(t); err != nil {
+		t, err := walk(commits[id].Tree)
+		if err != nil {
 			return err
 		}
-		fmt.Fprintf(b, "    c%s --> t%s\n", id, t)
+		ca, _ := d.name('c', id)
+		if err := d.edge("%s --> %s", ca, t); err != nil {
+			return err
+		}
 	}
 	ix, err := index.Read(repoDir)
 	if err != nil {
-		return err
+		return fmt.Errorf("index: %w", err)
 	}
 	if len(ix.Entries()) == 0 {
 		return nil
 	}
-	b.WriteString("    IDX[(\"index\")]\n")
+	if err := d.node("IDX[(\"index\")]"); err != nil {
+		return err
+	}
 	for _, e := range ix.Entries() {
-		if !seen["b"+e.ID] {
-			seen["b"+e.ID] = true
-			if nodes++; nodes > maxNodes {
-				return ErrTooBig
-			}
-			fmt.Fprintf(b, "    b%s[/\"blob %s\"/]\n", e.ID, e.ID[:8])
+		b, err := blob(e.ID)
+		if err != nil {
+			return err
 		}
-		if nodes++; nodes > maxNodes {
-			return ErrTooBig
+		if err := d.edge("IDX -->|\"%s\"| %s", label(e.Path), b); err != nil {
+			return err
 		}
-		fmt.Fprintf(b, "    IDX -->|\"%s\"| b%s\n", label(e.Path), e.ID)
 	}
 	return nil
 }
@@ -214,9 +282,10 @@ func firstLine(s string) string {
 
 // label turns repository text into something safe inside a quoted Mermaid label: letters,
 // digits, spaces and a few plain punctuation marks pass through; every other character
-// (quotes, angle brackets, "#", "|", backticks, brackets...) becomes a numeric entity, which
-// Mermaid shows as that character without treating it as syntax; control and formatting
-// characters become "?". Long text is cut with "...".
+// (quotes, brackets, "<", ">", "#", "|", ":", ";", backticks...) becomes a numeric entity,
+// which Mermaid shows as that character without treating it as syntax; control and
+// formatting characters and invalid UTF-8 become "?". Long text is cut with "...".
+// The colon is escaped because Mermaid pre-processes lines that look like "style x: ... #...;".
 func label(s string) string {
 	var b strings.Builder
 	n := 0
@@ -230,7 +299,7 @@ func label(s string) string {
 		case r == unicode.ReplacementChar || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) ||
 			unicode.Is(unicode.Zl, r) || unicode.Is(unicode.Zp, r):
 			b.WriteByte('?')
-		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || strings.ContainsRune(".,_-/:+=@!?'()", r):
+		case unicode.IsLetter(r) || unicode.IsDigit(r) || r == ' ' || strings.ContainsRune(".,_-/+=@!?'()", r):
 			b.WriteRune(r)
 		default:
 			fmt.Fprintf(&b, "#%d;", r)

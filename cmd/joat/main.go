@@ -807,6 +807,9 @@ func vizCmd(args []string, stdout io.Writer) error {
 			if err != nil || n < 1 || strings.Trim(args[i], "0123456789") != "" {
 				return usageError(usage)
 			}
+			if n > viz.MaxCommits {
+				return fmt.Errorf("-n is at most %d", viz.MaxCommits)
+			}
 			o.Commits = n
 		default:
 			return usageError(usage)
