@@ -2,6 +2,7 @@
 package main
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -26,6 +27,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/store"
 	"github.com/priyanshupathak32/joat/internal/textsafe"
 	"github.com/priyanshupathak32/joat/internal/tree"
+	"github.com/priyanshupathak32/joat/internal/viz"
 )
 
 const usage = `usage:
@@ -40,6 +42,7 @@ const usage = `usage:
   joat branch [name]             list branches (* marks the current one), or create name at the current commit
   joat diff [--staged]           show line changes: working folder vs staged, or with --staged, staged vs last commit
   joat fsck                      check that the repository is consistent (objects, branches, HEAD, index)
+  joat viz [--objects] [-n N]    print the commit graph (and with --objects trees, blobs, index) as a Mermaid diagram
   joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
 
@@ -85,6 +88,8 @@ func run(args []string, stdout io.Writer) error {
 		return diffCmd(args[1:], stdout)
 	case "fsck":
 		return fsckCmd(args[1:], stdout)
+	case "viz":
+		return vizCmd(args[1:], stdout)
 	case "cat-file":
 		return catFile(args[1:], stdout)
 	default:
@@ -780,6 +785,46 @@ func workingFile(p string) func() (string, bool, error) {
 		}
 		return string(b), true, nil
 	}
+}
+
+// vizCmd implements "joat viz [--objects] [-n N]" (ADR 0020). The whole diagram is built in
+// memory first, so an error never leaves half a diagram on stdout.
+func vizCmd(args []string, stdout io.Writer) error {
+	var o viz.Options
+	for i := 0; i < len(args); i++ {
+		switch args[i] {
+		case "--objects":
+			if o.Objects {
+				return usageError(usage)
+			}
+			o.Objects = true
+		case "-n":
+			if i+1 >= len(args) || o.Commits != 0 {
+				return usageError(usage)
+			}
+			i++
+			n, err := strconv.Atoi(args[i])
+			if err != nil || n < 1 || strings.Trim(args[i], "0123456789") != "" {
+				return usageError(usage)
+			}
+			if n > viz.MaxCommits {
+				return fmt.Errorf("-n is at most %d", viz.MaxCommits)
+			}
+			o.Commits = n
+		default:
+			return usageError(usage)
+		}
+	}
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	var b bytes.Buffer
+	if err := viz.Graph(root, o, &b); err != nil {
+		return err
+	}
+	_, err = stdout.Write(b.Bytes())
+	return logResult(err)
 }
 
 // fsckCmd implements "joat fsck" (ADR 0019). It prints every problem, then fails if there was one.
