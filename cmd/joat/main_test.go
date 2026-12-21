@@ -1295,3 +1295,119 @@ func TestCheckoutCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestDiffCommand(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	if err := run([]string{"diff"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("outside a repository: err = %v", err)
+	}
+	runOK(t, "init")
+	write := func(name, content string) {
+		t.Helper()
+		if err := os.WriteFile(name, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runOK(t, "add", "hello.txt")
+	// No commits yet: --staged shows the file as new.
+	want := "diff --joat a/hello.txt b/hello.txt\n--- /dev/null\n+++ b/hello.txt\n@@ -0,0 +1,1 @@\n+hello\n\\ No newline at end of file\n"
+	if got := runOK(t, "diff", "--staged"); got != want {
+		t.Errorf("staged, no commits:\n%s\nwant:\n%s", got, want)
+	}
+	if got := runOK(t, "diff"); got != "" {
+		t.Errorf("clean working folder printed %q", got)
+	}
+	runOK(t, "commit", "-m", "first")
+	if got := runOK(t, "diff", "--staged"); got != "" {
+		t.Errorf("after commit, --staged printed %q", got)
+	}
+
+	// Unstaged edit and an untracked file (not shown).
+	write("hello.txt", "hello\nworld\n")
+	write("untracked.txt", "x\n")
+	got := runOK(t, "diff")
+	want = "diff --joat a/hello.txt b/hello.txt\n--- a/hello.txt\n+++ b/hello.txt\n@@ -1,1 +1,2 @@\n-hello\n\\ No newline at end of file\n+hello\n+world\n"
+	if got != want {
+		t.Errorf("unstaged edit:\n%s\nwant:\n%s", got, want)
+	}
+	if got := runOK(t, "diff", "--staged"); got != "" {
+		t.Errorf("--staged shows unstaged work: %q", got)
+	}
+
+	// Stage it: the diff moves from plain to --staged.
+	runOK(t, "add", "hello.txt")
+	if got := runOK(t, "diff"); got != "" {
+		t.Errorf("after add, diff printed %q", got)
+	}
+	if got := runOK(t, "diff", "--staged"); got != want {
+		t.Errorf("--staged:\n%s\nwant:\n%s", got, want)
+	}
+
+	// Unstaged deletion.
+	os.Remove("hello.txt")
+	got = runOK(t, "diff")
+	if !strings.Contains(got, "+++ /dev/null\n@@ -1,2 +0,0 @@\n-hello\n-world\n") {
+		t.Errorf("deletion:\n%s", got)
+	}
+}
+
+func TestDiffStagedRemovedFile(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	ix, err := index.Read(repo.DirName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix.Remove("hello.txt")
+	if err := ix.Write(repo.DirName); err != nil {
+		t.Fatal(err)
+	}
+	got := runOK(t, "diff", "--staged")
+	if !strings.Contains(got, "--- a/hello.txt\n+++ /dev/null\n@@ -1,1 +0,0 @@\n-hello\n") {
+		t.Errorf("staged removal:\n%s", got)
+	}
+}
+
+func TestDiffIsTerminalSafeAndHandlesBinaryAndBadArguments(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	if err := os.WriteFile("hello.txt", []byte("evil \x1b[2J line\nsecond\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := runOK(t, "diff")
+	if strings.ContainsAny(got, "\x1b\r") {
+		t.Errorf("raw control character in output: %q", got)
+	}
+	if !strings.Contains(got, `\x1b`) {
+		t.Errorf("escape not shown quoted: %q", got)
+	}
+
+	if err := os.WriteFile("hello.txt", []byte("bin\x00ary"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := runOK(t, "diff"); !strings.Contains(got, "Binary files a/hello.txt and b/hello.txt differ\n") {
+		t.Errorf("binary:\n%s", got)
+	}
+
+	big := bytes.Repeat([]byte("line\n"), 300_000) // over 1 MiB
+	if err := os.WriteFile("hello.txt", big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := runOK(t, "diff"); !strings.Contains(got, "cannot show changes: too large to diff") {
+		t.Errorf("large file:\n%s", got)
+	}
+
+	for _, args := range [][]string{{"diff", "x"}, {"diff", "--staged", "x"}, {"diff", "--cached"}} {
+		var ue usageError
+		if err := run(args, &bytes.Buffer{}); !errors.As(err, &ue) {
+			t.Errorf("run(%q): err = %v, want usage error", args, err)
+		}
+	}
+}

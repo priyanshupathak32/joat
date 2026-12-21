@@ -16,6 +16,7 @@ import (
 
 	"github.com/priyanshupathak32/joat/internal/checkout"
 	"github.com/priyanshupathak32/joat/internal/commit"
+	"github.com/priyanshupathak32/joat/internal/diff"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
@@ -36,6 +37,7 @@ const usage = `usage:
   joat commit -m <message>       commit the staged files; author from JOAT_AUTHOR_NAME and JOAT_AUTHOR_EMAIL
   joat log [--oneline] [-n N]    show the history of the current branch, newest first
   joat branch [name]             list branches (* marks the current one), or create name at the current commit
+  joat diff [--staged]           show line changes: working folder vs staged, or with --staged, staged vs last commit
   joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
 
@@ -77,6 +79,8 @@ func run(args []string, stdout io.Writer) error {
 		return branchCmd(args[1:], stdout)
 	case "checkout":
 		return checkoutCmd(args[1:], stdout)
+	case "diff":
+		return diffCmd(args[1:], stdout)
 	case "cat-file":
 		return catFile(args[1:], stdout)
 	default:
@@ -547,4 +551,152 @@ func checkoutCmd(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "Switched to branch '%s'\n", display(res.Branch))
 	return nil
+}
+
+// maxDiffBytes is the largest file diff will read on either side (ADR 0018).
+const maxDiffBytes = 1 << 20
+
+// diffCmd implements "joat diff [--staged]" (ADR 0018).
+func diffCmd(args []string, stdout io.Writer) error {
+	staged := false
+	switch {
+	case len(args) == 0:
+	case len(args) == 1 && args[0] == "--staged":
+		staged = true
+	default:
+		return usageError(usage)
+	}
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	st, err := status.Compute(".")
+	if err != nil {
+		return err
+	}
+	ix, err := index.Read(root)
+	if err != nil {
+		return err
+	}
+	blob := func(id string) (string, error) {
+		b, err := store.ReadBlob(root, id)
+		if err != nil {
+			return "", err
+		}
+		if len(b) > maxDiffBytes {
+			return "", diff.ErrTooLarge
+		}
+		return string(b), nil
+	}
+	// Each side is (text, present). A side that is absent is shown as /dev/null.
+	type side func() (string, bool, error)
+	fromBlob := func(id string) side {
+		return func() (string, bool, error) { s, err := blob(id); return s, true, err }
+	}
+	absent := func() (string, bool, error) { return "", false, nil }
+	var committed map[string]string
+	if staged && st.HasCommits {
+		tip, err := commit.ReadTip(root)
+		if err != nil {
+			return err
+		}
+		if committed, err = tree.Flatten(root, tip.Tree); err != nil {
+			return err
+		}
+	}
+
+	type pair struct {
+		path     string
+		old, new side
+	}
+	var pairs []pair
+	if staged {
+		for _, p := range st.Added {
+			e, _ := ix.Get(p)
+			pairs = append(pairs, pair{p, absent, fromBlob(e.ID)})
+		}
+		for _, p := range st.Changed {
+			e, _ := ix.Get(p)
+			pairs = append(pairs, pair{p, fromBlob(committed[p]), fromBlob(e.ID)})
+		}
+		for _, p := range st.Removed {
+			pairs = append(pairs, pair{p, fromBlob(committed[p]), absent})
+		}
+	} else {
+		paths := append(slices.Clone(st.Modified), st.Deleted...)
+		slices.Sort(paths)
+		for _, p := range paths {
+			e, _ := ix.Get(p)
+			pairs = append(pairs, pair{p, fromBlob(e.ID), workingFile(p)})
+		}
+	}
+	slices.SortStableFunc(pairs, func(a, b pair) int { return strings.Compare(a.path, b.path) })
+
+	w := &stickyWriter{w: stdout}
+	for _, pr := range pairs {
+		out, err := pairDiff(pr.path, pr.old, pr.new)
+		if err == nil && out == "" {
+			continue
+		}
+		fmt.Fprintln(w, displayLine("diff --joat a/"+pr.path+" b/"+pr.path))
+		if err != nil {
+			// One unreadable or oversized file does not hide the others.
+			fmt.Fprintln(w, display("cannot show changes: "+sanitize(err.Error())))
+			continue
+		}
+		for _, line := range strings.SplitAfter(out, "\n") {
+			if line != "" {
+				fmt.Fprintln(w, displayLine(strings.TrimSuffix(line, "\n")))
+			}
+		}
+	}
+	return logResult(w.err)
+}
+
+// pairDiff reads both sides of one path and returns its unified diff ("" if equal).
+func pairDiff(path string, oldSide, newSide func() (string, bool, error)) (string, error) {
+	oldText, oldOK, err := oldSide()
+	if err != nil {
+		return "", err
+	}
+	newText, newOK, err := newSide()
+	if err != nil {
+		return "", err
+	}
+	oldName, newName := "a/"+path, "b/"+path
+	if !oldOK {
+		oldName = "/dev/null"
+	}
+	if !newOK {
+		newName = "/dev/null"
+	}
+	return diff.Unified(oldName, newName, oldText, newText)
+}
+
+// workingFile returns the current content of a working path: absent if it is gone, an
+// error if it is not a plain file or is too large.
+func workingFile(p string) func() (string, bool, error) {
+	return func() (string, bool, error) {
+		fi, err := os.Lstat(p)
+		if errors.Is(err, os.ErrNotExist) {
+			return "", false, nil
+		}
+		if err != nil {
+			return "", false, err
+		}
+		if !fi.Mode().IsRegular() {
+			return "", false, errors.New("not a regular file")
+		}
+		if fi.Size() > maxDiffBytes {
+			return "", false, diff.ErrTooLarge
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return "", false, err
+		}
+		if len(b) > maxDiffBytes {
+			return "", false, diff.ErrTooLarge
+		}
+		return string(b), true, nil
+	}
 }
