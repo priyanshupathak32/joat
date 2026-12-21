@@ -1266,9 +1266,23 @@ func TestCheckoutCommand(t *testing.T) {
 	if got := runOK(t, "branch"); got != "* dev\n  main\n" {
 		t.Errorf("branch list = %q", got)
 	}
-	if got := runOK(t, "log", "--oneline"); !strings.Contains(got, "first") {
+	// Commit on dev, so log can tell the branches apart.
+	if err := os.WriteFile("hello.txt", []byte("on dev"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "second on dev")
+	if got := runOK(t, "log", "--oneline"); !strings.Contains(got, "second on dev") {
 		t.Errorf("log on dev = %q", got)
 	}
+	runOK(t, "checkout", "main")
+	if got := runOK(t, "log", "--oneline"); strings.Contains(got, "second on dev") || !strings.Contains(got, "first") {
+		t.Errorf("log on main = %q", got)
+	}
+	if b, _ := os.ReadFile("hello.txt"); string(b) != "hello" {
+		t.Errorf("hello.txt on main = %q", b)
+	}
+	runOK(t, "checkout", "dev")
 	if err := os.WriteFile("hello.txt", []byte("changed"), 0o644); err != nil {
 		t.Fatal(err)
 	}

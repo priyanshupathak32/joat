@@ -58,6 +58,10 @@ func Switch(project, branch string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	if strings.EqualFold(cur, branch) && cur != branch {
+		// A case-insensitive file system would find the branch file under either spelling.
+		return res, fmt.Errorf("%w: %s (the current branch is spelled %s)", ErrNoSuchBranch, textsafe.Quote(branch), textsafe.Quote(cur))
+	}
 	if cur == branch { // also true on a fresh repository, where main has no file yet
 		res.Already = true
 		return res, nil
