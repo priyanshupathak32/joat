@@ -313,6 +313,9 @@ func TestCorruptTargetBlobIsFoundBeforeAnyChange(t *testing.T) {
 	dir := twoBranches(t)
 	id := blobID(t, dir, "dev", "new/deep/c.txt")
 	path := filepath.Join(rd(dir), "objects", id[:2], id[2:])
+	if err := os.Chmod(path, 0o644); err != nil { // objects are stored read-only
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(path, []byte("not a valid object"), 0o644); err != nil {
 		t.Fatal(err)
 	}
