@@ -29,7 +29,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-G2 | Study guide for sprint 2 (ADR 0010): full, short PDF, demo output | M | Written (`notes/study-guides/sprint-2.md`, `sprint-2-short.pdf`); awaiting learner read |
 | M001-H1 | Hardening leftovers: name rules (Windows reserved names, Unicode forms, case-only duplicates), `fsck` (leaf blobs, child kinds, orphans), `Walk` context | M | Todo (ADR 0011, 0013, 0015 known gaps) |
 | M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
-| M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Planned (sprint 2) |
+| M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Built (ADR 0021); PR pending; critic pending; learner defend pending |
 | M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff); write its ADR and acceptance criteria | S | After M001 |
 | M003 | Hub: HTTP hosting, push/pull, tokens, Postgres metadata, rate limiting and ref cache (ADR 0012) | L | Icebox, after M001/M002 |
 | M004 | Code review: pull requests, reviews, required checks, branch protection, CODEOWNERS (ADR 0012) | L | Icebox |

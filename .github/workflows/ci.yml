@@ -45,3 +45,21 @@ jobs:
           go test -race -count=1 -v ./... 2>&1 | tee test.log
           echo "== skipped tests on this OS"
           grep -E -- '--- SKIP' test.log || echo "(none)"
+
+  rust:
+    # Every crate under rust/ (ADR 0009, ADR 0021): format, lint (warnings are errors), build, test.
+    # Linux only for now: the crate has no OS-specific code. Add the matrix when a component has.
+    name: rust (ubuntu-latest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the stable toolchain with rustfmt and clippy
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+      - name: fmt, clippy, build, test
+        run: |
+          set -e
+          for manifest in $(find rust -name Cargo.toml); do
+            dir=$(dirname "$manifest")
+            echo "== $dir"
+            (cd "$dir" && cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo build --locked && cargo test --locked)
+          done

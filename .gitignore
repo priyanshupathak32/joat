@@ -30,3 +30,6 @@ Thumbs.db
 
 # Private working notes: learning notes and sprint logs (ADR 0007). Back these up yourself.
 notes/
+
+# Rust build output
+/rust/**/target/
