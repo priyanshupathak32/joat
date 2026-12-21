@@ -6,7 +6,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 |----|-------|------|--------|
 | M001-0 | Setup: install Go, `go mod init`, `git init`, first commit with `.gitignore` | S | Done (sprint 1) |
 | M001-L1 | Learn Git objects: blob, tree, commit, refs (hands-on in `git-lab`) | M | In progress (sprint 1) |
-| M001-L2 | Learn Go basics: Tour of Go Basics and Flow control, then first tested function (`hexid.Short`) | M | Planned (sprint 1) |
+| M001-L2 | Learn Go basics: Tour of Go Basics and Flow control, then first tested function (`hexid.Short`; `log --oneline` has a stand-in `shortID` to swap) | M | Planned; learner writes it (hints only) |
 | M001-A | As a dev I can run `joat init` to create a repository directory | M | Merged (PR #2); awaiting learner defend (note 03) |
 | M001-B | Content-addressed object store (SHA-256 blobs) | M | Merged (PR #1); awaiting learner defend (note 02) |
 | M001-C1 | Index package: read, write and update the staging file | M | Merged (PR #4); awaiting learner defend |
@@ -18,10 +18,12 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-D1 | Tree objects, `tree.Build`, `joat write-tree`, `cat-file` lists trees (ADR 0013) | M | Done (merged #11); learner defend pending |
 | M001-D2 | Commit objects, HEAD and branch file with a lock-protected update, `joat commit -m`, `cat-file` for commits (ADR 0014) | M | Done (merged #12); learner defend pending |
 | M001-D3 | `status` compares the index with the HEAD tree (flatten a tree to path -> blob); amend ADR 0011 | M | Done (merged #13); learner defend pending |
-| M001-E | History (`joat log [--oneline] [-n N]`, `commit.Walk`) (ADR 0015) | M | Built on branch `story/M001-E-log` (ADR 0015 accepted); eval green; 2 critic rounds done, clean; awaiting learner defend |
+| M001-E | History (`joat log [--oneline] [-n N]`, `commit.Walk`) (ADR 0015) | M | Done (merged #16, ADR 0015); learner defend pending |
 | M001-V1 | Mermaid architecture diagrams in `docs/architecture.md`, linked from the README | S | Done (merged #10); check rendering on GitHub |
-| M001-V2 | `joat viz`: print the object graph and index as Mermaid (later also DOT), a learning and debugging aid, not the product UI | M | Todo, after M001-D (needs commits and trees to be worth drawing) |
+| M001-V2 | `joat viz`: print the object graph and index as Mermaid (later also DOT), a learning and debugging aid, not the product UI | M | Todo; unblocked (commits, trees and `commit.Walk` exist) |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
+| M001-G2 | Study guide for sprint 2 (ADR 0010): full, short PDF, demo output | M | Written (`notes/study-guides/sprint-2.md`, `sprint-2-short.pdf`); awaiting learner read |
+| M001-H1 | Hardening leftovers: name rules (Windows reserved names, Unicode forms, case-only duplicates), `fsck` (leaf blobs, child kinds, orphans), `Walk` context | M | Todo (ADR 0011, 0013, 0015 known gaps) |
 | M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
 | M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Planned (sprint 2) |
 | M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff); write its ADR and acceptance criteria | S | After M001 |

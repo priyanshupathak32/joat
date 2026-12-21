@@ -3,15 +3,14 @@
 Single source of truth for "where are we". A new session reads this first. Update it at the end of every session. Private sprint logs and learning notes live in `notes/` (git-ignored, ADR 0007).
 
 ## Now
-- **Sprint:** 1 (2026-12-14 to 2026-12-20), sprint file `notes/sprints/sprint-1.md`
-- **Story:** none in progress; Sprint 1 build work is complete. Last: M001-F1/F2 `add` hardening (PR #8, **merged**, `bddd8b4`): `add` stages the on-disk spelling of a path (case, Unicode form, 8.3 names), supports a symlinked project folder, shares `repo.ResolveRoot` with `status`, new `textsafe` package. Critic r1 3 major, r2 1 major, r3 none; CI green on Ubuntu, Windows and macOS (run 50000385610) and eval green on `a7c273d`. Merged and awaiting learner defend: M001-B (object store), M001-A (`init`), M001-C1 (index), M001-C2 (`add`, PR #5), M001-C3 (`ls-files`/`status`, PR #6). Learning stories M001-L1 (Git objects) and M001-L2 (Go basics, `hexid.Short`) still open on the learner's side.
-- **Last verified checkpoint:** `bddd8b4` (main; code identical to `a7c273d`, eval re-run green 2026-12-17): `scripts/eval.ps1` green (gofmt, vet, build, `go test -race` in Docker; packages cmd/joat, index, repo, stage, status, store, textsafe) and the CI matrix green natively on Linux, Windows and macOS. CLI works: `init`, `add`, `ls-files [-s]`, `status`, `hash-object [-w]`, `cat-file` (a captured session is in the study guide).
-- **Study guide:** `notes/study-guides/sprint-1.md` written (ADR 0010, story M001-G1); the learner has **not read it yet** (sprint review pending).
-- **Visualization:** none in the product yet (web UI is M006). Mermaid diagrams written in `docs/architecture.md` (M001-V1, branch `docs/visual-architecture`, stacked on the ADR 0012 branch, docs only, not rendered locally, check on GitHub). `joat viz` planned as M001-V2 after M001-D. Draft Sprint 1 review and draft Sprint 2 plan (`notes/sprints/sprint-2.md`, goal: first commit) written; learner has not approved.
-- **Merged 2026-12-18:** PRs #9 (ADR 0012), #10 (diagrams), #11 (D1 trees), #12 (D2 commits), #13 (D3 status) are on `main` at `78eef87` (merge commits). Eval green on `main` (Docker, 10 packages, `-race`) and CI green on the three `main` push runs. The macOS job on #12 never got a runner (infra); #13 (contains D2) passed macOS. D1, D2, D3 built with ADRs 0013, 0014 and the 0011 amendment; the learner has not yet defended them.
-- **M001-E (`joat log`) built** on `story/M001-E-log` (stacked on `docs/progress-after-d3-merge` and `docs/ADR-0015-log`; not pushed): ADR 0015 accepted, `commit.Walk`, `Commit.When`, `joat log [--oneline] [-n N]`. Eval green; critic 2 rounds done (r1 1 major, r2 none), fixes in.
-- **Next stories (after E):**  (`log`), then Sprint 2 review; Sprint 3 starts the Rust hello crate.
-- **Next action:** Learner merges PR #9 (ADR 0012 roadmap), reads the Sprint 1 study guide (full or sprint-1-short.pdf) and does its self-check; then Sprint 1 review, retro and Sprint 2 planning (M001-D trees and commits, split first; M001-L2 hexid; Rust track M002-R1..R3). Learner decides: Rust timing (Sprint 2 all Go with Rust reading, or hello crate in week 1) and weekly hours. Learner backs up notes/.
+- **Sprint:** 2 (2026-12-18 to 2026-12-24), sprint file `notes/sprints/sprint-2.md`. All four build stories are merged; the sprint review and retro are not held yet (they need the learner).
+- **Story:** none in progress. Done this sprint: M001-V1 diagrams, ADR 0012 roadmap, M001-D1 trees (ADR 0013), M001-D2 commits (ADR 0014), M001-D3 `status` vs last commit (ADR 0011 amendment), M001-E `joat log` (ADR 0015). PRs #9-#16 are all merged.
+- **Last verified checkpoint:** `main` at `50ce9ce` (merge of PR #16): `scripts/eval.ps1` green on it 2026-12-18 (gofmt, vet, build, `go test -race` in Docker, 10 packages, 201 test functions). CI was green on PRs #14-#16 (Linux, Windows, macOS); the push runs on `main` for `50ce9ce` were still queued when last checked (macOS runner capacity).
+- **Study guides:** `notes/study-guides/sprint-1.md` (+ short PDF) and `sprint-2.md` (+ `sprint-2-short.pdf`, demo script and captured output) are written (ADR 0010). The learner has **not read either**; the short PDF layout was not seen rendered.
+- **What works:** `init`, `add`, `ls-files [-s]`, `status` (To be committed / Not staged / Untracked, branch header), `write-tree`, `commit -m`, `log [--oneline] [-n N]`, `hash-object [-w]`, `cat-file` (blob, tree, commit). Single branch `main` only; no checkout, diff, merge, rm.
+- **Visualization:** Mermaid diagrams in `docs/architecture.md` (merged; rendering on GitHub **not confirmed** by the learner). `joat viz` (M001-V2) is the next visual step; web UI is M006.
+- **Next stories:** Sprint 3 planning with the learner. Candidates: branches and `checkout`, `diff`, merge (brings multiple parents and the full-ancestor `log`), `joat viz`, the Rust hello crate with CI (before M002 packfiles), hardening (name rules, `fsck`).
+- **Next action (same in the sprint file and the master plan):** the learner reads `sprint-2.md` (or `sprint-2-short.pdf`) and the Sprint 1 guide and answers section 14 in their own words; then the defend step for the seven merged stories (suggest D1, D2, D3, E first); then writes `hexid.Short` (M001-L2, hints only); then the Sprint 1 and Sprint 2 reviews and retros and Sprint 3 planning. The learner also checks the Mermaid diagrams on GitHub and backs up `notes/`.
 
 ## Done (verified only)
 - Repo, public GitHub repo, MIT license, README, CI, critic/fix/eval harness, Docker-on-demand eval.
@@ -19,10 +18,10 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - M001-C2 `joat add` (PR #5): merged with eval green and critic r2 free of blockers/majors.
 - M001-C3 `ls-files` and `status` (PR #6) and M001-X1 CI matrix on three OSes (PR #7): merged, green.
 - M001-F1/F2 `add` hardening: built, eval and three-OS CI green on `a7c273d`, critic r3 free of blockers/majors (PR #8, merged).
-- M001-G1 Sprint 1 study guide: written (not yet read by the learner).
-- ADRs 0001-0012 (0012 platform roadmap and depth bar, 0005 blob format, 0006 index format, 0007 private notes, 0008 `add` rules (amended), 0009 Rust where optimal, 0010 sprint study guide, 0011 status rules).
-- ADR 0012 (platform roadmap M001-M009, build vs integrate, depth bar, 1.5-2 year horizon, no timeline pressure): written, PR #9 open awaiting learner merge. Planning only; nothing beyond M001 is built.
-- Not verified: anything the learner can "defend". No learning topic is marked verified. Run natively in CI (Windows and macOS): the whole suite, real junctions, case and Unicode spellings, 8.3 short names. Still only reasoned: FAT/exFAT/network volumes, a FIFO swapped in before open, concurrent `add`s, huge files.
+- M001-G1/G2 study guides for Sprints 1 and 2: written (not yet read by the learner).
+- ADRs 0001-0015 (0012 platform roadmap and depth bar, 0013 tree format, 0014 commit objects/refs/HEAD, 0015 `joat log`; 0011 amended for `status` vs the last commit).
+- M001-V1 diagrams (PR #10), M001-D1 trees (PR #11), M001-D2 commits (PR #12), M001-D3 status vs last commit (PR #13), M001-E log (PR #16; ADR PR #15, progress PR #14): all merged; eval and three-OS CI green; critic rounds D1 3, D2 4, D3 2, E 2, last round of each free of blocker/major.
+- Not verified: anything the learner can "defend" (none of the seven merged stories, including D1, D2, D3 and E). No learning topic is marked verified. Run natively in CI (Windows and macOS): the whole suite, real junctions, case and Unicode spellings, 8.3 short names. Still only reasoned: FAT/exFAT/network volumes, a FIFO swapped in before open, concurrent `add`s, huge files.
 
 ## Blockers
 - None. Native `go test` is blocked by Windows Application Control (no bypass attempted); eval runs tests in a `golang:1.27` Docker container (ADR 0004).
@@ -37,12 +36,11 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - ARCH-1 (microservice boundaries, icebox): decide only after the local VCS works (modular monolith first).
 
 ## Session log (newest first, 5 lines max each)
-### 2026-12-18 (session 5, later)
-- Built M001-D2 (ADR 0014 accepted): commit objects, lock-protected branch update, `joat commit`. Three critic rounds found two majors in message normalisation (not idempotent, then quadratic); lessons: validate with an exhaustive property test, and bound work on untrusted input before normalising it.
 ### 2026-12-18 (session 5)
-- Built M001-D1 (ADR 0013 accepted, trees, `write-tree`): 3 critic rounds, eval green. Two bugs worth remembering: printf `\0` followed by digits is an octal escape (wrong test vectors; use `\x00`), and a 255-byte name cap would have rejected legal NTFS names.
-- Learner asked how to get visualization. Agreed: diagrams now, `joat viz` after commits exist, web UI stays M006.
-- Wrote `docs/architecture.md` (7 Mermaid diagrams, built vs planned labelled), README link, backlog M001-V1/V2. Drafted Sprint 1 review and Sprint 2 plan (private). Docs only, eval not run.
+- Answered "no visualization": diagrams now (`docs/architecture.md`), `joat viz` later. Roadmap ADR 0012. Built and merged D1 trees (ADR 0013), D2 commits with locked branch update (ADR 0014), D3 `status` vs last commit (ADR 0011 amendment), E `log` (ADR 0015); PRs #9-#16 merged by the learner via pinned merge blocks.
+- Critic rounds: D1 3, D2 4 (a fourth approved by the learner), D3 2, E 2. Notable: my D2 normalisation fix was itself quadratic; D3 memory cap counted entries not bytes; E broken-pipe test must use a real OS pipe. CI found two Windows-only test problems (folder mtimes, escape char in a file name); macOS jobs twice cancelled for lack of a runner.
+- Wrote the Sprint 2 study guide (full, short PDF, demo output). Learner decisions: weekly hours not a constraint, Rust timing is the tutor's call (hello crate in Sprint 3).
+- Eval green on `main` `50ce9ce`. Nothing defended by the learner yet.
 ### 2026-12-17 (session 4, later)
 - PR #8 merged. Made a 5-page short study guide PDF (`notes/study-guides/sprint-1-short.pdf`). Learner and Claude shaped the long-term plan: ADR 0012 (PR #9) with phases M001-M009 (pull requests, CI, UI, security gates, observability, artifacts/deploy), build-vs-integrate rule, Redis/Valkey placement, depth bar. Horizon 1.5-2 years, no timeline pressure, resume only when finished.
 - Eval green on `bddd8b4`. Decisions open: Rust timing, weekly hours.
