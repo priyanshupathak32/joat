@@ -275,3 +275,36 @@ func ReadObject(repo, kind, id string) ([]byte, error) {
 	}
 	return content, nil
 }
+
+// List returns the IDs of every stored object in sorted order, and the paths (relative to
+// the objects folder, with slashes) of everything else found there: leftover temp files, files
+// with a wrong name, folders where a file belongs. It reads names only, not contents; use
+// ReadObject to verify an object. A missing objects folder is an empty store.
+func List(repo string) (ids, strays []string, err error) {
+	top, err := os.ReadDir(filepath.Join(repo, "objects"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, d := range top { // ReadDir sorts by name, so the result is sorted
+		if !d.IsDir() || len(d.Name()) != 2 || !ValidID(d.Name()+strings.Repeat("0", idLen-2)) {
+			strays = append(strays, d.Name())
+			continue
+		}
+		inner, err := os.ReadDir(filepath.Join(repo, "objects", d.Name()))
+		if err != nil {
+			return nil, nil, err
+		}
+		for _, f := range inner {
+			id := d.Name() + f.Name()
+			if f.Type().IsRegular() && ValidID(id) {
+				ids = append(ids, id)
+			} else {
+				strays = append(strays, d.Name()+"/"+f.Name())
+			}
+		}
+	}
+	return ids, strays, nil
+}

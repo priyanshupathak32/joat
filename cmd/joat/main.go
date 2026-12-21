@@ -17,6 +17,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/checkout"
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/diff"
+	"github.com/priyanshupathak32/joat/internal/fsck"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
@@ -38,6 +39,7 @@ const usage = `usage:
   joat log [--oneline] [-n N]    show the history of the current branch, newest first
   joat branch [name]             list branches (* marks the current one), or create name at the current commit
   joat diff [--staged]           show line changes: working folder vs staged, or with --staged, staged vs last commit
+  joat fsck                      check that the repository is consistent (objects, branches, HEAD, index)
   joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
 
@@ -81,6 +83,8 @@ func run(args []string, stdout io.Writer) error {
 		return checkoutCmd(args[1:], stdout)
 	case "diff":
 		return diffCmd(args[1:], stdout)
+	case "fsck":
+		return fsckCmd(args[1:], stdout)
 	case "cat-file":
 		return catFile(args[1:], stdout)
 	default:
@@ -776,4 +780,50 @@ func workingFile(p string) func() (string, bool, error) {
 		}
 		return string(b), true, nil
 	}
+}
+
+// fsckCmd implements "joat fsck" (ADR 0019). It prints every problem, then fails if there was one.
+func fsckCmd(args []string, stdout io.Writer) error {
+	if len(args) != 0 {
+		return usageError(usage)
+	}
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	rep, err := fsck.Check(root)
+	if err != nil {
+		return err
+	}
+	w := &stickyWriter{w: stdout}
+	fmt.Fprintf(w, "checked %d objects (%d blobs, %d trees, %d commits", rep.Objects(), rep.Blobs, rep.Trees, rep.Commits)
+	if rep.Damaged > 0 {
+		fmt.Fprintf(w, ", %d damaged", rep.Damaged)
+	}
+	fmt.Fprintln(w, ")")
+	for _, p := range rep.Problems {
+		fmt.Fprintln(w, "problem:", display(p))
+	}
+	for _, n := range rep.Notes {
+		fmt.Fprintln(w, "note:", display(n))
+	}
+	if rep.Unreachable > 0 {
+		fmt.Fprintf(w, "note: %d objects are not reachable from any branch or the index (normal after a refused or interrupted command)\n", rep.Unreachable)
+	}
+	if n := len(rep.Strays); n > 0 {
+		shown := rep.Strays[:min(n, 5)]
+		quoted := make([]string, len(shown))
+		for i, s := range shown {
+			quoted[i] = textsafe.Quote(s)
+		}
+		fmt.Fprintf(w, "note: %d unexpected files in objects/ (leftover temp files?): %s\n", n, strings.Join(quoted, ", "))
+	}
+	if len(rep.Problems) > 0 { // checked first: a closed pipe must not turn damage into success
+		return fmt.Errorf("%w: %d found", fsck.ErrInconsistent, len(rep.Problems))
+	}
+	if w.err != nil {
+		return logResult(w.err)
+	}
+	fmt.Fprintln(w, "no problems found")
+	return logResult(w.err)
 }
