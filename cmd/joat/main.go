@@ -16,6 +16,7 @@ import (
 
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/stage"
 	"github.com/priyanshupathak32/joat/internal/status"
@@ -33,6 +34,7 @@ const usage = `usage:
   joat write-tree                store the staged files as tree objects and print the root tree ID
   joat commit -m <message>       commit the staged files; author from JOAT_AUTHOR_NAME and JOAT_AUTHOR_EMAIL
   joat log [--oneline] [-n N]    show the history of the current branch, newest first
+  joat branch [name]             list branches (* marks the current one), or create name at the current commit
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
 
 func main() {
@@ -69,6 +71,8 @@ func run(args []string, stdout io.Writer) error {
 		return commitCmd(args[1:], stdout)
 	case "log":
 		return logCmd(args[1:], stdout)
+	case "branch":
+		return branchCmd(args[1:], stdout)
 	case "cat-file":
 		return catFile(args[1:], stdout)
 	default:
@@ -485,5 +489,41 @@ func writeTree(args []string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintln(stdout, id)
+	return nil
+}
+
+// branchCmd implements "joat branch [name]" (ADR 0016): with no argument it lists the
+// branches, with one it creates a branch at the current commit. HEAD never changes.
+func branchCmd(args []string, stdout io.Writer) error {
+	if len(args) > 1 {
+		return usageError(usage)
+	}
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	if len(args) == 1 {
+		id, err := refs.Create(root, args[0])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "created branch %s at %s\n", display(args[0]), shortID(id))
+		return nil
+	}
+	cur, err := refs.Head(root)
+	if err != nil {
+		return err
+	}
+	names, err := refs.List(root)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		mark := "  "
+		if n == cur {
+			mark = "* "
+		}
+		fmt.Fprintln(stdout, mark+display(n))
+	}
 	return nil
 }

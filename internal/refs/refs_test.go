@@ -247,3 +247,97 @@ func TestConcurrentUpdatesExactlyOneWins(t *testing.T) {
 		t.Errorf("branch = %s, want the winner's %s", id, ids[winner])
 	}
 }
+
+func TestListAndCreate(t *testing.T) {
+	r := newRepo(t)
+	if names, err := List(r); err != nil || len(names) != 0 {
+		t.Fatalf("fresh repository: List = %v, %v; want none", names, err)
+	}
+	if _, err := Create(r, "dev"); !errors.Is(err, ErrNoCommits) {
+		t.Fatalf("Create with no commits: err = %v, want ErrNoCommits", err)
+	}
+	write(t, filepath.Join(r, "refs", "heads", "main"), idA+"\n")
+	id, err := Create(r, "dev")
+	if err != nil || id != idA {
+		t.Fatalf("Create = %q, %v; want %s", id, err, idA)
+	}
+	if data, _ := os.ReadFile(filepath.Join(r, "refs", "heads", "dev")); string(data) != idA+"\n" {
+		t.Errorf("branch file = %q", data)
+	}
+	if head, _ := Head(r); head != "main" {
+		t.Errorf("Create moved HEAD to %q", head)
+	}
+	if _, err := Create(r, "dev"); !errors.Is(err, ErrExists) {
+		t.Errorf("second Create: err = %v, want ErrExists", err)
+	}
+	if _, err := Create(r, "main"); !errors.Is(err, ErrExists) {
+		t.Errorf("Create of the current branch: err = %v, want ErrExists", err)
+	}
+	for _, bad := range []string{"", "-x", "a/b", "x.lock", ".", ".."} {
+		if _, err := Create(r, bad); err == nil {
+			t.Errorf("Create(%q) succeeded", bad)
+		}
+	}
+	// Strays are skipped: lock file, folder, invalid name.
+	write(t, filepath.Join(r, "refs", "heads", "zed.lock"), idB+"\n")
+	if err := os.MkdirAll(filepath.Join(r, "refs", "heads", "folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(r, "refs", "heads", "-flag"), idB+"\n")
+	write(t, filepath.Join(r, "refs", "heads", "alpha"), idB+"\n")
+	names, err := List(r)
+	if err != nil || strings.Join(names, ",") != "alpha,dev,main" {
+		t.Errorf("List = %v, %v; want alpha,dev,main", names, err)
+	}
+}
+
+func TestListFailsOnACorruptBranch(t *testing.T) {
+	r := newRepo(t)
+	write(t, filepath.Join(r, "refs", "heads", "main"), idA+"\n")
+	write(t, filepath.Join(r, "refs", "heads", "broken"), "not an id\n")
+	if _, err := List(r); !errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "broken") {
+		t.Errorf("List: err = %v, want ErrCorrupt naming broken", err)
+	}
+}
+
+func TestCreateOnADetachedHeadIsRefused(t *testing.T) {
+	r := newRepo(t)
+	write(t, filepath.Join(r, "HEAD"), idA+"\n")
+	if _, err := Create(r, "dev"); err == nil || !strings.Contains(err.Error(), "detached") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestConcurrentCreateOfOneName(t *testing.T) {
+	r := newRepo(t)
+	write(t, filepath.Join(r, "refs", "heads", "main"), idA+"\n")
+	const n = 8
+	var wg sync.WaitGroup
+	results := make(chan error, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := Create(r, "race")
+			results <- err
+		}()
+	}
+	wg.Wait()
+	close(results)
+	wins := 0
+	for err := range results {
+		switch {
+		case err == nil:
+			wins++
+		case errors.Is(err, ErrExists), errors.Is(err, ErrLocked):
+		default:
+			t.Errorf("unexpected error: %v", err)
+		}
+	}
+	if wins != 1 {
+		t.Errorf("%d creators won, want exactly 1", wins)
+	}
+	if got, found, err := Branch(r, "race"); err != nil || !found || got != idA {
+		t.Errorf("Branch = %q, %v, %v", got, found, err)
+	}
+}
