@@ -20,6 +20,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-D3 | `status` compares the index with the HEAD tree (flatten a tree to path -> blob); amend ADR 0011 | M | Done (merged #13); learner defend pending |
 | M001-E | History (`joat log [--oneline] [-n N]`, `commit.Walk`) (ADR 0015) | M | Built on branch `story/M001-E-log` (ADR 0015 accepted); eval green; 2 critic rounds done, clean; awaiting learner defend |
 | M001-B1 | `joat branch [name]`: list and create branches (ADR 0016); `checkout` is B2 | S | Built on branch `story/M001-B1-branch`; eval green; critic r1 no blocker/major |
+| M001-B2 | `joat checkout <branch>`: switch HEAD, index and working files, refusing to lose work (ADR 0017) | M | Built on branch `story/M001-B2-checkout` (stacked on B1, PR #17); critic r1 had 1 blocker, 4 major, fixed; r2 pending |
 | M001-V1 | Mermaid architecture diagrams in `docs/architecture.md`, linked from the README | S | Done (merged #10); check rendering on GitHub |
 | M001-V2 | `joat viz`: print the object graph and index as Mermaid (later also DOT), a learning and debugging aid, not the product UI | M | Todo, after M001-D (needs commits and trees to be worth drawing) |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |

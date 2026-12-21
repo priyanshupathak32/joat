@@ -252,3 +252,29 @@ func Create(repoDir, name string) (string, error) {
 	}
 	return id, nil
 }
+
+// SetHead makes HEAD name the given branch. It writes a temp file and renames it over HEAD,
+// so a crash never leaves a half-written HEAD. It does not check that the branch exists.
+func SetHead(repoDir, name string) error {
+	if err := ValidBranch(name); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(repoDir, "HEAD-tmp-*")
+	if err != nil {
+		return fmt.Errorf("write HEAD: %w", err)
+	}
+	tmpName := tmp.Name()
+	_, werr := tmp.WriteString(headPrefix + name + "\n")
+	merr := tmp.Chmod(0o644)
+	serr := tmp.Sync()
+	cerr := tmp.Close()
+	if err := errors.Join(werr, merr, serr, cerr); err != nil {
+		os.Remove(tmpName)
+		return fmt.Errorf("write HEAD: %w", err)
+	}
+	if err := renameOver(tmpName, filepath.Join(repoDir, headFile)); err != nil {
+		os.Remove(tmpName)
+		return fmt.Errorf("write HEAD: %w", err)
+	}
+	return nil
+}

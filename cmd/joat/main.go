@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/priyanshupathak32/joat/internal/checkout"
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/refs"
@@ -35,6 +36,7 @@ const usage = `usage:
   joat commit -m <message>       commit the staged files; author from JOAT_AUTHOR_NAME and JOAT_AUTHOR_EMAIL
   joat log [--oneline] [-n N]    show the history of the current branch, newest first
   joat branch [name]             list branches (* marks the current one), or create name at the current commit
+  joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
 
 func main() {
@@ -73,6 +75,8 @@ func run(args []string, stdout io.Writer) error {
 		return logCmd(args[1:], stdout)
 	case "branch":
 		return branchCmd(args[1:], stdout)
+	case "checkout":
+		return checkoutCmd(args[1:], stdout)
 	case "cat-file":
 		return catFile(args[1:], stdout)
 	default:
@@ -525,5 +529,22 @@ func branchCmd(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintln(stdout, mark+display(n))
 	}
+	return nil
+}
+
+// checkoutCmd implements "joat checkout <branch>" (ADR 0017).
+func checkoutCmd(args []string, stdout io.Writer) error {
+	if len(args) != 1 {
+		return usageError(usage)
+	}
+	res, err := checkout.Switch(".", args[0])
+	if err != nil {
+		return err
+	}
+	if res.Already {
+		fmt.Fprintf(stdout, "Already on '%s'\n", display(res.Branch))
+		return nil
+	}
+	fmt.Fprintf(stdout, "Switched to branch '%s'\n", display(res.Branch))
 	return nil
 }
