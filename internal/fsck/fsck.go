@@ -7,7 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
@@ -22,25 +25,70 @@ import (
 // or interrupted command).
 type Report struct {
 	Blobs, Trees, Commits int
+	Damaged               int // objects that could not be read or verified
 	Problems              []string
+	Notes                 []string // things worth knowing that are not damage
 	Unreachable           int
 	Strays                []string
 }
 
 // Objects is the number of stored objects of every kind.
-func (r Report) Objects() int { return r.Blobs + r.Trees + r.Commits }
+func (r Report) Objects() int { return r.Blobs + r.Trees + r.Commits + r.Damaged }
 
 // Check inspects the repository at repoDir (the .joat folder). It returns an error only
 // when the checking itself cannot run (for example the objects folder cannot be listed);
 // damage in the repository is reported in Problems.
 func Check(repoDir string) (Report, error) {
 	var r Report
+	problem := func(format string, a ...any) { r.Problems = append(r.Problems, fmt.Sprintf(format, a...)) }
+
+	// Read the things that point at objects BEFORE listing the objects. Commands write an
+	// object before anything points at it, so a check that runs next to "joat commit" can
+	// then at worst see an object nobody points at yet, never a pointer to a missing object.
+	type pointer struct{ from, id, want, what string }
+	var pointers []pointer
+	head, err := refs.Head(repoDir)
+	if err != nil {
+		problem("HEAD: %v", err)
+	}
+	branches := map[string]bool{}
+	entries, err := os.ReadDir(filepath.Join(repoDir, "refs", "heads"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		problem("branches: %v", err)
+	}
+	for _, e := range entries {
+		name := e.Name()
+		switch {
+		case strings.HasSuffix(name, ".lock"):
+			r.Notes = append(r.Notes, fmt.Sprintf("leftover lock file refs/heads/%s (a crash during commit or branch?)", textsafe.Quote(name)))
+		case !e.Type().IsRegular() || refs.ValidBranch(name) != nil:
+			problem("refs/heads/%s is not a branch file (a folder, link, or invalid name)", textsafe.Quote(name))
+		default:
+			id, found, err := refs.Branch(repoDir, name)
+			if err != nil {
+				problem("branch %s: %v", textsafe.Quote(name), err)
+			} else if found {
+				branches[name] = true
+				pointers = append(pointers, pointer{"branch " + textsafe.Quote(name), id, store.KindCommit, "its commit"})
+			}
+		}
+	}
+	if head != "" && len(branches) > 0 && !branches[head] {
+		r.Notes = append(r.Notes, fmt.Sprintf("HEAD names branch %s, which has no commits (a typo, or a new branch?)", textsafe.Quote(head)))
+	}
+	if ix, err := index.Read(repoDir); err != nil {
+		problem("index: %v", err)
+	} else {
+		for _, e := range ix.Entries() {
+			pointers = append(pointers, pointer{"index", e.ID, store.KindBlob, textsafe.Quote(e.Path)})
+		}
+	}
+
 	ids, strays, err := store.List(repoDir)
 	if err != nil {
 		return r, fmt.Errorf("list objects: %w", err)
 	}
 	r.Strays = strays
-	problem := func(format string, a ...any) { r.Problems = append(r.Problems, fmt.Sprintf(format, a...)) }
 
 	// Pass 1: every object is read and verified (hash, header, size). Good ones are decoded.
 	kinds := make(map[string]string, len(ids))
@@ -49,10 +97,12 @@ func Check(repoDir string) (Report, error) {
 		kind, err := store.KindOf(repoDir, id)
 		if err != nil {
 			problem("object %s: %v", id, err)
+			r.Damaged++
 			continue
 		}
 		if _, err := store.ReadObject(repoDir, kind, id); err != nil {
 			problem("object %s: %v", id, err)
+			r.Damaged++
 			continue
 		}
 		kinds[id] = kind
@@ -74,7 +124,7 @@ func Check(repoDir string) (Report, error) {
 					want = store.KindTree
 				}
 				expect(&r, kinds, id, "tree", e.ID, want, textsafe.Quote(e.Name))
-				children[id] = append(children[id], e.ID)
+				children[id] = append(children[id], strings.Clone(e.ID)) // a copy, so the decoded body is not kept alive
 			}
 		case store.KindCommit:
 			r.Commits++
@@ -84,40 +134,19 @@ func Check(repoDir string) (Report, error) {
 				continue
 			}
 			expect(&r, kinds, id, "commit", c.Tree, store.KindTree, "its tree")
-			children[id] = append(children[id], c.Tree)
+			children[id] = append(children[id], strings.Clone(c.Tree))
 			for _, p := range c.Parents {
 				expect(&r, kinds, id, "commit", p, store.KindCommit, "a parent")
-				children[id] = append(children[id], p)
+				children[id] = append(children[id], strings.Clone(p))
 			}
 		}
 	}
 
-	// Pass 2: the roots: HEAD, every branch, the index.
+	// Pass 2: what the branches and the index point at (read above).
 	var roots []string
-	if _, err := refs.Head(repoDir); err != nil {
-		problem("HEAD: %v", err)
-	}
-	names, err := refs.List(repoDir)
-	if err != nil {
-		problem("branches: %v", err)
-	}
-	for _, name := range names {
-		id, _, err := refs.Branch(repoDir, name)
-		if err != nil {
-			problem("branch %s: %v", textsafe.Quote(name), err)
-			continue
-		}
-		expect(&r, kinds, "branch "+textsafe.Quote(name), "", id, store.KindCommit, "its commit")
-		roots = append(roots, id)
-	}
-	ix, err := index.Read(repoDir)
-	if err != nil {
-		problem("index: %v", err)
-	} else {
-		for _, e := range ix.Entries() {
-			expect(&r, kinds, "index", "", e.ID, store.KindBlob, textsafe.Quote(e.Path))
-			roots = append(roots, e.ID)
-		}
+	for _, p := range pointers {
+		expect(&r, kinds, p.from, "", p.id, p.want, p.what)
+		roots = append(roots, p.id)
 	}
 
 	// Pass 3: what can be reached from the roots; the rest is unreachable.

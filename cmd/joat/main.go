@@ -796,9 +796,16 @@ func fsckCmd(args []string, stdout io.Writer) error {
 		return err
 	}
 	w := &stickyWriter{w: stdout}
-	fmt.Fprintf(w, "checked %d objects (%d blobs, %d trees, %d commits)\n", rep.Objects(), rep.Blobs, rep.Trees, rep.Commits)
+	fmt.Fprintf(w, "checked %d objects (%d blobs, %d trees, %d commits", rep.Objects(), rep.Blobs, rep.Trees, rep.Commits)
+	if rep.Damaged > 0 {
+		fmt.Fprintf(w, ", %d damaged", rep.Damaged)
+	}
+	fmt.Fprintln(w, ")")
 	for _, p := range rep.Problems {
 		fmt.Fprintln(w, "problem:", display(p))
+	}
+	for _, n := range rep.Notes {
+		fmt.Fprintln(w, "note:", display(n))
 	}
 	if rep.Unreachable > 0 {
 		fmt.Fprintf(w, "note: %d objects are not reachable from any branch or the index (normal after a refused or interrupted command)\n", rep.Unreachable)
@@ -811,11 +818,11 @@ func fsckCmd(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintf(w, "note: %d unexpected files in objects/ (leftover temp files?): %s\n", n, strings.Join(quoted, ", "))
 	}
+	if len(rep.Problems) > 0 { // checked first: a closed pipe must not turn damage into success
+		return fmt.Errorf("%w: %d found", fsck.ErrInconsistent, len(rep.Problems))
+	}
 	if w.err != nil {
 		return logResult(w.err)
-	}
-	if len(rep.Problems) > 0 {
-		return fmt.Errorf("%w: %d found", fsck.ErrInconsistent, len(rep.Problems))
 	}
 	fmt.Fprintln(w, "no problems found")
 	return logResult(w.err)

@@ -1,6 +1,8 @@
 package fsck
 
 import (
+	"bytes"
+	"compress/zlib"
 	"os"
 	"path/filepath"
 	"strings"
@@ -159,7 +161,7 @@ func TestDamageIsFound(t *testing.T) {
 			if err := os.WriteFile(filepath.Join(rd, "refs", "heads", "bad"), []byte("zzz\n"), 0o644); err != nil {
 				t.Fatal(err)
 			}
-		}, "branches:"},
+		}, `branch "bad"`},
 		{"corrupt HEAD", func(t *testing.T, dir, rd string) {
 			if err := os.WriteFile(filepath.Join(rd, "HEAD"), []byte("junk"), 0o644); err != nil {
 				t.Fatal(err)
@@ -239,5 +241,124 @@ func TestUnreachableAndStraysAreNotProblems(t *testing.T) {
 	}
 	if len(r.Strays) != 1 || !strings.HasSuffix(r.Strays[0], "tmp-leftover") {
 		t.Errorf("strays = %q", r.Strays)
+	}
+}
+
+func TestAnObjectWhoseContentDoesNotMatchItsIDIsFound(t *testing.T) {
+	_, rd := healthy(t)
+	id := firstOf(t, rd, store.KindBlob)
+	// Valid zlib, valid header, wrong content for this ID: only the hash check can notice.
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	zw.Write([]byte("blob 3\x00xyz"))
+	zw.Close()
+	p := objectFile(rd, id)
+	os.Chmod(p, 0o644)
+	if err := os.WriteFile(p, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := check(t, rd)
+	wantProblem(t, r, "object "+id)
+	wantProblem(t, r, "hash mismatch")
+	if r.Damaged != 1 || r.Objects() != r.Blobs+r.Trees+r.Commits+1 {
+		t.Errorf("damaged = %d, objects = %d", r.Damaged, r.Objects())
+	}
+}
+
+func TestOneCorruptBranchDoesNotHideAnother(t *testing.T) {
+	_, rd := healthy(t)
+	if err := os.WriteFile(filepath.Join(rd, "refs", "heads", "bad"), []byte("zzz\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tip, _, _ := refs.Branch(rd, "main")
+	remove(t, rd, tip)
+	r := check(t, rd)
+	wantProblem(t, r, `branch "bad"`)
+	wantProblem(t, r, `branch "main"`)
+	wantProblem(t, r, tip) // the message names the damaged ID
+}
+
+func TestUndecodableObjectsAndWrongKindPointers(t *testing.T) {
+	_, rd := healthy(t)
+	if _, err := store.WriteObject(rd, store.KindTree, []byte("not a tree body")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.WriteObject(rd, store.KindCommit, []byte("not a commit body")); err != nil {
+		t.Fatal(err)
+	}
+	blob := firstOf(t, rd, store.KindBlob)
+	// A commit whose tree is a blob and whose parent does not exist.
+	body, err := commit.Encode(commit.Commit{Tree: blob, Parents: []string{strings.Repeat("c", 64)},
+		Author: commit.Identity{Name: "T", Email: "t@example.com"}, Time: 1, Zone: "+0000", Message: "x\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.WriteObject(rd, store.KindCommit, body); err != nil {
+		t.Fatal(err)
+	}
+	r := check(t, rd)
+	wantProblem(t, r, "tree ")
+	wantProblem(t, r, "commit ")
+	wantProblem(t, r, "a blob, not a tree")
+	wantProblem(t, r, "a parent points at "+strings.Repeat("c", 64))
+}
+
+func TestDetachedHeadIsAProblem(t *testing.T) {
+	_, rd := healthy(t)
+	tip, _, _ := refs.Branch(rd, "main")
+	if err := os.WriteFile(filepath.Join(rd, "HEAD"), []byte(tip+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wantProblem(t, check(t, rd), "detached")
+}
+
+func TestNotesForLocksStrayRefsAndTypoedHead(t *testing.T) {
+	_, rd := healthy(t)
+	heads := filepath.Join(rd, "refs", "heads")
+	if err := os.WriteFile(filepath.Join(heads, "dev.lock"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(heads, "folder"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := refs.SetHead(rd, "mian"); err != nil {
+		t.Fatal(err)
+	}
+	r := check(t, rd)
+	wantProblem(t, r, "is not a branch file")
+	found := map[string]bool{}
+	for _, n := range r.Notes {
+		found["lock"] = found["lock"] || strings.Contains(n, "leftover lock")
+		found["head"] = found["head"] || strings.Contains(n, "HEAD names branch")
+	}
+	if !found["lock"] || !found["head"] {
+		t.Errorf("notes = %q", r.Notes)
+	}
+}
+
+// listing records every file under dir with its size and modification time.
+func listing(t *testing.T, dir string) string {
+	t.Helper()
+	var sb strings.Builder
+	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		fi, _ := d.Info()
+		rel, _ := filepath.Rel(dir, p)
+		sb.WriteString(rel + " " + fi.ModTime().String() + " " + string(rune(fi.Size()%1000)) + "\n")
+		return nil
+	})
+	return sb.String()
+}
+
+func TestCheckWritesNothing(t *testing.T) {
+	_, rd := healthy(t)
+	os.WriteFile(filepath.Join(rd, "refs", "heads", "bad"), []byte("zzz\n"), 0o644)
+	remove(t, rd, firstOf(t, rd, store.KindBlob))
+	before := listing(t, rd)
+	check(t, rd)
+	if after := listing(t, rd); after != before {
+		t.Errorf("fsck changed the repository:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 }

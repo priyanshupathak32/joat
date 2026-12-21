@@ -1532,7 +1532,7 @@ func TestFsckCommand(t *testing.T) {
 
 	// Damage: remove the blob. The report is printed and the command fails.
 	if err := os.Remove(repo.DirName + "/objects/" + helloID[:2] + "/" + helloID[2:]); err != nil {
-		t.Skip("cannot remove the object file here: ", err)
+		t.Fatal(err)
 	}
 	var out bytes.Buffer
 	err := run([]string{"fsck"}, &out)
