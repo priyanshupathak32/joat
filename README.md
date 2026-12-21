@@ -2,14 +2,14 @@
 
 An integrated developer platform built from scratch in Go, as a two-year, free-first learning project: build the infrastructure that builds, ships and operates software.
 
-> **Status:** early. The first VCS pieces work from the command line: `joat init`, `joat add`, `joat ls-files [-s]`, `joat status`, `joat write-tree`, `joat commit -m`, `joat log [--oneline] [-n N]`, `joat branch [name]`, `joat checkout <branch>`, `joat diff [--staged]`, `joat fsck`, `joat hash-object [-w]` and `joat cat-file` (staging, status, trees, commits and history of the current branch work).
+> **Status:** early. The first VCS pieces work from the command line: `joat init`, `joat add`, `joat ls-files [-s]`, `joat status`, `joat write-tree`, `joat commit -m`, `joat log [--oneline] [-n N]`, `joat branch [name]`, `joat checkout <branch>`, `joat diff [--staged]`, `joat fsck`, `joat viz [--objects] [-n N]`, `joat hash-object [-w]` and `joat cat-file` (staging, status, trees, commits and history of the current branch work).
 
 ## Goal
 Learn backend, systems and infrastructure engineering by building the interesting parts of a developer platform, and integrate mature tools where rebuilding them teaches little.
 
 | Subsystem | Purpose | Status |
 |-----------|---------|--------|
-| JoAT VCS | Local version-control engine (content-addressed objects, index, commits, history) | In progress: repository init, blob, tree and commit object store (SHA-256), staging index, `joat add`, `joat ls-files`, `joat status`, `joat write-tree`, `joat commit`, `joat log`, `joat branch` (list and create), `joat checkout`, `joat diff`, `joat fsck` and a lock-protected branch pointer |
+| JoAT VCS | Local version-control engine (content-addressed objects, index, commits, history) | In progress: repository init, blob, tree and commit object store (SHA-256), staging index, `joat add`, `joat ls-files`, `joat status`, `joat write-tree`, `joat commit`, `joat log`, `joat branch` (list and create), `joat checkout`, `joat diff`, `joat fsck`, `joat viz` (Mermaid diagram of commits, branches and objects) and a lock-protected branch pointer |
 | JoAT Hub | Remote repositories and collaboration | Planned |
 | JoAT CI | Workflows, runners, builds and tests | Planned |
 | JoAT Deploy | Container-based deployment | Planned |

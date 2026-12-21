@@ -1546,3 +1546,33 @@ func TestFsckCommand(t *testing.T) {
 		t.Error("extra argument accepted")
 	}
 }
+
+func TestVizCommand(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	if err := run([]string{"viz"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("outside a repository: err = %v", err)
+	}
+	runOK(t, "init")
+	if got := runOK(t, "viz"); !strings.HasPrefix(got, "flowchart BT\n") || !strings.Contains(got, "no commits yet") {
+		t.Errorf("empty repository: %q", got)
+	}
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	got := runOK(t, "viz")
+	if !strings.Contains(got, "<br/>first\"]") || !strings.Contains(got, "HEAD{{\"HEAD\"}} --> br0") {
+		t.Errorf("one commit:\n%s", got)
+	}
+	if obj := runOK(t, "viz", "--objects", "-n", "5"); !strings.Contains(obj, "blob ") || !strings.Contains(obj, "IDX") {
+		t.Errorf("--objects:\n%s", obj)
+	}
+	for _, args := range [][]string{{"viz", "x"}, {"viz", "-n"}, {"viz", "-n", "0"}, {"viz", "-n", "+2"}, {"viz", "-n", "1", "-n", "2"}, {"viz", "--objects", "--objects"}} {
+		var out bytes.Buffer
+		if err := run(args, &out); err == nil || out.Len() != 0 {
+			t.Errorf("%v: err = %v, output %q; want a usage error and no output", args, err, out.String())
+		}
+	}
+	if err := run([]string{"viz", "-n", "501"}, &bytes.Buffer{}); err == nil {
+		t.Error("-n above the maximum accepted")
+	}
+}
