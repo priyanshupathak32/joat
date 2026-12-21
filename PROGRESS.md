@@ -4,12 +4,12 @@ Single source of truth for "where are we". A new session reads this first. Updat
 
 ## Now
 - **Sprint:** 2 (2026-12-18 to 2026-12-24), sprint file `notes/sprints/sprint-2.md`. All four build stories are merged; the sprint review and retro are not held yet (they need the learner).
-- **Story:** none in progress. Done this sprint: M001-V1 diagrams, ADR 0012 roadmap, M001-D1 trees (ADR 0013), M001-D2 commits (ADR 0014), M001-D3 `status` vs last commit (ADR 0011 amendment), M001-E `joat log` (ADR 0015). PRs #9-#16 are all merged.
-- **Last verified checkpoint:** `main` at `50ce9ce` (merge of PR #16): `scripts/eval.ps1` green on it 2026-12-18 (gofmt, vet, build, `go test -race` in Docker, 10 packages, 201 test functions). CI was green on PRs #14-#16 (Linux, Windows, macOS); the push runs on `main` for `50ce9ce` were still queued when last checked (macOS runner capacity).
+- **Story:** Sprint 3 coding was delegated to Claude by the learner (2026-12-21). Four stories are built and pushed as a **stack of PRs, none merged**: #17 M001-B1 `joat branch` (ADR 0016), #18 M001-B2 `joat checkout` (ADR 0017), #19 M001-DF1 `joat diff` (ADR 0018), #20 M001-H1a `joat fsck` (ADR 0019). Each PR is based on the previous one: merge #17, then retarget #18 to `main` and merge, and so on. The Sprint 2 review/retro are still not held.
+- **Last verified checkpoint:** top of the stack (`story/M001-H1a-fsck`, PR #20): `scripts/eval.ps1` green (Docker, Linux, runs as root) and the CI matrix green on Linux, Windows and macOS for #17-#20. `main` is still `50ce9ce`. Critic: B1 r1 clean of blocker/major; B2 r1 1 blocker + 4 major (fixed), r2 clean; DF1 r1 4 major, r2 1 major (fixed); H1a r1 2 major (fixed), no r2. Lesson: Docker eval runs as root, so permission-related test bugs only show in CI (a read-only-object test failed on all three CI systems).
 - **Study guides:** `notes/study-guides/sprint-1.md` (+ short PDF) and `sprint-2.md` (+ `sprint-2-short.pdf`, demo script and captured output) are written (ADR 0010). The learner has **not read either**; the short PDF layout was not seen rendered.
-- **What works:** `init`, `add`, `ls-files [-s]`, `status` (To be committed / Not staged / Untracked, branch header), `write-tree`, `commit -m`, `log [--oneline] [-n N]`, `hash-object [-w]`, `cat-file` (blob, tree, commit). Single branch `main` only; no checkout, diff, merge, rm.
+- **What works:** `init`, `add`, `ls-files [-s]`, `status`, `write-tree`, `commit -m`, `log [--oneline] [-n N]`, `branch [name]`, `checkout <branch>`, `diff [--staged]`, `fsck`, `hash-object [-w]`, `cat-file`. No merge, rm, `checkout -b`, detached HEAD, or diff between commits.
 - **Visualization:** Mermaid diagrams in `docs/architecture.md` (merged; rendering on GitHub **not confirmed** by the learner). `joat viz` (M001-V2) is the next visual step; web UI is M006.
-- **Next stories:** Sprint 3 planning with the learner. Candidates: branches and `checkout`, `diff`, merge (brings multiple parents and the full-ancestor `log`), `joat viz`, the Rust hello crate with CI (before M002 packfiles), hardening (name rules, `fsck`).
+- **Next stories:** review and merge the PR stack; then candidates: `joat viz` (M001-V2), Rust hello crate with CI (M002-R2), merge (multiple parents, full-ancestor `log`), the rest of hardening M001-H1 (Windows reserved names, case/Unicode names, `Walk` context, decompression limit), staging deletions (`add` cannot stage one yet).
 - **Next action (same in the sprint file and the master plan):** the learner reads `sprint-2.md` (or `sprint-2-short.pdf`) and the Sprint 1 guide and answers section 14 in their own words; then the defend step for the seven merged stories (suggest D1, D2, D3, E first); then writes `hexid.Short` (M001-L2, hints only); then the Sprint 1 and Sprint 2 reviews and retros and Sprint 3 planning. The learner also checks the Mermaid diagrams on GitHub and backs up `notes/`.
 
 ## Done (verified only)
@@ -36,6 +36,10 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - ARCH-1 (microservice boundaries, icebox): decide only after the local VCS works (modular monolith first).
 
 ## Session log (newest first, 5 lines max each)
+### 2026-12-21 (session 6)
+- Learner said "you complete the coding part". Built B1 branch, B2 checkout, DF1 diff (with `internal/diff`), H1a fsck (with `store.List`); ADRs 0016-0019; PRs #17-#20 stacked, none merged (merge is denied to Claude).
+- Critic found real safety issues in B2 (a relative root left half-switched trees) and DF1 (read through a parent link; Windows file identity); all fixed. CI caught a test bug that Docker (root) hid.
+- Not done: Sprint 3 study guide (ADR 0010), learner reading and defending anything, Sprint 2 review and retro.
 ### 2026-12-18 (session 5)
 - Answered "no visualization": diagrams now (`docs/architecture.md`), `joat viz` later. Roadmap ADR 0012. Built and merged D1 trees (ADR 0013), D2 commits with locked branch update (ADR 0014), D3 `status` vs last commit (ADR 0011 amendment), E `log` (ADR 0015); PRs #9-#16 merged by the learner via pinned merge blocks.
 - Critic rounds: D1 3, D2 4 (a fourth approved by the learner), D3 2, E 2. Notable: my D2 normalisation fix was itself quadratic; D3 memory cap counted entries not bytes; E broken-pipe test must use a real OS pipe. CI found two Windows-only test problems (folder mtimes, escape char in a file name); macOS jobs twice cancelled for lack of a runner.
