@@ -134,7 +134,9 @@ func Merge(project, branch string) (Result, error) {
 	// milliseconds since, this fails and the files are already the new ones; status then
 	// shows the difference (a known gap, as in ADR 0017).
 	if err := refs.Update(repoDir, cur, tip.Commit, targetID); err != nil {
-		return res, err
+		// Update's own text talks about committing; say what state the repository is in now.
+		return res, fmt.Errorf("the working folder and index now hold the files of %s, but branch %s did not move: %w",
+			textsafe.Quote(branch), textsafe.Quote(cur), err)
 	}
 	res.FastForward = true
 	return res, nil
