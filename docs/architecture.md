@@ -1,33 +1,69 @@
 # JoAT architecture at a glance
 
-Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the browser. Everything under "Built" matches the code at the time of writing (checked against the imports and functions in `cmd/joat` and `internal/`). Diagram 5 is built as well. Diagrams 6 and 7 are a map from [ADR 0012](decisions/0012-platform-roadmap-and-service-boundaries.md), not built.
+Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the browser. Everything under "Built" matches the code at the time of writing (checked against the imports and functions in `cmd/joat` and `internal/`). Diagram 5 is built as well, and so are 3a and 3b (Sprints 3 and 4). Diagrams 6 and 7 are a map from [ADR 0012](decisions/0012-platform-roadmap-and-service-boundaries.md), not built.
 
 ## Built
 
 ### 1. Packages and who imports whom
-Arrows point from the importer to the package it uses. There are no cycles; `store` and `textsafe` import no other JoAT package, `tree` sits on top of `index` and `store`, and `commit` on top of `tree` and `refs`.
+Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 4). There are no cycles. `store`, `textsafe` and `diff` import no other JoAT package; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
 
 ```mermaid
 flowchart TD
     cli["cmd/joat<br/>command line"]
     stage["stage<br/>joat add"]
     status["status<br/>joat status"]
+    checkout["checkout<br/>joat checkout, RequireClean, MoveTo"]
+    merge["merge<br/>joat merge: fast-forward, three-way"]
+    fsck["fsck<br/>joat fsck"]
+    viz["viz<br/>joat viz (Mermaid output)"]
+    diff["diff<br/>line diff for joat diff"]
     index["index<br/>staging file"]
     repo["repo<br/>init, find the root"]
     store["store<br/>blob, tree and commit objects"]
     textsafe["textsafe<br/>safe printing of names"]
     tree["tree<br/>folder listings, joat write-tree"]
-    commit["commit<br/>joat commit, joat log (Walk), commit objects"]
+    commit["commit<br/>commit objects, joat commit, graph, merge base, log walk"]
     refs["refs<br/>HEAD and branch files, lock"]
 
     cli --> stage
     cli --> status
+    cli --> checkout
+    cli --> merge
+    cli --> fsck
+    cli --> viz
+    cli --> diff
     cli --> index
     cli --> repo
     cli --> store
     cli --> textsafe
     cli --> tree
     cli --> commit
+    cli --> refs
+    merge --> checkout
+    merge --> commit
+    merge --> tree
+    merge --> index
+    merge --> refs
+    merge --> repo
+    merge --> textsafe
+    checkout --> status
+    checkout --> commit
+    checkout --> tree
+    checkout --> index
+    checkout --> refs
+    checkout --> repo
+    checkout --> store
+    checkout --> textsafe
+    fsck --> commit
+    fsck --> tree
+    fsck --> index
+    fsck --> refs
+    fsck --> store
+    fsck --> textsafe
+    viz --> commit
+    viz --> tree
+    viz --> index
+    viz --> refs
     tree --> index
     tree --> store
     commit --> tree
@@ -115,6 +151,25 @@ sequenceDiagram
     C-->>U: [main] id subject
 ```
 
+### 3a. Branches, checkout, diff, fsck, viz (Sprint 3)
+`branch` creates a second file under `refs/heads/` holding the same commit ID (ADR 0016). `checkout` refuses unless the tree is clean, then changes the working folder, then the index, and writes `HEAD` last (ADR 0017). `diff` compares working files with the index, or with `--staged` the index with the last commit, with a tested line-diff package (ADR 0018). `fsck` only reads: it checks every object's hash, every pointer and the index, and reports damage as problems and oddities as notes (ADR 0019). `viz` prints the commit graph, and with `--objects` the trees, blobs and index, as Mermaid text (ADR 0020).
+
+### 3b. What `joat merge` does (Sprint 4)
+`merge` decides from the commit graph (ADR 0022), then either does nothing, moves the branch forward (ADR 0023) or combines two lines of work file by file (ADR 0024). Everything that can fail is checked before the first file changes; the branch pointer always moves last.
+
+```mermaid
+flowchart TD
+    start["joat merge branch"] --> q1{"is the branch's commit<br/>the current commit or one of its ancestors?"}
+    q1 -- yes --> up["Already up to date<br/>nothing is written"]
+    q1 -- no --> q2{"is the current commit<br/>an ancestor of the branch?"}
+    q2 -- yes --> ff["fast-forward<br/>clean tree and branch preflight,<br/>then files and index (MoveTo),<br/>then the branch moves"]
+    q2 -- no --> q3{"merge base"}
+    q3 -- "none, or two equally good" --> refuse1["refuse<br/>nothing changes"]
+    q3 -- "one" --> combine["combine base, ours and theirs<br/>one path at a time (merge.Combine)"]
+    combine -- "both sides changed a path differently" --> refuse2["refuse, naming the paths<br/>nothing changes"]
+    combine -- "no conflicts" --> mc["write the trees and a merge commit<br/>(two parents, ours first),<br/>then files and index (MoveTo),<br/>then the branch moves to the merge commit"]
+```
+
 ### 4. The states a file moves through
 `joat status` now compares twice (ADR 0011, amended for M001-D3): the index against the last commit ("To be committed": new, modified, deleted) and the working folder against the index ("Not staged"), then lists untracked files. A path can be in both of the first two groups. The diagram shows the life of one file.
 
@@ -200,4 +255,5 @@ flowchart TB
 ## How to check these against the code
 - Package graph: `grep -rn "joat/internal" cmd internal --include=*.go | grep -v _test` lists every import used in diagram 1.
 - On-disk layout: run `joat init` in an empty folder, then `joat add` a file, and list `.joat/`.
+- Diagram 3b: follow `merge.Merge` and `mergeThreeWay` in [internal/merge/merge.go](../internal/merge/merge.go); the combine rule is `Combine` in [threeway.go](../internal/merge/threeway.go). Neither 3a nor 3b has been rendered by the author of this change: open this file on GitHub and report any diagram that does not draw.
 - Diagram 5 is built (objects in `internal/store`, `internal/tree`, `internal/commit`, the branch file in `internal/refs`). Diagrams 6 and 7 are plans; they are not evidence of anything built.
