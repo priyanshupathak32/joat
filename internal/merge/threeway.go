@@ -1,0 +1,100 @@
+package merge
+
+import (
+	"slices"
+	"strings"
+)
+
+// Conflict is a path on which the two sides cannot be combined without a person deciding.
+type Conflict struct {
+	Path   string
+	Reason string
+}
+
+// Reasons a path conflicts.
+const (
+	reasonBothChanged  = "changed differently on both sides"
+	reasonModifyDelete = "changed on one side and deleted on the other"
+	reasonBothAdded    = "added differently on both sides"
+	reasonFileFolder   = "a file on one side and a folder on the other"
+)
+
+// Combine merges two snapshots that both descend from base (ADR 0024). Each argument maps a
+// path to the blob ID of its file, and a path that is absent from a map does not exist in
+// that snapshot. It works one path at a time, and never looks inside files:
+//
+//   - ours and theirs agree (the same file, or both absent): that is the result.
+//   - only theirs differs from base: take theirs (an addition, a change or a deletion).
+//   - only ours differs from base: take ours.
+//   - both differ from base, in different ways: a conflict.
+//
+// After that, a result that holds both a file "a" and a file "a/b" is a conflict on "a"
+// (one side made it a file, the other a folder). When there are conflicts the returned map
+// is nil: a half-combined result must never be used. Conflicts are sorted by path.
+func Combine(base, ours, theirs map[string]string) (map[string]string, []Conflict) {
+	paths := make(map[string]struct{}, len(ours)+len(theirs))
+	for p := range base {
+		paths[p] = struct{}{}
+	}
+	for p := range ours {
+		paths[p] = struct{}{}
+	}
+	for p := range theirs {
+		paths[p] = struct{}{}
+	}
+
+	merged := make(map[string]string, len(paths))
+	var conflicts []Conflict
+	for p := range paths {
+		b, inBase := base[p]
+		o, inOurs := ours[p]
+		t, inTheirs := theirs[p]
+		same := func(x string, xin bool, y string, yin bool) bool { return xin == yin && x == y }
+
+		var id string
+		var present bool
+		switch {
+		case same(o, inOurs, t, inTheirs):
+			id, present = o, inOurs
+		case same(b, inBase, o, inOurs): // we did not touch it: theirs wins
+			id, present = t, inTheirs
+		case same(b, inBase, t, inTheirs): // they did not touch it: ours wins
+			id, present = o, inOurs
+		default:
+			reason := reasonBothChanged
+			switch {
+			case !inBase:
+				reason = reasonBothAdded
+			case !inOurs || !inTheirs:
+				reason = reasonModifyDelete
+			}
+			conflicts = append(conflicts, Conflict{Path: p, Reason: reason})
+			continue
+		}
+		if present {
+			merged[p] = id
+		}
+	}
+
+	// A path that is a file must not also be a folder. Checking every proper parent folder
+	// of every result path finds each such clash once, on the file's path.
+	for p := range merged {
+		for rest := p; ; {
+			i := strings.LastIndexByte(rest, '/')
+			if i < 0 {
+				break
+			}
+			rest = rest[:i]
+			if _, isFile := merged[rest]; isFile {
+				conflicts = append(conflicts, Conflict{Path: rest, Reason: reasonFileFolder})
+			}
+		}
+	}
+
+	if len(conflicts) > 0 {
+		slices.SortFunc(conflicts, func(a, b Conflict) int { return strings.Compare(a.Path, b.Path) })
+		conflicts = slices.CompactFunc(conflicts, func(a, b Conflict) bool { return a.Path == b.Path })
+		return nil, conflicts
+	}
+	return merged, nil
+}

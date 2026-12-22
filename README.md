@@ -2,7 +2,7 @@
 
 An integrated developer platform built from scratch in Go, as a two-year, free-first learning project: build the infrastructure that builds, ships and operates software.
 
-> **Status:** early. The first VCS pieces work from the command line: `joat init`, `joat add`, `joat ls-files [-s]`, `joat status`, `joat write-tree`, `joat commit -m`, `joat log [--oneline] [-n N]`, `joat branch [name]`, `joat checkout <branch>`, `joat diff [--staged]`, `joat fsck`, `joat viz [--objects] [-n N]`, `joat merge <branch>` (up to date or fast-forward only), `joat merge-base <branch> <branch>`, `joat hash-object [-w]` and `joat cat-file` (staging, status, trees, commits and history of the current branch work).
+> **Status:** early. The first VCS pieces work from the command line: `joat init`, `joat add`, `joat ls-files [-s]`, `joat status`, `joat write-tree`, `joat commit -m`, `joat log [--oneline] [-n N]`, `joat branch [name]`, `joat checkout <branch>`, `joat diff [--staged]`, `joat fsck`, `joat viz [--objects] [-n N]`, `joat merge [-m msg] <branch>` (up to date, fast-forward, or a merge commit; it refuses when both sides changed the same file), `joat merge-base <branch> <branch>`, `joat hash-object [-w]` and `joat cat-file` (staging, status, trees, commits and history of the current branch work).
 
 ## Goal
 Learn backend, systems and infrastructure engineering by building the interesting parts of a developer platform, and integrate mature tools where rebuilding them teaches little.

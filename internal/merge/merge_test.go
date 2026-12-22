@@ -158,7 +158,7 @@ func snapshot(t *testing.T, dir string) string {
 func TestFastForwardMovesFilesIndexAndBranch(t *testing.T) {
 	dir := ahead(t)
 	featureTip, mainTip := tip(t, dir, "feature"), tip(t, dir, "main")
-	res, err := Merge(dir, "feature")
+	res, err := Merge(dir, "feature", Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +192,7 @@ func TestAlreadyUpToDate(t *testing.T) {
 	switchTo(t, dir, "feature")
 	before := snapshot(t, dir)
 	for _, branch := range []string{"main", "feature"} { // an ancestor, and itself
-		res, err := Merge(dir, branch)
+		res, err := Merge(dir, branch, Options{})
 		if err != nil || !res.UpToDate || res.FastForward {
 			t.Errorf("Merge(%s) = %+v, %v; want up to date", branch, res, err)
 		}
@@ -204,32 +204,17 @@ func TestAlreadyUpToDate(t *testing.T) {
 	if _, err := refs.Create(rd(dir), "twin"); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := Merge(dir, "twin"); err != nil || !res.UpToDate {
+	if res, err := Merge(dir, "twin", Options{}); err != nil || !res.UpToDate {
 		t.Errorf("Merge(twin) = %+v, %v; want up to date", res, err)
 	}
 	// Up to date even with local changes: it writes nothing, so nothing can be lost.
 	put(t, dir, "a.txt", "edited")
 	dirty := snapshot(t, dir)
-	if res, err := Merge(dir, "main"); err != nil || !res.UpToDate {
+	if res, err := Merge(dir, "main", Options{}); err != nil || !res.UpToDate {
 		t.Errorf("dirty tree, ancestor: %+v, %v; want up to date", res, err)
 	}
 	if snapshot(t, dir) != dirty {
 		t.Error("an up-to-date merge with a dirty tree changed the repository")
-	}
-}
-
-func TestDivergedBranchesAreRefusedAndNothingChanges(t *testing.T) {
-	dir := ahead(t)
-	put(t, dir, "other.txt", "main only")
-	save(t, dir, "main goes on", "other.txt")
-	before := snapshot(t, dir)
-	mainTip, featureTip := tip(t, dir, "main"), tip(t, dir, "feature")
-	_, err := Merge(dir, "feature")
-	if !errors.Is(err, ErrDiverged) {
-		t.Fatalf("err = %v, want ErrDiverged", err)
-	}
-	if snapshot(t, dir) != before || tip(t, dir, "main") != mainTip || tip(t, dir, "feature") != featureTip {
-		t.Error("a refused merge changed the repository")
 	}
 }
 
@@ -263,7 +248,7 @@ func TestFastForwardRefusals(t *testing.T) {
 			c.setup(t, dir)
 			before := snapshot(t, dir)
 			mainTip := tip(t, dir, "main")
-			_, err := Merge(dir, "feature")
+			_, err := Merge(dir, "feature", Options{})
 			if !errors.Is(err, c.want) {
 				t.Fatalf("err = %v, want %v", err, c.want)
 			}
@@ -277,7 +262,7 @@ func TestFastForwardRefusals(t *testing.T) {
 func TestUntrackedFilesNotInTheWaySurvive(t *testing.T) {
 	dir := ahead(t)
 	put(t, dir, "notes.txt", "mine")
-	if _, err := Merge(dir, "feature"); err != nil {
+	if _, err := Merge(dir, "feature", Options{}); err != nil {
 		t.Fatal(err)
 	}
 	if read(t, dir, "notes.txt") != "mine" {
@@ -290,22 +275,22 @@ func TestBranchNameErrors(t *testing.T) {
 	before := snapshot(t, dir)
 	// A different spelling of the current branch is refused for that reason, on every file
 	// system (not by luck of the file system being case-sensitive).
-	if _, err := Merge(dir, "Main"); !errors.Is(err, checkout.ErrNoSuchBranch) || !strings.Contains(err.Error(), "is spelled") {
+	if _, err := Merge(dir, "Main", Options{}); !errors.Is(err, checkout.ErrNoSuchBranch) || !strings.Contains(err.Error(), "is spelled") {
 		t.Errorf("Merge(Main) = %v, want the 'is spelled' refusal", err)
 	}
 	for _, name := range []string{"nosuch", "Main", "bad name/..", "-x", ""} {
-		if _, err := Merge(dir, name); err == nil {
+		if _, err := Merge(dir, name, Options{}); err == nil {
 			t.Errorf("Merge(%q) succeeded", name)
 		}
 	}
-	if _, err := Merge(dir, "nosuch"); !errors.Is(err, checkout.ErrNoSuchBranch) {
+	if _, err := Merge(dir, "nosuch", Options{}); !errors.Is(err, checkout.ErrNoSuchBranch) {
 		t.Errorf("unknown branch: %v, want ErrNoSuchBranch", err)
 	}
 	if snapshot(t, dir) != before {
 		t.Error("a refused merge changed the repository")
 	}
 	// Outside a repository.
-	if _, err := Merge(t.TempDir(), "main"); !errors.Is(err, repo.ErrNotRepo) {
+	if _, err := Merge(t.TempDir(), "main", Options{}); !errors.Is(err, repo.ErrNotRepo) {
 		t.Errorf("outside a repository: %v, want ErrNotRepo", err)
 	}
 }
@@ -324,7 +309,7 @@ func TestFastForwardFromABranchWithNoCommits(t *testing.T) {
 		t.Fatal(err)
 	}
 	clean(t, dir)
-	res, err := Merge(dir, "feature")
+	res, err := Merge(dir, "feature", Options{})
 	if err != nil || !res.FastForward || res.From != "" {
 		t.Fatalf("Merge = %+v, %v; want a fast-forward from no commits", res, err)
 	}
@@ -345,7 +330,7 @@ func TestStaleBranchLockIsFoundBeforeAnyFileChanges(t *testing.T) {
 	}
 	before := snapshot(t, dir)
 	mainTip := tip(t, dir, "main")
-	if _, err := Merge(dir, "feature"); !errors.Is(err, refs.ErrLocked) {
+	if _, err := Merge(dir, "feature", Options{}); !errors.Is(err, refs.ErrLocked) {
 		t.Fatalf("err = %v, want ErrLocked", err)
 	}
 	if snapshot(t, dir) != before || tip(t, dir, "main") != mainTip {
@@ -355,7 +340,7 @@ func TestStaleBranchLockIsFoundBeforeAnyFileChanges(t *testing.T) {
 	if err := os.Remove(lock); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := Merge(dir, "feature"); err != nil || !res.FastForward {
+	if res, err := Merge(dir, "feature", Options{}); err != nil || !res.FastForward {
 		t.Errorf("after deleting the lock: %+v, %v; want a fast-forward", res, err)
 	}
 }
@@ -368,7 +353,7 @@ func TestUnrelatedHistoriesAreDiverged(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := snapshot(t, dir)
-	if _, err := Merge(dir, "island"); !errors.Is(err, ErrDiverged) {
+	if _, err := Merge(dir, "island", opts("")); !errors.Is(err, ErrDiverged) {
 		t.Errorf("err = %v, want ErrDiverged", err)
 	}
 	if snapshot(t, dir) != before {

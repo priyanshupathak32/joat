@@ -44,7 +44,7 @@ const usage = `usage:
   joat diff [--staged]           show line changes: working folder vs staged, or with --staged, staged vs last commit
   joat fsck                      check that the repository is consistent (objects, branches, HEAD, index)
   joat viz [--objects] [-n N]    print the commit graph (and with --objects trees, blobs, index) as a Mermaid diagram
-  joat merge <branch>            merge a branch into the current one: nothing to do, or a fast-forward; diverged branches are refused for now
+  joat merge [-m msg] <branch>   merge a branch into the current one: up to date, fast-forward, or a merge commit; refuses if both sides changed the same file
   joat merge-base <branch> <branch>  print the best common ancestor commit of two branches
   joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
@@ -554,18 +554,33 @@ func branchCmd(args []string, stdout io.Writer) error {
 	return nil
 }
 
-// mergeCmd implements "joat merge <branch>" (ADR 0023): already up to date, or a fast-forward.
+// mergeCmd implements "joat merge [-m message] <branch>" (ADR 0023, ADR 0024): already up to
+// date, a fast-forward, or a merge commit. The author (needed only for a merge commit) comes
+// from the same two environment variables as "joat commit".
 func mergeCmd(args []string, stdout io.Writer) error {
-	if len(args) != 1 {
+	message := ""
+	if len(args) == 3 && args[0] == "-m" {
+		message, args = args[1], args[2:]
+		if message == "" {
+			return usageError(usage)
+		}
+	}
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") { // "merge -m" alone, or an unknown option
 		return usageError(usage)
 	}
-	res, err := merge.Merge(".", args[0])
+	// The author is optional here: only a merge commit needs one, and Merge says so itself.
+	var author commit.Identity
+	author.Name, author.Email = os.Getenv("JOAT_AUTHOR_NAME"), os.Getenv("JOAT_AUTHOR_EMAIL")
+	res, err := merge.Merge(".", args[0], merge.Options{Author: author, Message: message, Now: time.Now()})
 	if err != nil {
 		return err
 	}
 	switch {
 	case res.UpToDate:
 		fmt.Fprintln(stdout, "Already up to date.")
+	case res.Merged:
+		fmt.Fprintf(stdout, "Merge made: branch '%s' now at %s (merged '%s'; %d written, %d removed)\n",
+			display(res.Current), shortID(res.To), display(res.Branch), res.Written, res.Removed)
 	default:
 		fmt.Fprintf(stdout, "Fast-forward: branch '%s' moved to %s (merged '%s'; %d written, %d removed)\n",
 			display(res.Current), shortID(res.To), display(res.Branch), res.Written, res.Removed)
