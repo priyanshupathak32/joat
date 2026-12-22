@@ -1709,9 +1709,26 @@ func TestMergeCommandRefusals(t *testing.T) {
 	}
 	runOK(t, "add", "main.txt")
 	runOK(t, "commit", "-m", "main work")
+	// Both sides changed hello.txt differently: a conflict, nothing printed, nothing changed.
+	if err := os.WriteFile("hello.txt", []byte("main version"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "main edits hello")
+	runOK(t, "checkout", "dev")
+	if err := os.WriteFile("hello.txt", []byte("dev version"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "dev edits hello")
+	runOK(t, "checkout", "main")
+	mainTip, _, _ := refs.Branch(".joat", "main")
 	var out bytes.Buffer
-	if err := run([]string{"merge", "dev"}, &out); !errors.Is(err, merge.ErrDiverged) || out.Len() != 0 {
-		t.Errorf("diverged: err = %v, output %q; want ErrDiverged and no output", err, out.String())
+	if err := run([]string{"merge", "dev"}, &out); !errors.Is(err, merge.ErrConflicts) || out.Len() != 0 || !strings.Contains(err.Error(), "hello.txt") {
+		t.Errorf("conflict: err = %v, output %q; want ErrConflicts naming hello.txt and no output", err, out.String())
+	}
+	if got, _, _ := refs.Branch(".joat", "main"); got != mainTip {
+		t.Error("a conflicting merge moved main")
 	}
 	for _, args := range [][]string{{"merge", "nope"}, {"merge", "-x"}} {
 		if err := run(args, &bytes.Buffer{}); err == nil {
@@ -1719,6 +1736,67 @@ func TestMergeCommandRefusals(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"merge"}, {"merge", "a", "b"}} {
+		var ue usageError
+		if err := run(args, &bytes.Buffer{}); !errors.As(err, &ue) {
+			t.Errorf("run(%q) = %v, want a usage error", args, err)
+		}
+	}
+}
+
+func TestMergeCommandMakesAMergeCommit(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	runOK(t, "branch", "dev")
+	runOK(t, "checkout", "dev")
+	if err := os.WriteFile("dev.txt", []byte("d"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "dev.txt")
+	runOK(t, "commit", "-m", "dev work")
+	runOK(t, "checkout", "main")
+	if err := os.WriteFile("main.txt", []byte("m"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "main.txt")
+	runOK(t, "commit", "-m", "main work")
+
+	// Without an author a merge commit cannot be made, and nothing changes.
+	t.Setenv("JOAT_AUTHOR_NAME", "")
+	t.Setenv("JOAT_AUTHOR_EMAIL", "")
+	before, _, _ := refs.Branch(".joat", "main")
+	if err := run([]string{"merge", "dev"}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "author") {
+		t.Errorf("no author: err = %v, want a message about the author", err)
+	}
+	if after, _, _ := refs.Branch(".joat", "main"); after != before {
+		t.Error("a refused merge moved main")
+	}
+	setAuthor(t)
+
+	got := runOK(t, "merge", "-m", "combine dev", "dev")
+	newTip, _, _ := refs.Branch(".joat", "main")
+	want := "Merge made: branch 'main' now at " + newTip[:12] + " (merged 'dev'; 1 written, 0 removed)\n"
+	if got != want {
+		t.Errorf("merge output = %q, want %q", got, want)
+	}
+	if _, err := os.Stat("dev.txt"); err != nil {
+		t.Error("dev.txt missing after the merge")
+	}
+	log := runOK(t, "log", "--oneline")
+	for _, s := range []string{"combine dev", "dev work", "main work", "first"} {
+		if !strings.Contains(log, s) {
+			t.Errorf("log lacks %q:\n%s", s, log)
+		}
+	}
+	if full := runOK(t, "log", "-n", "1"); !strings.Contains(full, "Merge: ") {
+		t.Errorf("the merge commit has no Merge line:\n%s", full)
+	}
+	if got := runOK(t, "status"); strings.Contains(got, "dev.txt") {
+		t.Errorf("status after the merge: %q", got)
+	}
+	for _, args := range [][]string{{"merge", "-m", "x"}, {"merge", "-m", "", "dev"}, {"merge", "-m"}, {"merge", "a", "b", "c"}} {
 		var ue usageError
 		if err := run(args, &bytes.Buffer{}); !errors.As(err, &ue) {
 			t.Errorf("run(%q) = %v, want a usage error", args, err)
