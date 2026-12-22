@@ -2,6 +2,7 @@ package commit
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -262,11 +263,12 @@ func TestWalkListsAParentAfterAllItsChildren(t *testing.T) {
 func TestAmbiguousListIsShort(t *testing.T) {
 	ids := make([]string, 25)
 	for i := range ids {
-		ids[i] = strings.Repeat("a", 64)
+		ids[i] = fmt.Sprintf("%064d", i) // distinct and already sorted
 	}
 	got := listIDs(ids)
-	if strings.Count(got, strings.Repeat("a", 64)) != 10 || !strings.HasSuffix(got, "... and 15 more") {
-		t.Errorf("listIDs = %q", got)
+	want := strings.Join(ids[:10], " ") + " ... and 15 more" // the FIRST ten, then the count
+	if got != want {
+		t.Errorf("listIDs = %q, want %q", got, want)
 	}
 	if got := listIDs(ids[:3]); strings.Contains(got, "more") {
 		t.Errorf("short list was cut: %q", got)
