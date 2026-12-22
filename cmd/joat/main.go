@@ -20,6 +20,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/diff"
 	"github.com/priyanshupathak32/joat/internal/fsck"
 	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/merge"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/stage"
@@ -43,6 +44,7 @@ const usage = `usage:
   joat diff [--staged]           show line changes: working folder vs staged, or with --staged, staged vs last commit
   joat fsck                      check that the repository is consistent (objects, branches, HEAD, index)
   joat viz [--objects] [-n N]    print the commit graph (and with --objects trees, blobs, index) as a Mermaid diagram
+  joat merge <branch>            merge a branch into the current one: nothing to do, or a fast-forward; diverged branches are refused for now
   joat merge-base <branch> <branch>  print the best common ancestor commit of two branches
   joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
@@ -91,6 +93,8 @@ func run(args []string, stdout io.Writer) error {
 		return fsckCmd(args[1:], stdout)
 	case "viz":
 		return vizCmd(args[1:], stdout)
+	case "merge":
+		return mergeCmd(args[1:], stdout)
 	case "merge-base":
 		return mergeBaseCmd(args[1:], stdout)
 	case "cat-file":
@@ -546,6 +550,25 @@ func branchCmd(args []string, stdout io.Writer) error {
 			mark = "* "
 		}
 		fmt.Fprintln(stdout, mark+display(n))
+	}
+	return nil
+}
+
+// mergeCmd implements "joat merge <branch>" (ADR 0023): already up to date, or a fast-forward.
+func mergeCmd(args []string, stdout io.Writer) error {
+	if len(args) != 1 {
+		return usageError(usage)
+	}
+	res, err := merge.Merge(".", args[0])
+	if err != nil {
+		return err
+	}
+	switch {
+	case res.UpToDate:
+		fmt.Fprintln(stdout, "Already up to date.")
+	default:
+		fmt.Fprintf(stdout, "Fast-forward: branch '%s' moved to %s (merged '%s'; %d written, %d removed)\n",
+			display(res.Current), shortID(res.To), display(res.Branch), res.Written, res.Removed)
 	}
 	return nil
 }
