@@ -25,10 +25,10 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-H1a | `joat fsck`: read-only consistency check (ADR 0019); first part of M001-H1 (name rules and `Walk` context remain) | M | Done (merged #20, ADR 0019); learner defend pending |
 | M001-V1 | Mermaid architecture diagrams in `docs/architecture.md`, linked from the README | S | Done (merged #10); check rendering on GitHub |
 | M001-V2 | `joat viz`: print the object graph and index as Mermaid (later also DOT), a learning and debugging aid, not the product UI | M | Done (merged #21, ADR 0020); output not checked in a real Mermaid renderer; learner defend pending |
-| M001-M1 | Ancestry: full-graph ancestor walk, `MergeBase`, `joat merge-base`, `log` follows all parents | M | Sprint 4, in progress |
-| M001-M2a | `joat merge <branch>`: already up to date and fast-forward (checkout safety rules) | M | Sprint 4, planned |
-| M001-M2b | `joat merge`: path-level three-way merge, two-parent merge commit; refuses on conflict, dirty state, no base, criss-cross | M | Sprint 4, planned |
-| M001-M3 | Update `docs/architecture.md` and README for Sprints 3-4; `viz` draws merge commits | S | Sprint 4, planned |
+| M001-M1 | Ancestry: full-graph ancestor walk, `MergeBase`, `joat merge-base`, `log` follows all parents | M | Done (merged #24, ADR 0022); learner defend pending |
+| M001-M2a | `joat merge <branch>`: already up to date and fast-forward (checkout safety rules) | M | Done (merged #25, ADR 0023); learner defend pending |
+| M001-M2b | `joat merge`: path-level three-way merge, two-parent merge commit; refuses on conflict, dirty state, no base, criss-cross | M | Done (merged #26, ADR 0024); learner defend pending |
+| M001-M3 | Update `docs/architecture.md` and README for Sprints 3-4; `viz` draws merge commits | S | Done (merged #27); diagrams not render-checked |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
 | M001-G2 | Study guide for sprint 2 (ADR 0010): full, short PDF, demo output | M | Written (`notes/study-guides/sprint-2.md`, `sprint-2-short.pdf`); awaiting learner read |
 | M001-G3 | Sprint 3 study guide (md + pdf, demo) | S | Done (written, learner has not read it) |
