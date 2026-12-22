@@ -1149,6 +1149,11 @@ func TestMergeBaseCommandErrors(t *testing.T) {
 
 func TestMergeBaseOutsideARepository(t *testing.T) {
 	inTempDir(t)
+	// Argument count is checked before the repository is touched.
+	var ue usageError
+	if err := run([]string{"merge-base", "a"}, &bytes.Buffer{}); !errors.As(err, &ue) {
+		t.Errorf("wrong argument count outside a repository: %v, want a usage error", err)
+	}
 	if err := run([]string{"merge-base", "a", "b"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
 		t.Errorf("merge-base outside a repository: %v, want ErrNotRepo", err)
 	}

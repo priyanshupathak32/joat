@@ -246,6 +246,33 @@ func TestWalkOrderBeatsClockSkew(t *testing.T) {
 	}
 }
 
+// The case a plain time-ordered queue gets wrong: a parent that is newer than its child AND
+// has a second, newer child. A queue that pushes parents when the first child is popped
+// lists P before A; the rule "after every child" lists A first.
+func TestWalkListsAParentAfterAllItsChildren(t *testing.T) {
+	d := newDag(t)
+	d.add("P", 100)
+	d.add("A", 10, "P")
+	d.add("M", 200, "A", "P")
+	if got := d.walk("M", 0); got != "M,A,P" {
+		t.Errorf("order = %s; want M,A,P (P is a parent of both M and A)", got)
+	}
+}
+
+func TestAmbiguousListIsShort(t *testing.T) {
+	ids := make([]string, 25)
+	for i := range ids {
+		ids[i] = strings.Repeat("a", 64)
+	}
+	got := listIDs(ids)
+	if strings.Count(got, strings.Repeat("a", 64)) != 10 || !strings.HasSuffix(got, "... and 15 more") {
+		t.Errorf("listIDs = %q", got)
+	}
+	if got := listIDs(ids[:3]); strings.Contains(got, "more") {
+		t.Errorf("short list was cut: %q", got)
+	}
+}
+
 func TestWalkDiamondVisitsSharedAncestorOnceAfterBothChildren(t *testing.T) {
 	d := newDag(t)
 	d.add("R", 1)

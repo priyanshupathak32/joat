@@ -69,7 +69,9 @@ func LoadGraph(repoDir string, tips ...string) (*Graph, error) {
 		n := node{time: c.Time}
 		for _, p := range c.Parents {
 			if !contains(n.parents, p) { // at most 16, so a scan is fine
-				n.parents = append(n.parents, p)
+				// Clone: p is a slice of the whole decoded commit body (message
+				// included); keeping it would keep that body alive for the whole Graph.
+				n.parents = append(n.parents, strings.Clone(p))
 			}
 		}
 		g.nodes[it.id] = n
@@ -136,19 +138,22 @@ func (g *Graph) MergeBase(a, b string) (string, error) {
 		return "", errors.New("merge base: a commit is not in the loaded history")
 	}
 	fromA, fromB := g.ancestors(a), g.ancestors(b)
-	var common, parents []string
+	var common []string
+	dominated := make(map[string]bool)
 	for id := range fromA {
 		if fromB[id] {
 			common = append(common, id)
-			parents = append(parents, g.nodes[id].parents...)
+			for _, p := range g.nodes[id].parents {
+				dominated[p] = true
+			}
 		}
 	}
 	if len(common) == 0 {
 		return "", ErrNoMergeBase
 	}
-	// Everything reachable from the parents of a common ancestor is an ancestor of a common
-	// ancestor, so it is not "best". What remains is the set of best ones.
-	dominated := g.ancestors(parents...)
+	// A common ancestor is an ancestor of both, so all of its own ancestors are common too
+	// (the set is closed upwards). So a common commit is an ancestor of another common
+	// commit exactly when it is a direct parent of one: those are "dominated", not best.
 	var best []string
 	for _, id := range common {
 		if !dominated[id] {
@@ -157,9 +162,19 @@ func (g *Graph) MergeBase(a, b string) (string, error) {
 	}
 	sort.Strings(best)
 	if len(best) != 1 {
-		return "", fmt.Errorf("%w: %s", ErrAmbiguousMergeBase, strings.Join(best, " "))
+		return "", fmt.Errorf("%w: %s", ErrAmbiguousMergeBase, listIDs(best))
 	}
 	return best[0], nil
+}
+
+// listIDs joins up to 10 IDs and says how many more there were, so an error message stays
+// short even for a hostile history with thousands of candidates.
+func listIDs(ids []string) string {
+	const show = 10
+	if len(ids) <= show {
+		return strings.Join(ids, " ")
+	}
+	return fmt.Sprintf("%s ... and %d more", strings.Join(ids[:show], " "), len(ids)-show)
 }
 
 // MergeBase loads the history of a and b and returns their best common ancestor.

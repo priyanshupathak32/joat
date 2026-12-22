@@ -74,7 +74,7 @@ flowchart LR
 ```
 
 ### 3. What `joat add` and `joat status` do
-`add` copies content into the object store and records it in the index. `status` never writes: it reads the last commit's tree and the index, hashes working files, and compares both pairs (ADR 0011, amended). `commit` turns the index into trees and a commit object, then moves the branch under a lock (ADR 0014); if the branch moved meanwhile it fails and the new commit stays unreferenced. `log` reads the branch tip and walks the first-parent chain with `commit.Walk`, printing each commit as it is read (ADR 0015); it never writes.
+`add` copies content into the object store and records it in the index. `status` never writes: it reads the last commit's tree and the index, hashes working files, and compares both pairs (ADR 0011, amended). `commit` turns the index into trees and a commit object, then moves the branch under a lock (ADR 0014); if the branch moved meanwhile it fails and the new commit stays unreferenced. `log` reads the branch tip, loads every reachable commit through all parents with `commit.LoadGraph`, and prints them children before parents (ADR 0015, amended by ADR 0022); `merge-base` uses the same graph to find the best common ancestor of two branches. Neither writes.
 
 ```mermaid
 sequenceDiagram
