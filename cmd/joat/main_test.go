@@ -19,6 +19,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/fsck"
 	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/merge"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/store"
@@ -1641,5 +1642,86 @@ func TestVizCommand(t *testing.T) {
 	var big bytes.Buffer
 	if err := run([]string{"viz", "-n", "201"}, &big); err == nil || big.Len() != 0 || !strings.Contains(err.Error(), "at most") {
 		t.Errorf("-n above the maximum: err = %v, output %q", err, big.String())
+	}
+}
+
+// --- joat merge (ADR 0023) ---
+
+func TestMergeCommandFastForwardAndUpToDate(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	if err := run([]string{"merge", "main"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("outside a repository: err = %v", err)
+	}
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	runOK(t, "branch", "dev")
+	runOK(t, "checkout", "dev")
+	if err := os.WriteFile("hello.txt", []byte("on dev"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "second on dev")
+	devTip, _, _ := refs.Branch(".joat", "dev")
+	runOK(t, "checkout", "main")
+
+	if got := runOK(t, "merge", "main"); got != "Already up to date.\n" {
+		t.Errorf("merge into itself: %q", got)
+	}
+	want := "Fast-forward: branch 'main' moved to " + devTip[:12] + " (merged 'dev'; 1 written, 0 removed)\n"
+	if got := runOK(t, "merge", "dev"); got != want {
+		t.Errorf("fast-forward: %q, want %q", got, want)
+	}
+	if b, _ := os.ReadFile("hello.txt"); string(b) != "on dev" {
+		t.Errorf("hello.txt after the merge = %q", b)
+	}
+	if got := runOK(t, "status"); strings.Contains(got, "hello.txt") {
+		t.Errorf("status after the merge mentions hello.txt: %q", got)
+	}
+	if got := runOK(t, "merge", "dev"); got != "Already up to date.\n" {
+		t.Errorf("second merge: %q", got)
+	}
+	if got := runOK(t, "log", "--oneline"); !strings.Contains(got, "second on dev") || !strings.Contains(got, "first") {
+		t.Errorf("log after the merge = %q", got)
+	}
+	if got := runOK(t, "fsck"); strings.Contains(got, "problem:") { // fsck also exits non-zero on a problem
+		t.Errorf("fsck after the merge reports a problem: %q", got)
+	}
+}
+
+func TestMergeCommandRefusals(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	runOK(t, "branch", "dev")
+	runOK(t, "checkout", "dev")
+	if err := os.WriteFile("dev.txt", []byte("d"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "dev.txt")
+	runOK(t, "commit", "-m", "dev work")
+	runOK(t, "checkout", "main")
+	if err := os.WriteFile("main.txt", []byte("m"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "main.txt")
+	runOK(t, "commit", "-m", "main work")
+	var out bytes.Buffer
+	if err := run([]string{"merge", "dev"}, &out); !errors.Is(err, merge.ErrDiverged) || out.Len() != 0 {
+		t.Errorf("diverged: err = %v, output %q; want ErrDiverged and no output", err, out.String())
+	}
+	for _, args := range [][]string{{"merge", "nope"}, {"merge", "-x"}} {
+		if err := run(args, &bytes.Buffer{}); err == nil {
+			t.Errorf("run(%q) succeeded", args)
+		}
+	}
+	for _, args := range [][]string{{"merge"}, {"merge", "a", "b"}} {
+		var ue usageError
+		if err := run(args, &bytes.Buffer{}); !errors.As(err, &ue) {
+			t.Errorf("run(%q) = %v, want a usage error", args, err)
+		}
 	}
 }

@@ -75,17 +75,8 @@ func Switch(project, branch string) (Result, error) {
 	}
 
 	// 1. The tree must be clean, so index = current commit = working files.
-	st, err := status.Compute(project)
-	if err != nil {
+	if err := RequireClean(project); err != nil {
 		return res, err
-	}
-	var dirty []string
-	for _, group := range [][]string{st.Added, st.Changed, st.Removed, st.Modified, st.Deleted} {
-		dirty = append(dirty, group...)
-	}
-	if len(dirty) > 0 {
-		slices.Sort(dirty)
-		return res, fmt.Errorf("%w: commit them first (%s)", ErrDirty, named(slices.Compact(dirty)))
 	}
 
 	// 2. Both trees, flattened.
@@ -108,66 +99,108 @@ func Switch(project, branch string) (Result, error) {
 		return res, fmt.Errorf("branch %s: %w", branch, err)
 	}
 
+	// 3-5. Verify, check conflicts, change the working folder and the index.
+	written, removed, err := MoveTo(project, from, to, "branch "+branch)
+	if err != nil {
+		return res, err
+	}
+	// 6. HEAD last: it makes the switch official.
+	if err := refs.SetHead(repoDir, branch); err != nil {
+		return res, err
+	}
+	res.Written, res.Removed = written, removed
+	return res, nil
+}
+
+// RequireClean returns ErrDirty (naming up to five paths) unless the index equals the current
+// commit's tree and the working files equal the index, for every tracked path. Untracked
+// files are not looked at here. Callers that change the working folder from one commit to
+// another (checkout, fast-forward merge) rely on this: with a clean tree only the
+// difference between the two commits needs to be touched.
+func RequireClean(project string) error {
+	st, err := status.Compute(project)
+	if err != nil {
+		return err
+	}
+	var dirty []string
+	for _, group := range [][]string{st.Added, st.Changed, st.Removed, st.Modified, st.Deleted} {
+		dirty = append(dirty, group...)
+	}
+	if len(dirty) > 0 {
+		slices.Sort(dirty)
+		return fmt.Errorf("%w: commit them first (%s)", ErrDirty, named(slices.Compact(dirty)))
+	}
+	return nil
+}
+
+// MoveTo changes the working folder and the index of the repository at project from the
+// files of one commit (from: path to blob ID; nil for a branch with no commits) to the files
+// of another (to). The tree must already be clean (RequireClean). It refuses, before
+// changing anything, when a blob to be written is missing or corrupt, or when an untracked
+// item is in the way. label names the source of "to" in error messages ("branch x").
+// Order of work: verify blobs, check conflicts, delete, write, then the index. It does not
+// touch HEAD or any branch: the caller does that last, because moving the pointer is what
+// makes the change official (ADR 0017, ADR 0023). It returns how many files were written
+// and removed.
+func MoveTo(project string, from, to map[string]string, label string) (written, removed int, err error) {
+	repoDir, err := repo.Check(project)
+	if err != nil {
+		return 0, 0, err
+	}
 	var remove, write []string
-	for p, id := range from {
-		if to[p] != id { // gone, or different: a different file is simply rewritten
-			if _, ok := to[p]; !ok {
-				remove = append(remove, p)
-			}
+	for p := range from {
+		if _, ok := to[p]; !ok {
+			remove = append(remove, p)
 		}
 	}
 	for p, id := range to {
-		if from[p] != id {
+		if from[p] != id { // new, or different: a different file is simply rewritten
 			write = append(write, p)
 		}
 	}
 	slices.Sort(remove)
 	slices.Sort(write)
 
-	// 3. Every blob to be written must be intact before anything changes.
+	// Every blob to be written must be intact before anything changes.
 	for _, p := range write {
 		if _, err := store.ReadBlob(repoDir, to[p]); err != nil {
-			return res, fmt.Errorf("branch %s: file %s: %w", branch, textsafe.Quote(p), err)
+			return 0, 0, fmt.Errorf("%s: file %s: %w", label, textsafe.Quote(p), err)
 		}
 	}
 
-	// 4. Nothing untracked may be in the way.
+	// Nothing untracked may be in the way.
 	// root must be absolute: pruneEmptyParents compares paths, and "." would never match.
 	root, err := filepath.Abs(project)
 	if err != nil {
-		return res, err
+		return 0, 0, err
 	}
 	if err := checkConflicts(root, write, from, to); err != nil {
-		return res, err
+		return 0, 0, err
 	}
 
-	// 5. Change the working folder, then the index, then HEAD.
+	// Change the working folder, then the index.
 	for _, p := range remove {
 		path := filepath.Join(root, filepath.FromSlash(p))
 		if err := retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return res, fmt.Errorf("remove %s: %w", textsafe.Quote(p), err)
+			return 0, 0, fmt.Errorf("remove %s: %w", textsafe.Quote(p), err)
 		}
 		pruneEmptyParents(root, path)
 	}
 	for _, p := range write {
 		if err := writeFile(repoDir, root, p, to[p]); err != nil {
-			return res, err
+			return 0, 0, err
 		}
 	}
 	ix := index.New()
 	for _, p := range slices.Sorted(maps.Keys(to)) {
 		if err := ix.Set(index.Entry{Path: p, Mode: index.ModeFile, ID: to[p]}); err != nil {
-			return res, err
+			return 0, 0, err
 		}
 	}
 	if err := ix.Write(repoDir); err != nil {
-		return res, err
+		return 0, 0, err
 	}
-	if err := refs.SetHead(repoDir, branch); err != nil {
-		return res, err
-	}
-	res.Written, res.Removed = len(write), len(remove)
-	return res, nil
+	return len(write), len(remove), nil
 }
 
 func named(paths []string) string {
