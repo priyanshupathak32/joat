@@ -72,15 +72,16 @@ func TestWalkStopsWhenVisitFailsAndReturnsThatError(t *testing.T) {
 	}
 }
 
-// A missing parent: the newer commits are visited, then the error names the child.
+// A missing parent: nothing is visited (the order needs the whole history), and the error
+// names the child.
 func TestWalkWithAMissingParent(t *testing.T) {
 	r, ids := threeCommits(t)
 	if err := os.Remove(objectFile(r, ids[0])); err != nil {
 		t.Fatal(err)
 	}
 	got, err := collect(t, r, ids[2], 0)
-	if strings.Join(got, ",") != "three,two" {
-		t.Errorf("visited %v before the failure, want three,two", got)
+	if len(got) != 0 {
+		t.Errorf("visited %v before the failure, want nothing", got)
 	}
 	if !errors.Is(err, store.ErrNotFound) || !strings.Contains(err.Error(), ids[1]) {
 		t.Errorf("err = %v; want not-found naming the child %s", err, ids[1])
@@ -96,8 +97,8 @@ func TestWalkWithABlobAsParentOrStart(t *testing.T) {
 	// Hand-made commit whose parent is a blob (Write would refuse it; the store does not look).
 	tip := handMade(t, r, []string{blob}, "child")
 	got, err := collect(t, r, tip, 0)
-	if !errors.Is(err, store.ErrWrongType) || strings.Join(got, ",") != "child" {
-		t.Errorf("parent is a blob: visited %v, err = %v; want child then ErrWrongType", got, err)
+	if !errors.Is(err, store.ErrWrongType) || len(got) != 0 || !strings.Contains(err.Error(), tip) {
+		t.Errorf("parent is a blob: visited %v, err = %v; want nothing and ErrWrongType naming the child", got, err)
 	}
 	if got, err = collect(t, r, blob, 0); !errors.Is(err, store.ErrWrongType) || len(got) != 0 {
 		t.Errorf("start is a blob: visited %v, err = %v; want nothing and ErrWrongType", got, err)
@@ -112,10 +113,10 @@ func TestWalkWithABlobAsParentOrStart(t *testing.T) {
 	}
 }
 
-// Only the first parent is followed; the others stay visible in Parents.
-func TestWalkFollowsOnlyTheFirstParent(t *testing.T) {
+// Every parent is followed, each commit is visited once, and children come before parents.
+func TestWalkFollowsEveryParentOnce(t *testing.T) {
 	r, ids := threeCommits(t)
-	side := handMade(t, r, nil, "side root") // never reached by the walk
+	side := handMadeAt(t, r, nil, "side root", 1699999999) // older than every commit of threeCommits
 	merge := handMade(t, r, []string{ids[2], side}, "merge")
 	var parents [][]string
 	var msgs []string
@@ -124,8 +125,8 @@ func TestWalkFollowsOnlyTheFirstParent(t *testing.T) {
 		msgs = append(msgs, strings.TrimSpace(c.Message))
 		return nil
 	})
-	if err != nil || strings.Join(msgs, ",") != "merge,three,two,one" {
-		t.Fatalf("Walk = %v, %v; want merge,three,two,one", msgs, err)
+	if err != nil || strings.Join(msgs, ",") != "merge,three,two,one,side root" {
+		t.Fatalf("Walk = %v, %v; want merge,three,two,one,side root", msgs, err)
 	}
 	if len(parents[0]) != 2 || parents[0][1] != side {
 		t.Errorf("merge commit parents = %v, want the side commit second", parents[0])
@@ -150,10 +151,16 @@ func TestWhenUsesTheStoredZone(t *testing.T) {
 
 func handMade(t *testing.T, r string, parents []string, msg string) string {
 	t.Helper()
+	return handMadeAt(t, r, parents, msg, 1700000000)
+}
+
+// handMadeAt writes a commit with the given parents and commit time straight into the store.
+func handMadeAt(t *testing.T, r string, parents []string, msg string, when int64) string {
+	t.Helper()
 	if _, err := store.WriteObject(r, store.KindTree, nil); err != nil {
 		t.Fatal(err)
 	}
-	c := Commit{Tree: emptyTreeID, Parents: parents, Author: tester, Time: 1700000000, Zone: "+0000", Message: msg + "\n"}
+	c := Commit{Tree: emptyTreeID, Parents: parents, Author: tester, Time: when, Zone: "+0000", Message: msg + "\n"}
 	body, err := Encode(c)
 	if err != nil {
 		t.Fatal(err)

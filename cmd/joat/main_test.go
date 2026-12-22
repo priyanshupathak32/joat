@@ -1086,11 +1086,76 @@ func TestLogShowsExtraParentsOnAMergeLine(t *testing.T) {
 	if !strings.Contains(out, "commit "+merge+"\nMerge: "+side+"\nAuthor:") {
 		t.Errorf("log lacks the Merge line:\n%s", out)
 	}
-	if strings.Count(out, "\ncommit ")+1 != 4 { // merge, third, second, first; the side commit is not followed
-		t.Errorf("log shows the wrong number of commits:\n%s", out)
+	if strings.Count(out, "\ncommit ")+1 != 5 || !strings.Contains(out, "commit "+side+"\n") { // every parent is followed (ADR 0022)
+		t.Errorf("log shows the wrong commits:\n%s", out)
+	}
+	if !strings.HasPrefix(out, "commit "+merge+"\n") {
+		t.Errorf("the merge commit must come first:\n%s", out)
 	}
 	if strings.Count(out, "Merge:") != 1 {
 		t.Errorf("only the merge commit has a Merge line:\n%s", out)
+	}
+}
+
+// --- joat merge-base (ADR 0022) ---
+
+func setBranch(t *testing.T, name, id string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(".joat", "refs", "heads", name), []byte(id+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMergeBaseCommand(t *testing.T) {
+	ids := fixedHistory(t) // main: first, second, third
+	setBranch(t, "other", handMadeCommit(t, []string{ids[1]}, "other work"))
+	if got, want := runOK(t, "merge-base", "main", "other"), ids[1]+"\n"; got != want {
+		t.Errorf("merge-base main other = %q, want %q", got, want)
+	}
+	if got, want := runOK(t, "merge-base", "other", "main"), ids[1]+"\n"; got != want {
+		t.Errorf("merge-base other main = %q, want %q", got, want)
+	}
+	if got, want := runOK(t, "merge-base", "main", "main"), ids[2]+"\n"; got != want {
+		t.Errorf("merge-base main main = %q, want %q", got, want)
+	}
+}
+
+func TestMergeBaseCommandErrors(t *testing.T) {
+	ids := fixedHistory(t)
+	setBranch(t, "unrelated", handMadeCommit(t, nil, "a different root"))
+	if err := run([]string{"merge-base", "main", "unrelated"}, &bytes.Buffer{}); !errors.Is(err, commit.ErrNoMergeBase) {
+		t.Errorf("unrelated histories: %v, want ErrNoMergeBase", err)
+	}
+	for _, args := range [][]string{{"merge-base"}, {"merge-base", "main"}, {"merge-base", "a", "b", "c"}} {
+		var ue usageError
+		if err := run(args, &bytes.Buffer{}); !errors.As(err, &ue) {
+			t.Errorf("run(%q) = %v, want a usage error", args, err)
+		}
+	}
+	var out bytes.Buffer
+	if err := run([]string{"merge-base", "main", "nosuch"}, &out); err == nil || out.Len() != 0 {
+		t.Errorf("unknown branch: err = %v, output %q; want an error and no output", err, out.String())
+	}
+	// A criss-cross history is refused and the candidates are listed.
+	x := handMadeCommit(t, []string{ids[0]}, "x")
+	y := handMadeCommit(t, []string{ids[0]}, "y")
+	setBranch(t, "m1", handMadeCommit(t, []string{x, y}, "m1"))
+	setBranch(t, "m2", handMadeCommit(t, []string{y, x}, "m2"))
+	err := run([]string{"merge-base", "m1", "m2"}, &bytes.Buffer{})
+	if !errors.Is(err, commit.ErrAmbiguousMergeBase) || !strings.Contains(err.Error(), x) || !strings.Contains(err.Error(), y) {
+		t.Errorf("criss-cross: %v, want ErrAmbiguousMergeBase listing both candidates", err)
+	}
+}
+
+func TestMergeBaseOutsideARepository(t *testing.T) {
+	inTempDir(t)
+	// Argument count is checked before the repository is touched.
+	var ue usageError
+	if err := run([]string{"merge-base", "a"}, &bytes.Buffer{}); !errors.As(err, &ue) {
+		t.Errorf("wrong argument count outside a repository: %v, want a usage error", err)
+	}
+	if err := run([]string{"merge-base", "a", "b"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("merge-base outside a repository: %v, want ErrNotRepo", err)
 	}
 }
 
@@ -1112,7 +1177,7 @@ func handMadeCommit(t *testing.T, parents []string, msg string) string {
 	return id
 }
 
-func TestLogDamagedHistoryShowsWhatItCanThenFails(t *testing.T) {
+func TestLogDamagedHistoryPrintsNothingThenFails(t *testing.T) {
 	ids := fixedHistory(t)
 	if err := os.Remove(filepath.Join(".joat", "objects", ids[0][:2], ids[0][2:])); err != nil {
 		t.Fatal(err)
@@ -1122,8 +1187,9 @@ func TestLogDamagedHistoryShowsWhatItCanThenFails(t *testing.T) {
 	if !errors.Is(err, store.ErrNotFound) || !strings.Contains(err.Error(), ids[1]) || !strings.Contains(err.Error(), ids[0]) {
 		t.Errorf("err = %v, want not-found naming the second commit and the missing first one", err)
 	}
-	if !strings.Contains(out.String(), "third") || !strings.Contains(out.String(), "second") || strings.Contains(out.String(), "first") {
-		t.Errorf("log printed %q before failing; want third and second only", out.String())
+	// The order needs the whole history, so nothing is printed (ADR 0022, a change from ADR 0015).
+	if out.Len() != 0 {
+		t.Errorf("log printed %q before failing; want nothing", out.String())
 	}
 
 	// A branch naming a missing object fails before anything is printed.

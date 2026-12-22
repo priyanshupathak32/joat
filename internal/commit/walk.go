@@ -1,39 +1,33 @@
 package commit
 
-import (
-	"fmt"
-	"time"
-)
+import "time"
 
-// Walk visits the commit with ID start, then its first parent, then that commit's first
-// parent, and so on until a commit with no parent (ADR 0015). It calls visit(id, commit)
-// for each one, newest first, and stops early when visit returns an error (which Walk
+// Walk visits the commit with ID start and every commit reachable from it through any
+// parent, each exactly once, children before parents (ADR 0022; this replaces the
+// first-parent-only walk of ADR 0015). Among the commits that may come next the newest
+// goes first, so on a straight line of history the order is the same as before. It calls
+// visit(id, commit) for each one and stops early when visit returns an error (which Walk
 // returns unchanged) or after limit commits (limit <= 0 means no limit).
 //
-// Each commit is read through Read, so an ID that is not a commit is an error. If a parent
-// cannot be read, the commits before it have already been visited and Walk returns an
-// error naming the child and the parent it could not read. Only the first parent is
-// followed; a commit with more parents is still visited and shows them in c.Parents.
-//
-// There is no check for loops: an ID is the hash of the content, including the parent's
-// ID, so a commit cannot be its own ancestor. Walk only reads; it takes no locks.
+// The whole history is read before the first visit, because the order cannot be known
+// otherwise. So a damaged or missing ancestor is reported before anything is visited,
+// with an error naming the child that pointed at it (a change from ADR 0015, which printed
+// the newer commits first), and a history longer than maxGraphCommits is refused. Each
+// commit is then read again as it is visited, so a commit that changed in between is
+// reported as an error, not shown stale. Walk only reads; it takes no locks.
 func Walk(repoDir, start string, limit int, visit func(id string, c Commit) error) error {
-	id, child := start, ""
-	for n := 0; limit <= 0 || n < limit; n++ {
+	g, err := LoadGraph(repoDir, start)
+	if err != nil {
+		return err
+	}
+	for _, id := range g.order(start, limit) {
 		c, err := Read(repoDir, id)
 		if err != nil {
-			if child != "" {
-				return fmt.Errorf("history is damaged: the parent of commit %s: %w", child, err)
-			}
 			return err
 		}
 		if err := visit(id, c); err != nil {
 			return err
 		}
-		if len(c.Parents) == 0 {
-			return nil
-		}
-		id, child = c.Parents[0], id
 	}
 	return nil
 }

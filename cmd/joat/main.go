@@ -38,11 +38,12 @@ const usage = `usage:
   joat hash-object [-w] <file>   print the object ID of a file; -w also stores it in the repository
   joat write-tree                store the staged files as tree objects and print the root tree ID
   joat commit -m <message>       commit the staged files; author from JOAT_AUTHOR_NAME and JOAT_AUTHOR_EMAIL
-  joat log [--oneline] [-n N]    show the history of the current branch, newest first
+  joat log [--oneline] [-n N]    show the history of the current branch (all parents), children before parents
   joat branch [name]             list branches (* marks the current one), or create name at the current commit
   joat diff [--staged]           show line changes: working folder vs staged, or with --staged, staged vs last commit
   joat fsck                      check that the repository is consistent (objects, branches, HEAD, index)
   joat viz [--objects] [-n N]    print the commit graph (and with --objects trees, blobs, index) as a Mermaid diagram
+  joat merge-base <branch> <branch>  print the best common ancestor commit of two branches
   joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
 
@@ -90,6 +91,8 @@ func run(args []string, stdout io.Writer) error {
 		return fsckCmd(args[1:], stdout)
 	case "viz":
 		return vizCmd(args[1:], stdout)
+	case "merge-base":
+		return mergeBaseCmd(args[1:], stdout)
 	case "cat-file":
 		return catFile(args[1:], stdout)
 	default:
@@ -325,8 +328,10 @@ func catCommit(root, id string, stdout io.Writer) error {
 	return nil
 }
 
-// logCmd implements "joat log [--oneline] [-n N]" (ADR 0015). It prints each commit as soon
-// as it is read, so a damaged old commit does not hide the newer ones.
+// logCmd implements "joat log [--oneline] [-n N]" (ADR 0015, amended by ADR 0022). It shows
+// every commit reachable from the branch, children before parents. The history is read
+// completely first (to get the order), so a damaged ancestor is reported before anything
+// is printed.
 func logCmd(args []string, stdout io.Writer) error {
 	oneline, limit := false, 0
 	for i := 0; i < len(args); i++ {
@@ -542,6 +547,36 @@ func branchCmd(args []string, stdout io.Writer) error {
 		}
 		fmt.Fprintln(stdout, mark+display(n))
 	}
+	return nil
+}
+
+// mergeBaseCmd implements "joat merge-base <branch> <branch>" (ADR 0022): it prints the best
+// common ancestor commit of the two branches. It exists to test and to teach the ancestry
+// code that "merge" is built on. Nothing is written.
+func mergeBaseCmd(args []string, stdout io.Writer) error {
+	if len(args) != 2 {
+		return usageError(usage)
+	}
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	var tips [2]string
+	for i, name := range args {
+		id, found, err := refs.Branch(root, name)
+		if err != nil {
+			return err
+		}
+		if !found {
+			return fmt.Errorf("branch %s has no commits (or does not exist)", display(name))
+		}
+		tips[i] = id
+	}
+	base, err := commit.MergeBase(root, tips[0], tips[1])
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, base)
 	return nil
 }
 
