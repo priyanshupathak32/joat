@@ -19,17 +19,22 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-D2 | Commit objects, HEAD and branch file with a lock-protected update, `joat commit -m`, `cat-file` for commits (ADR 0014) | M | Done (merged #12); learner defend pending |
 | M001-D3 | `status` compares the index with the HEAD tree (flatten a tree to path -> blob); amend ADR 0011 | M | Done (merged #13); learner defend pending |
 | M001-E | History (`joat log [--oneline] [-n N]`, `commit.Walk`) (ADR 0015) | M | Done (merged #16, ADR 0015); learner defend pending |
-| M001-B1 | `joat branch [name]`: list and create branches (ADR 0016); `checkout` is B2 | S | Built; PR #17 (CI green on 3 OS, unmerged); critic r1 no blocker/major; learner defend pending |
-| M001-B2 | `joat checkout <branch>`: switch HEAD, index and working files, refusing to lose work (ADR 0017) | M | Built; PR #18 stacked on #17 (CI green on 3 OS, unmerged); critic r1 1 blocker + 4 major fixed, r2 clean; learner defend pending |
-| M001-DF1 | `joat diff [--staged]` with a tested line-diff package (ADR 0018) | M | Built; PR #19 stacked on #18 (CI green on 3 OS, unmerged); critic r1 4 major, r2 1 major, all fixed; learner defend pending |
-| M001-H1a | `joat fsck`: read-only consistency check (ADR 0019); first part of M001-H1 (name rules and `Walk` context remain) | M | Built; PR #20 stacked on #19 (CI green on 3 OS, unmerged); critic r1 2 major fixed, no r2; learner defend pending |
+| M001-B1 | `joat branch [name]`: list and create branches (ADR 0016); `checkout` is B2 | S | Done (merged #17, ADR 0016); learner defend pending |
+| M001-B2 | `joat checkout <branch>`: switch HEAD, index and working files, refusing to lose work (ADR 0017) | M | Done (merged #18, ADR 0017); critic r1 1 blocker + 4 major fixed, r2 clean; learner defend pending |
+| M001-DF1 | `joat diff [--staged]` with a tested line-diff package (ADR 0018) | M | Done (merged #19, ADR 0018); learner defend pending |
+| M001-H1a | `joat fsck`: read-only consistency check (ADR 0019); first part of M001-H1 (name rules and `Walk` context remain) | M | Done (merged #20, ADR 0019); learner defend pending |
 | M001-V1 | Mermaid architecture diagrams in `docs/architecture.md`, linked from the README | S | Done (merged #10); check rendering on GitHub |
-| M001-V2 | `joat viz`: print the object graph and index as Mermaid (later also DOT), a learning and debugging aid, not the product UI | M | Built; ADR 0020; PR pending; critic r1 4 major + 7 minor fixed, r2 in progress; check a rendered sample on GitHub; learner defend pending |
+| M001-V2 | `joat viz`: print the object graph and index as Mermaid (later also DOT), a learning and debugging aid, not the product UI | M | Done (merged #21, ADR 0020); output not checked in a real Mermaid renderer; learner defend pending |
+| M001-M1 | Ancestry: full-graph ancestor walk, `MergeBase`, `joat merge-base`, `log` follows all parents | M | Sprint 4, in progress |
+| M001-M2a | `joat merge <branch>`: already up to date and fast-forward (checkout safety rules) | M | Sprint 4, planned |
+| M001-M2b | `joat merge`: path-level three-way merge, two-parent merge commit; refuses on conflict, dirty state, no base, criss-cross | M | Sprint 4, planned |
+| M001-M3 | Update `docs/architecture.md` and README for Sprints 3-4; `viz` draws merge commits | S | Sprint 4, planned |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
 | M001-G2 | Study guide for sprint 2 (ADR 0010): full, short PDF, demo output | M | Written (`notes/study-guides/sprint-2.md`, `sprint-2-short.pdf`); awaiting learner read |
+| M001-G3 | Sprint 3 study guide (md + pdf, demo) | S | Done (written, learner has not read it) |
 | M001-H1 | Hardening leftovers: name rules (Windows reserved names, Unicode forms, case-only duplicates), `fsck` (leaf blobs, child kinds, orphans), `Walk` context | M | Todo (ADR 0011, 0013, 0015 known gaps) |
 | M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
-| M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Built (ADR 0021); PR pending; critic pending; learner defend pending |
+| M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Done (merged #22, ADR 0021); learner defend pending |
 | M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff); write its ADR and acceptance criteria | S | After M001 |
 | M003 | Hub: HTTP hosting, push/pull, tokens, Postgres metadata, rate limiting and ref cache (ADR 0012) | L | Icebox, after M001/M002 |
 | M004 | Code review: pull requests, reviews, required checks, branch protection, CODEOWNERS (ADR 0012) | L | Icebox |
