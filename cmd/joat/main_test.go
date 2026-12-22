@@ -1713,13 +1713,15 @@ func TestMergeCommandRefusals(t *testing.T) {
 	if err := run([]string{"merge", "dev"}, &out); !errors.Is(err, merge.ErrDiverged) || out.Len() != 0 {
 		t.Errorf("diverged: err = %v, output %q; want ErrDiverged and no output", err, out.String())
 	}
-	for _, args := range [][]string{{"merge"}, {"merge", "a", "b"}, {"merge", "nope"}, {"merge", "-x"}} {
+	for _, args := range [][]string{{"merge", "nope"}, {"merge", "-x"}} {
 		if err := run(args, &bytes.Buffer{}); err == nil {
 			t.Errorf("run(%q) succeeded", args)
 		}
 	}
-	var ue usageError
-	if err := run([]string{"merge"}, &bytes.Buffer{}); !errors.As(err, &ue) {
-		t.Errorf("no argument: %v, want a usage error", err)
+	for _, args := range [][]string{{"merge"}, {"merge", "a", "b"}} {
+		var ue usageError
+		if err := run(args, &bytes.Buffer{}); !errors.As(err, &ue) {
+			t.Errorf("run(%q) = %v, want a usage error", args, err)
+		}
 	}
 }

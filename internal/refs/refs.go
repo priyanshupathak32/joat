@@ -157,6 +157,32 @@ func Update(repoDir, name, oldID, newID string) error {
 	return nil
 }
 
+// CheckUpdate reports, without changing anything, whether Update(repoDir, name, oldID, ...)
+// would be refused right now: ErrLocked if the lock file exists (another commit, or a crash
+// left it), ErrMoved if the branch is not at oldID. It is a preflight for callers that must
+// change other things (working files) before calling Update and want to find a stale lock
+// first. It is not a reservation: another process can still take the lock afterwards, so
+// Update remains the only authority.
+func CheckUpdate(repoDir, name, oldID string) error {
+	if err := ValidBranch(name); err != nil {
+		return err
+	}
+	lock := branchPath(repoDir, name) + ".lock"
+	if _, err := os.Lstat(lock); err == nil {
+		return fmt.Errorf("%w: another commit is in progress, or a crash left %s; delete it if no joat is running", ErrLocked, lock)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("check branch %s: %w", name, err)
+	}
+	cur, found, err := Branch(repoDir, name)
+	if err != nil {
+		return err
+	}
+	if (oldID == "" && found) || (oldID != "" && (!found || cur != oldID)) {
+		return fmt.Errorf("%w: %s changed; run the command again", ErrMoved, name)
+	}
+	return nil
+}
+
 // readFileRetry is os.ReadFile with a few quick retries on any error other than "does not
 // exist". On Windows, opening a file at the instant another process renames over it fails
 // with a sharing violation; a retry a few milliseconds later succeeds.

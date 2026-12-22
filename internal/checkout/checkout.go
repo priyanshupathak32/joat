@@ -100,7 +100,7 @@ func Switch(project, branch string) (Result, error) {
 	}
 
 	// 3-5. Verify, check conflicts, change the working folder and the index.
-	res.Written, res.Removed, err = MoveTo(project, from, to, "branch "+branch)
+	written, removed, err := MoveTo(project, from, to, "branch "+branch)
 	if err != nil {
 		return res, err
 	}
@@ -108,6 +108,7 @@ func Switch(project, branch string) (Result, error) {
 	if err := refs.SetHead(repoDir, branch); err != nil {
 		return res, err
 	}
+	res.Written, res.Removed = written, removed
 	return res, nil
 }
 

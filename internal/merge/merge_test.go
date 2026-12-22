@@ -209,8 +209,12 @@ func TestAlreadyUpToDate(t *testing.T) {
 	}
 	// Up to date even with local changes: it writes nothing, so nothing can be lost.
 	put(t, dir, "a.txt", "edited")
+	dirty := snapshot(t, dir)
 	if res, err := Merge(dir, "main"); err != nil || !res.UpToDate {
 		t.Errorf("dirty tree, ancestor: %+v, %v; want up to date", res, err)
+	}
+	if snapshot(t, dir) != dirty {
+		t.Error("an up-to-date merge with a dirty tree changed the repository")
 	}
 }
 
@@ -284,6 +288,11 @@ func TestUntrackedFilesNotInTheWaySurvive(t *testing.T) {
 func TestBranchNameErrors(t *testing.T) {
 	dir := ahead(t)
 	before := snapshot(t, dir)
+	// A different spelling of the current branch is refused for that reason, on every file
+	// system (not by luck of the file system being case-sensitive).
+	if _, err := Merge(dir, "Main"); !errors.Is(err, checkout.ErrNoSuchBranch) || !strings.Contains(err.Error(), "is spelled") {
+		t.Errorf("Merge(Main) = %v, want the 'is spelled' refusal", err)
+	}
 	for _, name := range []string{"nosuch", "Main", "bad name/..", "-x", ""} {
 		if _, err := Merge(dir, name); err == nil {
 			t.Errorf("Merge(%q) succeeded", name)
@@ -325,19 +334,63 @@ func TestFastForwardFromABranchWithNoCommits(t *testing.T) {
 	clean(t, dir)
 }
 
-// The branch moved after the check (another process committed): the update must fail, not
-// overwrite. Simulated through the lock file refs.Update honours.
-func TestBranchUpdateFailureIsReported(t *testing.T) {
+// A stale lock file (a crash left it) must be found BEFORE any file changes: the merge fails
+// with ErrLocked and files, index and branches are exactly as they were, so deleting the lock
+// and running the merge again just works.
+func TestStaleBranchLockIsFoundBeforeAnyFileChanges(t *testing.T) {
 	dir := ahead(t)
 	lock := filepath.Join(rd(dir), "refs", "heads", "main.lock")
 	if err := os.WriteFile(lock, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
+	before := snapshot(t, dir)
 	mainTip := tip(t, dir, "main")
 	if _, err := Merge(dir, "feature"); !errors.Is(err, refs.ErrLocked) {
 		t.Fatalf("err = %v, want ErrLocked", err)
 	}
-	if tip(t, dir, "main") != mainTip {
-		t.Error("the branch moved although its lock was held")
+	if snapshot(t, dir) != before || tip(t, dir, "main") != mainTip {
+		t.Error("a merge refused for a stale lock changed files, index or the branch")
 	}
+	clean(t, dir)
+	if err := os.Remove(lock); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := Merge(dir, "feature"); err != nil || !res.FastForward {
+		t.Errorf("after deleting the lock: %+v, %v; want a fast-forward", res, err)
+	}
+}
+
+func TestUnrelatedHistoriesAreDiverged(t *testing.T) {
+	dir := ahead(t)
+	// A branch whose only commit has no parent in common with main.
+	id := rootCommit(t, dir)
+	if err := os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "island"), []byte(id+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, dir)
+	if _, err := Merge(dir, "island"); !errors.Is(err, ErrDiverged) {
+		t.Errorf("err = %v, want ErrDiverged", err)
+	}
+	if snapshot(t, dir) != before {
+		t.Error("a refused merge changed the repository")
+	}
+}
+
+// rootCommit writes a commit with no parents and an empty tree straight into the store.
+func rootCommit(t *testing.T, dir string) string {
+	t.Helper()
+	treeID, err := store.WriteObject(rd(dir), store.KindTree, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := commit.Encode(commit.Commit{Tree: treeID, Author: commit.Identity{Name: "T", Email: "t@example.com"},
+		Time: 1700000000, Zone: "+0000", Message: "island\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.WriteObject(rd(dir), store.KindCommit, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
 }

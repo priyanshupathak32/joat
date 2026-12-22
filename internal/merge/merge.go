@@ -79,6 +79,9 @@ func Merge(project, branch string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	if tip.Branch != cur { // HEAD changed between the two reads (another process ran checkout)
+		return res, fmt.Errorf("HEAD changed while merging (was %s, now %s); run the command again", textsafe.Quote(cur), textsafe.Quote(tip.Branch))
+	}
 	res.From, res.To = tip.Commit, targetID
 
 	if tip.Commit != "" {
@@ -101,6 +104,13 @@ func Merge(project, branch string) (Result, error) {
 	if err := checkout.RequireClean(project); err != nil {
 		return res, err
 	}
+	// The branch update must be possible BEFORE any file changes: a stale lock file (a crash
+	// left one) would otherwise be found only after the working folder and the index had
+	// moved, leaving a tree that looks like uncommitted changes. This is a preflight, not a
+	// reservation (see refs.CheckUpdate); the real Update below can still lose a race.
+	if err := refs.CheckUpdate(repoDir, cur, tip.Commit); err != nil {
+		return res, err
+	}
 	var from map[string]string
 	if tip.Commit != "" {
 		if from, err = tree.Flatten(repoDir, tip.Tree); err != nil {
@@ -119,9 +129,10 @@ func Merge(project, branch string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	// The branch moves last: it is what makes the merge official. If it moved meanwhile
-	// (another process committed) this fails and the files are already the new ones; status
-	// then shows the difference (a known gap, as in ADR 0017).
+	// The branch moves last: it is what makes the merge official. A stale lock or a moved
+	// branch was ruled out above; if another process takes the lock or commits in the few
+	// milliseconds since, this fails and the files are already the new ones; status then
+	// shows the difference (a known gap, as in ADR 0017).
 	if err := refs.Update(repoDir, cur, tip.Commit, targetID); err != nil {
 		return res, err
 	}

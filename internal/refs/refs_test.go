@@ -195,6 +195,43 @@ func TestUpdateRefusesWhileLockedAndKeepsSomeoneElsesLock(t *testing.T) {
 	}
 }
 
+// CheckUpdate answers the same questions as Update would, but writes nothing.
+func TestCheckUpdateMatchesUpdateWithoutWriting(t *testing.T) {
+	r := newRepo(t)
+	if err := CheckUpdate(r, "main", ""); err != nil { // no branch, none expected
+		t.Errorf("fresh branch: %v", err)
+	}
+	if err := Update(r, "main", "", idA); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckUpdate(r, "main", idA); err != nil {
+		t.Errorf("branch at the expected value: %v", err)
+	}
+	for name, old := range map[string]string{"wrong value": idB, "expects none but exists": ""} {
+		if err := CheckUpdate(r, "main", old); !errors.Is(err, ErrMoved) {
+			t.Errorf("%s: err = %v, want ErrMoved", name, err)
+		}
+	}
+	if err := CheckUpdate(r, "other", idA); !errors.Is(err, ErrMoved) {
+		t.Errorf("missing branch with an old value: %v, want ErrMoved", err)
+	}
+	if err := CheckUpdate(r, "bad name/..", ""); err == nil {
+		t.Error("invalid name accepted")
+	}
+	lock := filepath.Join(r, "refs", "heads", "main.lock")
+	write(t, lock, "held\n")
+	err := CheckUpdate(r, "main", idA)
+	if !errors.Is(err, ErrLocked) || !strings.Contains(err.Error(), lock) {
+		t.Errorf("locked: err = %v, want ErrLocked naming the lock", err)
+	}
+	if data, rerr := os.ReadFile(lock); rerr != nil || string(data) != "held\n" {
+		t.Errorf("CheckUpdate disturbed the lock file: %q, %v", data, rerr)
+	}
+	if id, _, _ := Branch(r, "main"); id != idA {
+		t.Errorf("CheckUpdate changed the branch to %s", id)
+	}
+}
+
 func TestUpdateRejectsBadArguments(t *testing.T) {
 	r := newRepo(t)
 	for _, tt := range []struct{ branch, old, id string }{
