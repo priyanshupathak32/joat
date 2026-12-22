@@ -77,7 +77,8 @@ func Combine(base, ours, theirs map[string]string) (map[string]string, []Conflic
 	}
 
 	// A path that is a file must not also be a folder. Checking every proper parent folder
-	// of every result path finds each such clash once, on the file's path.
+	// of every result path finds each such clash on the file's path (once per path under it;
+	// the duplicates are removed below).
 	for p := range merged {
 		for rest := p; ; {
 			i := strings.LastIndexByte(rest, '/')

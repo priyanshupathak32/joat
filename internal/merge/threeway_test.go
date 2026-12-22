@@ -34,6 +34,7 @@ func TestCombineOnePathAtATime(t *testing.T) {
 		{name: "added differently on both sides", base: m{}, ours: m{"n": "1"}, theirs: m{"n": "2"}, conflictPaths: []string{"n"}, wantReasonSubstring: "added differently"},
 		{name: "ours made a file, theirs a folder", base: m{}, ours: m{"x": "1"}, theirs: m{"x/y": "2"}, conflictPaths: []string{"x"}, wantReasonSubstring: "file on one side and a folder"},
 		{name: "theirs made a file, ours a folder, deeper", base: m{}, ours: m{"p/q/r": "1"}, theirs: m{"p/q": "2"}, conflictPaths: []string{"p/q"}, wantReasonSubstring: "file on one side and a folder"},
+		{name: "a file with several paths under it is reported once", base: m{}, ours: m{"x": "1"}, theirs: m{"x/a": "2", "x/b": "3"}, conflictPaths: []string{"x"}, wantReasonSubstring: "file on one side and a folder"},
 		{name: "one clean path and two conflicts, sorted", base: m{"a": "1", "b": "1", "c": "1"}, ours: m{"a": "2", "b": "2", "c": "1"}, theirs: m{"a": "3", "b": "3", "c": "9"}, conflictPaths: []string{"a", "b"}},
 	}
 	for _, c := range cases {

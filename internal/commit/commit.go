@@ -64,7 +64,7 @@ func (id Identity) Validate() error {
 // Commit is a decoded commit object.
 type Commit struct {
 	Tree    string   // root tree ID
-	Parents []string // zero for a first commit, one normally, more for merges (not built yet)
+	Parents []string // zero for a first commit, one normally, more for merges (`joat merge`, ADR 0024)
 	Author  Identity
 	Time    int64  // unix seconds, not negative
 	Zone    string // "+hhmm" or "-hhmm": the writer's offset from UTC, kept for display

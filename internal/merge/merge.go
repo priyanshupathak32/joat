@@ -176,7 +176,7 @@ func Merge(project, branch string, opt Options) (Result, error) {
 func mergeThreeWay(project, repoDir string, g *commit.Graph, tip commit.Tip, theirsID string, res Result, opt Options) (Result, error) {
 	cur, branch := res.Current, res.Branch
 	if err := opt.Author.Validate(); err != nil {
-		return res, fmt.Errorf("a merge commit needs an author: %w", err)
+		return res, fmt.Errorf("a merge commit needs an author (the command line reads JOAT_AUTHOR_NAME and JOAT_AUTHOR_EMAIL): %w", err)
 	}
 	msg := opt.Message
 	if msg == "" {

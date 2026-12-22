@@ -12,7 +12,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/fsck"
 	"github.com/priyanshupathak32/joat/internal/refs"
-	"github.com/priyanshupathak32/joat/internal/store"
+	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
 var mergeTime = time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
@@ -174,8 +174,9 @@ func TestConflictsRefuseAndChangeNothing(t *testing.T) {
 			before := snapshot(t, dir)
 			mainTip, featureTip := tip(t, dir, "main"), tip(t, dir, "feature")
 			_, err := Merge(dir, "feature", opts(""))
-			if !errors.Is(err, ErrConflicts) || !strings.Contains(err.Error(), `"`+c.path+`"`) && !strings.Contains(err.Error(), c.path) {
-				t.Fatalf("err = %v, want ErrConflicts naming %s", err, c.path)
+			if !errors.Is(err, ErrConflicts) || !strings.Contains(err.Error(), "path(s) changed on both sides") ||
+				!strings.Contains(err.Error(), `"`+c.path+`" (`) { // the path, quoted, followed by its reason
+				t.Fatalf("err = %v, want ErrConflicts naming %q", err, c.path)
 			}
 			if snapshot(t, dir) != before || tip(t, dir, "main") != mainTip || tip(t, dir, "feature") != featureTip {
 				t.Error("a conflicting merge changed files, index or a branch")
@@ -203,22 +204,24 @@ func TestThreeWayMergeRefusals(t *testing.T) {
 		setup func(t *testing.T, dir string)
 		opt   Options
 		want  error
+		early bool // refused before anything is written, not even objects
 	}{
-		{"modified tracked file", func(t *testing.T, dir string) { put(t, dir, "b.txt", "edited") }, opts(""), checkout.ErrDirty},
-		{"untracked file in the way", func(t *testing.T, dir string) { put(t, dir, "f.txt", "mine") }, opts(""), checkout.ErrConflict},
+		{"modified tracked file", func(t *testing.T, dir string) { put(t, dir, "b.txt", "edited") }, opts(""), checkout.ErrDirty, false},
+		{"untracked file in the way", func(t *testing.T, dir string) { put(t, dir, "f.txt", "mine") }, opts(""), checkout.ErrConflict, false},
 		{"stale branch lock", func(t *testing.T, dir string) {
 			if err := os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "main.lock"), nil, 0o644); err != nil {
 				t.Fatal(err)
 			}
-		}, opts(""), refs.ErrLocked},
-		{"no author", func(t *testing.T, dir string) {}, Options{Now: mergeTime}, nil},
-		{"message that is only blanks", func(t *testing.T, dir string) {}, opts(" \n"), nil},
+		}, opts(""), refs.ErrLocked, false},
+		{"no author", func(t *testing.T, dir string) {}, Options{Now: mergeTime}, nil, true},
+		{"message that is only blanks", func(t *testing.T, dir string) {}, opts(" \n"), nil, true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			dir := split(t)
 			c.setup(t, dir)
 			before := snapshot(t, dir)
+			objects := countObjects(t, dir)
 			mainTip := tip(t, dir, "main")
 			_, err := Merge(dir, "feature", c.opt)
 			if err == nil || c.want != nil && !errors.Is(err, c.want) {
@@ -226,6 +229,10 @@ func TestThreeWayMergeRefusals(t *testing.T) {
 			}
 			if snapshot(t, dir) != before || tip(t, dir, "main") != mainTip {
 				t.Error("a refused merge changed files, index or the branch")
+			}
+			// Validation of the author, message and time comes before ANY object is written.
+			if c.early && countObjects(t, dir) != objects {
+				t.Error("a merge refused for its author or message still wrote objects")
 			}
 		})
 	}
@@ -265,7 +272,7 @@ func TestCrissCrossIsRefused(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "feature"), []byte(revID+"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Work on top of both so they diverge again.
+	// main goes on, so main and feature diverge again (feature already is a merge of the same two commits).
 	put(t, dir, "z1.txt", "1")
 	save(t, dir, "main z", "z1.txt")
 	// feature's working files do not matter for the refusal, which happens before any check of them.
@@ -279,38 +286,60 @@ func TestCrissCrossIsRefused(t *testing.T) {
 	}
 }
 
-// A merged result with no files at all is still a valid commit (the empty tree).
-func TestThreeWayMergeThatDeletesEverything(t *testing.T) {
+// A merged result with no files at all is still a valid commit (the empty tree): ours deletes
+// x, theirs deletes y, so nothing is left. This exercises tree.Build on an empty index, MoveTo
+// with an empty target (every file removed, folders pruned) and status against an empty tree.
+func TestThreeWayMergeWhoseResultHasNoFiles(t *testing.T) {
 	dir := project(t)
 	put(t, dir, "x.txt", "x")
-	save(t, dir, "one", "x.txt")
-	if _, err := refs.Create(rd(dir), "gone"); err != nil {
+	put(t, dir, "sub/y.txt", "y")
+	save(t, dir, "one", "x.txt", "sub")
+	if _, err := refs.Create(rd(dir), "other"); err != nil {
 		t.Fatal(err)
 	}
-	switchTo(t, dir, "gone")
-	remove(t, dir, "x.txt")
-	// an empty index cannot be committed with Do, so write the commit by hand
-	emptyTree, err := store.WriteObject(rd(dir), store.KindTree, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	parent := tip(t, dir, "gone")
-	id, err := commit.Write(rd(dir), commit.Commit{Tree: emptyTree, Parents: []string{parent},
-		Author: commit.Identity{Name: "T", Email: "t@example.com"}, Time: 1700000000, Zone: "+0000", Message: "delete all\n"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "gone"), []byte(id+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	remove(t, dir, "x.txt") // on main: delete x
+	commitIndex(t, dir, "main deletes x")
+	switchTo(t, dir, "other")
+	remove(t, dir, "sub/y.txt") // on other: delete y
+	commitIndex(t, dir, "other deletes y")
 	switchTo(t, dir, "main")
-	put(t, dir, "y.txt", "y")
-	save(t, dir, "main adds y", "y.txt")
-	if _, err := Merge(dir, "gone", opts("")); err != nil {
+	res, err := Merge(dir, "other", opts(""))
+	if err != nil || !res.Merged {
+		t.Fatalf("Merge = %+v, %v", res, err)
+	}
+	if exists(dir, "x.txt") || exists(dir, "sub/y.txt") || exists(dir, "sub") {
+		t.Error("files or folders are left after a merge that deletes everything")
+	}
+	mc, err := commit.Read(rd(dir), res.To)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if exists(dir, "x.txt") || read(t, dir, "y.txt") != "y" {
-		t.Error("files after the merge are wrong")
+	if got, _ := tree.Flatten(rd(dir), mc.Tree); len(got) != 0 {
+		t.Errorf("merge commit tree holds %v, want nothing", got)
 	}
 	clean(t, dir)
+}
+
+// commitIndex commits the current index even when it is empty (commit.Do refuses an empty
+// first commit but accepts a deletion on top of a parent), through the normal path.
+func commitIndex(t *testing.T, dir, msg string) {
+	t.Helper()
+	clock = clock.Add(time.Minute)
+	if _, err := commit.Do(rd(dir), commit.Input{
+		Author: commit.Identity{Name: "T", Email: "t@example.com"}, Message: msg, Now: clock}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// countObjects counts the files in the object store.
+func countObjects(t *testing.T, dir string) int {
+	t.Helper()
+	n := 0
+	filepath.WalkDir(filepath.Join(rd(dir), "objects"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && d.Type().IsRegular() {
+			n++
+		}
+		return nil
+	})
+	return n
 }
