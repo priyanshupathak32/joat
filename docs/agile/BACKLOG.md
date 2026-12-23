@@ -29,6 +29,8 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-M2a | `joat merge <branch>`: already up to date and fast-forward (checkout safety rules) | M | Done (merged #25, ADR 0023); learner defend pending |
 | M001-M2b | `joat merge`: path-level three-way merge, two-parent merge commit; refuses on conflict, dirty state, no base, criss-cross | M | Done (merged #26, ADR 0024); learner defend pending |
 | M001-M3 | Update `docs/architecture.md` and README for Sprints 3-4; `viz` draws merge commits | S | Done (merged #27); diagrams not render-checked |
+| M001-M4a | Line-level three-way merge (`diff.Merge3`) | M | Built 2026-12-23 (ADR 0025), PR open; learner defend pending |
+| M001-M4b | Conflict markers, finish with `joat commit`, `joat merge --abort` | L | Built 2026-12-23 (ADR 0026), PR open; learner defend pending |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
 | M001-G2 | Study guide for sprint 2 (ADR 0010): full, short PDF, demo output | M | Written (`notes/study-guides/sprint-2.md`, `sprint-2-short.pdf`); awaiting learner read |
 | M001-G3 | Sprint 3 study guide (md + pdf, demo) | S | Done (written, learner has not read it) |

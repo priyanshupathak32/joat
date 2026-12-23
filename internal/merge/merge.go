@@ -4,8 +4,10 @@
 //   - the current branch is part of the branch's history: the current branch simply moves
 //     forward to it (a fast-forward, ADR 0023);
 //   - the two have each gone their own way: a three-way merge at the level of whole files
-//     (ADR 0024), recorded as a merge commit with two parents. If both sides changed the same
-//     path differently it refuses and changes nothing.
+//     (ADR 0024), recorded as a merge commit with two parents. A text file both sides changed
+//     is merged line by line (ADR 0025); where the changes overlap, it is left with conflict
+//     markers for a person to finish or abort (ADR 0026). Any other conflict refuses and
+//     changes nothing.
 package merge
 
 import (
@@ -18,9 +20,12 @@ import (
 
 	"github.com/priyanshupathak32/joat/internal/checkout"
 	"github.com/priyanshupathak32/joat/internal/commit"
+	"github.com/priyanshupathak32/joat/internal/diff"
 	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/mergestate"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
+	"github.com/priyanshupathak32/joat/internal/store"
 	"github.com/priyanshupathak32/joat/internal/textsafe"
 	"github.com/priyanshupathak32/joat/internal/tree"
 )
@@ -29,8 +34,9 @@ import (
 // history at all, so there is nothing to merge them against.
 var ErrDiverged = errors.New("the branches have diverged")
 
-// ErrConflicts is returned when both sides changed the same path differently. The error text
-// names up to five of them; Merge changed nothing.
+// ErrConflicts is returned when both sides changed the same path and the changes cannot be
+// combined. If Result.Conflicts is empty, Merge changed nothing; otherwise it left those
+// files with conflict markers. The error text names up to five paths.
 var ErrConflicts = errors.New("merge conflicts")
 
 // maxNamed caps how many conflicting paths an error names.
@@ -46,15 +52,17 @@ type Options struct {
 
 // Result says what Merge did.
 type Result struct {
-	Branch      string // the branch that was merged in
-	Current     string // the branch that was current
-	UpToDate    bool   // nothing to do: Branch is already part of the current history
-	FastForward bool   // the current branch moved forward to Branch's commit
-	Merged      bool   // a merge commit with two parents was created
-	From, To    string // commit IDs the current branch moved between (From is "" on a branch with no commits); To is the new merge commit after a merge
-	Base        string // the merge base (set for a merge commit)
-	Written     int    // files created or changed
-	Removed     int    // files deleted
+	Branch      string   // the branch that was merged in
+	Current     string   // the branch that was current
+	UpToDate    bool     // nothing to do: Branch is already part of the current history
+	FastForward bool     // the current branch moved forward to Branch's commit
+	Merged      bool     // a merge commit with two parents was created
+	From, To    string   // commit IDs the current branch moved between (From is "" on a branch with no commits); To is the new merge commit after a merge
+	Base        string   // the merge base (set for a merge commit)
+	Written     int      // files created or changed
+	Removed     int      // files deleted
+	Conflicts   []string // files left with conflict markers; no commit was made
+	Unstaged    []string // by Abort: staged entries dropped because they clashed with a restored file
 }
 
 // Merge merges branch into the current branch of the repository at project (the folder that
@@ -80,6 +88,11 @@ func Merge(project, branch string, opt Options) (Result, error) {
 	repoDir, err := repo.Check(project)
 	if err != nil {
 		return res, err
+	}
+	if st, err := commit.PendingMerge(repoDir); err != nil {
+		return res, err
+	} else if st != nil {
+		return res, mergestate.ErrInProgress
 	}
 	cur, err := refs.Head(repoDir)
 	if err != nil {
@@ -168,16 +181,14 @@ func Merge(project, branch string, opt Options) (Result, error) {
 }
 
 // mergeThreeWay is the case where both branches have commits the other lacks (ADR 0024).
-// Everything that can fail is checked before the first file changes: the author and message,
-// the merge base, a clean tree, the branch update, the combination of the three snapshots.
+// Everything that can fail is checked before the first file changes: the message and time,
+// the merge base, a clean tree, the branch update, the combination of the three snapshots,
+// and for a merge commit the author. With conflicting lines it stops in stopOnConflicts.
 // Then, in this order: the new trees and the merge commit are written (unreferenced objects
 // until the very end), the working folder and the index move to the combined files, and the
 // current branch moves to the merge commit last.
 func mergeThreeWay(project, repoDir string, g *commit.Graph, tip commit.Tip, theirsID string, res Result, opt Options) (Result, error) {
 	cur, branch := res.Current, res.Branch
-	if err := opt.Author.Validate(); err != nil {
-		return res, fmt.Errorf("a merge commit needs an author (the command line reads JOAT_AUTHOR_NAME and JOAT_AUTHOR_EMAIL): %w", err)
-	}
 	msg := opt.Message
 	if msg == "" {
 		msg = "Merge branch '" + branch + "'"
@@ -231,9 +242,20 @@ func mergeThreeWay(project, repoDir string, g *commit.Graph, tip commit.Tip, the
 		return res, err
 	}
 
-	merged, conflicts := Combine(baseFiles, ours, theirs)
+	merged, conflicts := combine(baseFiles, ours, theirs)
+	marked := map[string]string{} // path -> blob of the text with conflict markers
 	if len(conflicts) > 0 {
-		return res, conflictError(conflicts)
+		if marked, err = mergeLines(repoDir, baseFiles, ours, theirs, merged, conflicts, cur, branch); err != nil {
+			return res, err
+		}
+	}
+	if len(marked) > 0 {
+		return stopOnConflicts(project, repoDir, ours, merged, marked, res, mergestate.State{
+			Ours: tip.Commit, Theirs: theirsID, Branch: branch, Message: message,
+		})
+	}
+	if err := opt.Author.Validate(); err != nil {
+		return res, fmt.Errorf("a merge commit needs an author (the command line reads JOAT_AUTHOR_NAME and JOAT_AUTHOR_EMAIL): %w", err)
 	}
 
 	ix := index.New()
@@ -263,6 +285,153 @@ func mergeThreeWay(project, repoDir string, g *commit.Graph, tip commit.Tip, the
 	}
 	res.Merged, res.To = true, mergeID
 	return res, nil
+}
+
+// mergeLines merges, line by line, the files both sides changed. Results without overlaps
+// are added to merged; the others are returned as marked-up blobs. If any conflict is not
+// such a file (deleted on one side, file against folder) or cannot be read as lines
+// (binary, too large), it returns an error for all of them and the working folder is not
+// touched. Blobs written before a late refusal are unreferenced and harmless.
+func mergeLines(repoDir string, base, ours, theirs, merged map[string]string, conflicts []Conflict, cur, branch string) (map[string]string, error) {
+	for _, c := range conflicts {
+		if c.Reason != reasonBothChanged && c.Reason != reasonBothAdded {
+			return nil, conflictError(conflicts)
+		}
+	}
+	read := func(id string) (string, error) {
+		if id == "" { // added on both sides: there is no base version
+			return "", nil
+		}
+		b, err := store.ReadBlob(repoDir, id)
+		return string(b), err
+	}
+	marked := map[string]string{}
+	for i, c := range conflicts {
+		var texts [3]string
+		for j, id := range []string{base[c.Path], ours[c.Path], theirs[c.Path]} {
+			t, err := read(id)
+			if err != nil {
+				return nil, fmt.Errorf("file %s: %w", textsafe.Quote(c.Path), err)
+			}
+			texts[j] = t
+		}
+		text, n, err := diff.Merge3(texts[0], texts[1], texts[2], cur, branch)
+		if errors.Is(err, diff.ErrBinary) || errors.Is(err, diff.ErrTooLarge) {
+			conflicts[i].Reason += ", " + err.Error()
+			return nil, conflictError(conflicts)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("file %s: %w", textsafe.Quote(c.Path), err)
+		}
+		id, err := store.WriteBlob(repoDir, []byte(text))
+		if err != nil {
+			return nil, err
+		}
+		if n == 0 {
+			merged[c.Path] = id
+		} else {
+			marked[c.Path] = id
+		}
+	}
+	return marked, nil
+}
+
+// stopOnConflicts puts the merge result, markers included, into the working folder and the
+// index, records the merge, and leaves the branch where it is. The record is written after
+// every check and before the first file changes, as "started"; it becomes "ready" (and can be
+// committed) only once everything is in place.
+func stopOnConflicts(project, repoDir string, ours, merged, marked map[string]string, res Result, st mergestate.State) (Result, error) {
+	maps.Copy(merged, marked)
+	st.Conflicts = marked
+	for p, id := range merged {
+		if ours[p] != id {
+			st.Touched = append(st.Touched, p)
+		}
+	}
+	for p := range ours {
+		if _, ok := merged[p]; !ok {
+			st.Touched = append(st.Touched, p)
+		}
+	}
+	slices.Sort(st.Touched)
+
+	recorded := false
+	written, removed, err := checkout.MoveToAfter(project, ours, merged, "the merge of branch "+st.Branch, func() error {
+		err := st.Write(repoDir)
+		recorded = err == nil
+		return err
+	})
+	if err == nil {
+		st.Ready = true
+		err = st.Write(repoDir)
+	}
+	if err != nil {
+		if recorded {
+			return res, fmt.Errorf("the merge stopped part way; undo it with joat merge --abort: %w", err)
+		}
+		return res, err
+	}
+	res.Written, res.Removed, res.Conflicts = written, removed, st.ConflictPaths()
+	var named []string
+	for i, p := range res.Conflicts {
+		if i == maxNamed {
+			named = append(named, fmt.Sprintf("and %d more", len(res.Conflicts)-maxNamed))
+			break
+		}
+		named = append(named, textsafe.Quote(p))
+	}
+	return res, fmt.Errorf("%w: fix the marked lines in %s, then joat add and joat commit; or joat merge --abort", ErrConflicts, strings.Join(named, ", "))
+}
+
+// ErrNoMerge is returned by Abort when there is no unfinished merge.
+var ErrNoMerge = errors.New("there is no merge to abort")
+
+// Abort undoes a merge that stopped on conflicts: every path the merge changed goes back to
+// the current commit's version, in the working folder and the index, and the record is
+// removed. Edits made to those paths since the merge are discarded; other files and other
+// staged changes are kept. It refuses, before changing anything, if something is in the way.
+func Abort(project string) (Result, error) {
+	return abort(project, func() error { return nil })
+}
+
+// abort is Abort with a hook that runs after the files are restored and before the record is
+// deleted, so that a test can stop there the way a crash would.
+func abort(project string, beforeRemove func() error) (Result, error) {
+	var res Result
+	repoDir, err := repo.Check(project)
+	if err != nil {
+		return res, err
+	}
+	st, err := commit.PendingMerge(repoDir)
+	if err != nil {
+		return res, err
+	}
+	if st == nil {
+		return res, ErrNoMerge
+	}
+	res.Branch = st.Branch
+	tip, err := commit.ReadTip(repoDir)
+	if err != nil {
+		return res, err
+	}
+	res.Current, res.To = tip.Branch, tip.Commit
+	head, err := tree.Flatten(repoDir, tip.Tree)
+	if err != nil {
+		return res, fmt.Errorf("branch %s: %w", tip.Branch, err)
+	}
+	res.Written, res.Removed, res.Unstaged, err = checkout.Restore(project, st.Touched, head, func() error {
+		// From here until the record is gone, the files are a mix that must never be
+		// committed: restored files would otherwise look like resolved ones.
+		st.Ready = false
+		return st.Write(repoDir)
+	})
+	if err != nil {
+		return res, err
+	}
+	if err := beforeRemove(); err != nil {
+		return res, err
+	}
+	return res, mergestate.Remove(repoDir)
 }
 
 // conflictError names up to maxNamed conflicting paths, with the reason for each, and says
