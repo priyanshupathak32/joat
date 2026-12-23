@@ -5,7 +5,7 @@ Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the brow
 ## Built
 
 ### 1. Packages and who imports whom
-Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 4). There are no cycles. `store`, `textsafe` and `diff` import no other JoAT package; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
+Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5). There are no cycles. `store`, `textsafe` and `diff` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
 
 ```mermaid
 flowchart TD
@@ -24,6 +24,7 @@ flowchart TD
     tree["tree<br/>folder listings, joat write-tree"]
     commit["commit<br/>commit objects, joat commit, graph, merge base, log walk"]
     refs["refs<br/>HEAD and branch files, lock"]
+    mergestate["mergestate<br/>MERGE_STATE file"]
 
     cli --> stage
     cli --> status
@@ -46,6 +47,15 @@ flowchart TD
     merge --> refs
     merge --> repo
     merge --> textsafe
+    merge --> diff
+    merge --> store
+    merge --> mergestate
+    checkout --> mergestate
+    commit --> mergestate
+    commit --> diff
+    commit --> textsafe
+    mergestate --> index
+    mergestate --> store
     checkout --> status
     checkout --> commit
     checkout --> tree
@@ -137,7 +147,7 @@ sequenceDiagram
     W->>R: ReadTip (HEAD, branch, last commit)
     W->>O: tree.Flatten(last commit's tree)
     W->>I: Read
-    W->>W: index vs last commit; walk the folder, hash each file
+    W->>W: index vs last commit, then walk the folder and hash each file
     W-->>C: added, changed, removed, modified, deleted, untracked
     C-->>U: report
 
@@ -154,8 +164,8 @@ sequenceDiagram
 ### 3a. Branches, checkout, diff, fsck, viz (Sprint 3)
 `branch` creates a second file under `refs/heads/` holding the same commit ID (ADR 0016). `checkout` refuses unless the tree is clean, then changes the working folder, then the index, and writes `HEAD` last (ADR 0017). `diff` compares working files with the index, or with `--staged` the index with the last commit, with a tested line-diff package (ADR 0018). `fsck` only reads: it checks every object's hash, every pointer and the index, and reports damage as problems and oddities as notes (ADR 0019). `viz` prints the commit graph, and with `--objects` the trees, blobs and index, as Mermaid text (ADR 0020).
 
-### 3b. What `joat merge` does (Sprint 4)
-`merge` decides from the commit graph (ADR 0022), then either does nothing, moves the branch forward (ADR 0023) or combines two lines of work file by file (ADR 0024). Everything that can fail is checked before the first file changes; the branch pointer always moves last.
+### 3b. What `joat merge` does (Sprints 4 and 5)
+`merge` decides from the commit graph (ADR 0022), then either does nothing, moves the branch forward (ADR 0023) or combines two lines of work file by file (ADR 0024), and line by line inside a text file both sides changed (ADR 0025). Where the lines overlap it stops with conflict markers, to be finished with `joat commit` or undone with `joat merge --abort` (ADR 0026). Refusals are checked before the first file changes; the branch pointer always moves last.
 
 ```mermaid
 flowchart TD
@@ -166,7 +176,12 @@ flowchart TD
     q2 -- no --> q3{"merge base"}
     q3 -- "none, or two equally good" --> refuse1["refuse<br/>nothing changes"]
     q3 -- "one" --> combine["combine base, ours and theirs<br/>one path at a time (merge.Combine)"]
-    combine -- "both sides changed a path differently" --> refuse2["refuse, naming the paths<br/>nothing changes"]
+    combine -- "deleted on one side, file against folder,<br/>binary or too large" --> refuse2["refuse, naming the paths<br/>nothing changes"]
+    combine -- "text changed on both sides" --> lines{"do the changed<br/>lines overlap?"}
+    lines -- yes --> marks["write conflict markers and MERGE_STATE<br/>the branch does not move"]
+    marks --> fix["edit, joat add, joat commit<br/>(two parents)"]
+    marks --> abort["joat merge --abort<br/>restore what the merge changed"]
+    lines -- no --> mc
     combine -- "no conflicts" --> mc["write the trees and a merge commit<br/>(two parents, ours first),<br/>then files and index (MoveTo),<br/>then the branch moves to the merge commit"]
 ```
 
@@ -255,5 +270,5 @@ flowchart TB
 ## How to check these against the code
 - Package graph: `grep -rn "joat/internal" cmd internal --include=*.go | grep -v _test` lists every import used in diagram 1.
 - On-disk layout: run `joat init` in an empty folder, then `joat add` a file, and list `.joat/`.
-- Diagram 3b: follow `merge.Merge` and `mergeThreeWay` in [internal/merge/merge.go](../internal/merge/merge.go); the combine rule is `Combine` in [threeway.go](../internal/merge/threeway.go). Neither 3a nor 3b has been rendered by the author of this change: open this file on GitHub and report any diagram that does not draw.
+- Diagram 3b: follow `merge.Merge` and `mergeThreeWay` in [internal/merge/merge.go](../internal/merge/merge.go); the combine rule is `Combine` in [threeway.go](../internal/merge/threeway.go). The conflict path is in [merge.go](../internal/merge/merge.go) (`mergeLines`, `stopOnConflicts`, `Abort`).
 - Diagram 5 is built (objects in `internal/store`, `internal/tree`, `internal/commit`, the branch file in `internal/refs`). Diagrams 6 and 7 are plans; they are not evidence of anything built.
