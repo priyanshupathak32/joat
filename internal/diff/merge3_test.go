@@ -1,0 +1,129 @@
+package diff
+
+import (
+	"errors"
+	"fmt"
+	"math/rand/v2"
+	"strings"
+	"testing"
+)
+
+func TestMerge3(t *testing.T) {
+	const base = "a\nb\nc\nd\ne\n"
+	conflict := func(o, th string) string {
+		return "<<<<<<< main\n" + o + "=======\n" + th + ">>>>>>> dev\n"
+	}
+	tests := []struct {
+		name, base, ours, theirs, want string
+		conflicts                      int
+	}{
+		{"nothing changed", base, base, base, base, 0},
+		{"ours only", base, "a\nB\nc\nd\ne\n", base, "a\nB\nc\nd\ne\n", 0},
+		{"theirs only", base, base, "a\nb\nc\nd\nE\n", "a\nb\nc\nd\nE\n", 0},
+		{"separate lines", base, "A\nb\nc\nd\ne\n", "a\nb\nc\nd\nE\n", "A\nb\nc\nd\nE\n", 0},
+		{"one line between", base, "a\nB\nc\nd\ne\n", "a\nb\nc\nD\ne\n", "a\nB\nc\nD\ne\n", 0},
+		{"same change once", base, "a\nX\nc\nd\ne\n", "a\nX\nc\nd\ne\n", "a\nX\nc\nd\ne\n", 0},
+		{"delete and edit apart", base, "b\nc\nd\ne\n", "a\nb\nc\nd\ne\nf\n", "b\nc\nd\ne\nf\n", 0},
+		{"same line", base, "a\nb\nO\nd\ne\n", "a\nb\nT\nd\ne\n", "a\nb\n" + conflict("O\n", "T\n") + "d\ne\n", 1},
+		{"adjacent lines", base, "a\nB\nc\nd\ne\n", "a\nb\nC\nd\ne\n", "a\n" + conflict("B\nc\n", "b\nC\n") + "d\ne\n", 1},
+		{"delete against edit", base, "a\nb\nd\ne\n", "a\nb\nC\nd\ne\n", "a\nb\n" + conflict("", "C\n") + "d\ne\n", 1},
+		{"insert at one place", "a\nb\n", "a\nO\nb\n", "a\nT\nb\n", "a\n" + conflict("O\n", "T\n") + "b\n", 1},
+		{"two conflicts", base, "O\nb\nc\nd\nO\n", "T\nb\nc\nd\nT\n", conflict("O\n", "T\n") + "b\nc\nd\n" + conflict("O\n", "T\n"), 2},
+		{"empty base, different", "", "x\n", "y\n", conflict("x\n", "y\n"), 1},
+		{"empty base, same", "", "x\n", "x\n", "x\n", 0},
+		{"no final newline", "a", "b", "c", conflict("b\n", "c\n"), 1},
+		{"newline kept absent", "a\nb\nc", "A\nb\nc", "a\nb\nc", "A\nb\nc", 0},
+		{"crlf markers", "a\r\n", "b\r\n", "c\r\n", "<<<<<<< main\r\nb\r\n=======\r\nc\r\n>>>>>>> dev\r\n", 1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, n, err := Merge3(tc.base, tc.ours, tc.theirs, "main", "dev")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want || n != tc.conflicts {
+				t.Errorf("got %d conflicts %q, want %d %q", n, got, tc.conflicts, tc.want)
+			}
+		})
+	}
+}
+
+func TestMerge3Refuses(t *testing.T) {
+	if _, _, err := Merge3("a\n", "a\x00\n", "b\n", "o", "t"); !errors.Is(err, ErrBinary) {
+		t.Errorf("binary: %v", err)
+	}
+	big := strings.Repeat("x", MaxMergeBytes+1)
+	if _, _, err := Merge3("a\n", "b\n", big, "o", "t"); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("too large: %v", err)
+	}
+	many := strings.Repeat("y\n", 3000)
+	if _, _, err := Merge3(strings.Repeat("x\n", 3000), many, "z\n", "o", "t"); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("too many lines: %v", err)
+	}
+}
+
+// sides splits a marked-up result back into "what it says if every conflict goes to ours"
+// and "if every conflict goes to theirs".
+func sides(s string) (ours, theirs string) {
+	var o, t strings.Builder
+	state := 0
+	for _, l := range SplitLines(s) {
+		switch {
+		case strings.HasPrefix(l, markOurs):
+			state = 1
+		case state == 1 && strings.HasPrefix(l, markMiddle):
+			state = 2
+		case state == 2 && strings.HasPrefix(l, markTheirs):
+			state = 0
+		default:
+			if state != 2 {
+				o.WriteString(l)
+			}
+			if state != 1 {
+				t.WriteString(l)
+			}
+		}
+	}
+	return o.String(), t.String()
+}
+
+func TestMerge3Random(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	text := func() string {
+		var sb strings.Builder
+		for range r.IntN(8) {
+			fmt.Fprintf(&sb, "%c\n", 'a'+r.IntN(4)) // few letters: many repeated lines
+		}
+		return sb.String()
+	}
+	for range 5000 {
+		b, o, th := text(), text(), text()
+		check := func(o, th, want string) {
+			t.Helper()
+			got, n, err := Merge3(b, o, th, "o", "t")
+			if err != nil || n != 0 || got != want {
+				t.Fatalf("Merge3(%q, %q, %q) = %q, %d, %v; want %q", b, o, th, got, n, err, want)
+			}
+		}
+		check(o, b, o)
+		check(b, th, th)
+		check(o, o, o)
+
+		got, n, err := Merge3(b, o, th, "o", "t")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev, rn, err := Merge3(b, th, o, "t", "o")
+		if err != nil || rn != n {
+			t.Fatalf("not symmetric: %q %q %q: %d and %d conflicts", b, o, th, n, rn)
+		}
+		if n == 0 && rev != got {
+			t.Fatalf("clean merge depends on order: %q %q %q", b, o, th)
+		}
+		gotOurs, gotTheirs := sides(got)
+		revOurs, revTheirs := sides(rev)
+		if gotOurs != revTheirs || gotTheirs != revOurs {
+			t.Fatalf("conflict sides not mirrored: %q %q %q", b, o, th)
+		}
+	}
+}
