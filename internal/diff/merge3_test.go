@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -36,6 +37,8 @@ func TestMerge3(t *testing.T) {
 		// Repeated lines: both sides must place the same edit at the same spot.
 		{"same insert in a run", "h\na\na\n", "h\na\na\na\n", "H\na\na\na\n", "", -1},
 		{"same delete in a run", "h\na\na\na\n", "h\na\na\n", "H\na\na\n", "", -1},
+		{"same delete, replaced line above", "h\na\na\na\nm\nz\n", "h\na\na\nm\nz\n", "H\na\na\nm\nZ\n", "", -1},
+		{"same insert, replaced line above", "h\na\na\nm\nz\n", "h\na\na\na\nm\nz\n", "H\na\na\na\nm\nZ\n", "", -1},
 		{"insert at start, delete at end", base, "0\na\nb\nc\nd\ne\n", "a\nb\nc\nd\n", "0\na\nb\nc\nd\n", 0},
 		{"crlf clean", "a\r\nb\r\nc\r\n", "A\r\nb\r\nc\r\n", "a\r\nb\r\nC\r\n", "A\r\nb\r\nC\r\n", 0},
 		{"crlf markers", "a\r\n", "b\r\n", "c\r\n", "<<<<<<< main\r\nb\r\n=======\r\nc\r\n>>>>>>> dev\r\n", 1},
@@ -56,6 +59,35 @@ func TestMerge3(t *testing.T) {
 				t.Errorf("got %d conflicts %q, want %d %q", n, got, tc.conflicts, tc.want)
 			}
 		})
+	}
+}
+
+// Both sides make the same one or two small edits, and theirs also changes a line above
+// and below them. A shared edit must never be applied twice: the only clean result allowed
+// is theirs.
+func TestMerge3SharedEditRandom(t *testing.T) {
+	r := rand.New(rand.NewPCG(3, 4))
+	letter := func() string { return string(rune('a'+r.IntN(3))) + "\n" }
+	for range 100000 {
+		var b []string
+		for range r.IntN(8) {
+			b = append(b, letter())
+		}
+		o := slices.Clone(b)
+		for range 1 + r.IntN(2) {
+			if at := r.IntN(len(o) + 1); at < len(o) && r.IntN(2) == 0 {
+				o = slices.Delete(o, at, at+1)
+			} else {
+				o = slices.Insert(o, at, letter())
+			}
+		}
+		base := "h\n" + strings.Join(b, "") + "m\nz\n"
+		ours := "h\n" + strings.Join(o, "") + "m\nz\n"
+		theirs := "H\n" + strings.Join(o, "") + "m\nZ\n"
+		got, n, err := Merge3(base, ours, theirs, "o", "t")
+		if err != nil || (n == 0 && got != theirs) {
+			t.Fatalf("shared edit: base %q, ours %q, theirs %q: %q, %d, %v", base, ours, theirs, got, n, err)
+		}
 	}
 }
 

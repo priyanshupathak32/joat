@@ -42,7 +42,7 @@ type hunk struct {
 }
 
 func hunks(base, side []string) ([]hunk, error) {
-	ops, err := compute(base, side, false, maxMergeCells)
+	ops, err := compute(base, side, true, maxMergeCells)
 	if err != nil {
 		return nil, err
 	}
