@@ -62,6 +62,7 @@ type Result struct {
 	Written     int      // files created or changed
 	Removed     int      // files deleted
 	Conflicts   []string // files left with conflict markers; no commit was made
+	Unstaged    []string // by Abort: staged entries dropped because they clashed with a restored file
 }
 
 // Merge merges branch into the current branch of the repository at project (the folder that
@@ -390,6 +391,12 @@ var ErrNoMerge = errors.New("there is no merge to abort")
 // removed. Edits made to those paths since the merge are discarded; other files and other
 // staged changes are kept. It refuses, before changing anything, if something is in the way.
 func Abort(project string) (Result, error) {
+	return abort(project, func() error { return nil })
+}
+
+// abort is Abort with a hook that runs after the files are restored and before the record is
+// deleted, so that a test can stop there the way a crash would.
+func abort(project string, beforeRemove func() error) (Result, error) {
 	var res Result
 	repoDir, err := repo.Check(project)
 	if err != nil {
@@ -412,7 +419,7 @@ func Abort(project string) (Result, error) {
 	if err != nil {
 		return res, fmt.Errorf("branch %s: %w", tip.Branch, err)
 	}
-	res.Written, res.Removed, err = checkout.Restore(project, st.Touched, head, func() error {
+	res.Written, res.Removed, res.Unstaged, err = checkout.Restore(project, st.Touched, head, func() error {
 		// From here until the record is gone, the files are a mix that must never be
 		// committed: restored files would otherwise look like resolved ones.
 		st.Ready = false
@@ -421,15 +428,11 @@ func Abort(project string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	if err := beforeRecordRemoval(); err != nil {
+	if err := beforeRemove(); err != nil {
 		return res, err
 	}
 	return res, mergestate.Remove(repoDir)
 }
-
-// beforeRecordRemoval lets a test stop Abort the way a crash would, after the files are
-// restored and before the record is deleted.
-var beforeRecordRemoval = func() error { return nil }
 
 // conflictError names up to maxNamed conflicting paths, with the reason for each, and says
 // how many more there are. Paths go through textsafe.Quote: they come from stored trees.

@@ -40,7 +40,9 @@ func PendingMerge(repoDir string) (*mergestate.State, error) {
 // version is still the one the merge wrote, or it still has one of the merge's marker
 // lines. current is the branch being merged into.
 func Unresolved(repoDir string, st *mergestate.State, ix *index.Index, current string) ([]string, error) {
+	// Trimmed like the lines below: a branch name may itself end in white space.
 	opening, closing := diff.Markers(current, st.Branch)
+	opening, closing = strings.TrimSpace(opening), strings.TrimSpace(closing)
 	var out []string
 	for _, p := range st.ConflictPaths() {
 		e, ok := ix.Get(p)

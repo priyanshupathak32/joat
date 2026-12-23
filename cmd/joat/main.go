@@ -619,6 +619,9 @@ func mergeCmd(args []string, stdout io.Writer) error {
 			return err
 		}
 		fmt.Fprintf(stdout, "Merge of '%s' aborted (%d restored, %d removed)\n", display(res.Branch), res.Written, res.Removed)
+		for _, p := range res.Unstaged {
+			fmt.Fprintf(stdout, "unstaged %s (it clashed with a restored file and no longer exists)\n", display(p))
+		}
 		return nil
 	}
 	message := ""

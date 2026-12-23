@@ -19,22 +19,23 @@ import (
 // Restore sets each of paths, in the working folder and the index, to its version in want
 // (path to blob ID), or deletes it if want has none. Unlike MoveTo it overwrites whatever
 // plain file is at those paths: that is how "merge --abort" discards the merge (ADR 0026).
-// Everything else, other index entries included, is left alone. It checks first and changes
+// Everything else is left alone, except staged entries that clash with a restored path and
+// whose file is gone: those are dropped from the index and returned in dropped. It checks first and changes
 // nothing if a path cannot be restored without losing something else or writing through a
 // link. before (if not nil) runs after every check and before the first change. Restore can
 // be run again after an interruption.
-func Restore(project string, paths []string, want map[string]string, before func() error) (written, removed int, err error) {
+func Restore(project string, paths []string, want map[string]string, before func() error) (written, removed int, dropped []string, err error) {
 	repoDir, err := repo.Check(project)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	root, err := filepath.Abs(project)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	ix, err := index.Read(repoDir)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	// from: the paths that will be deleted, in the shape the conflict helpers expect.
 	from := map[string]string{}
@@ -42,10 +43,10 @@ func Restore(project string, paths []string, want map[string]string, before func
 	for _, p := range paths {
 		if id, ok := want[p]; ok {
 			if _, err := store.ReadBlob(repoDir, id); err != nil {
-				return 0, 0, fmt.Errorf("file %s: %w", textsafe.Quote(p), err)
+				return 0, 0, nil, fmt.Errorf("file %s: %w", textsafe.Quote(p), err)
 			}
 			if err := ix.Set(index.Entry{Path: p, Mode: index.ModeFile, ID: id}); err != nil {
-				return 0, 0, err
+				return 0, 0, nil, err
 			}
 			write = append(write, p)
 		} else {
@@ -58,15 +59,15 @@ func Restore(project string, paths []string, want map[string]string, before func
 	// The index must not end up with a file and a folder of the same name. That can only
 	// happen with something staged during the merge. If its file is gone, the entry is
 	// dropped; if it is still there, the person has to move it.
-	bad, err := dropClashes(root, ix, write)
+	bad, dropped, err := dropClashes(root, ix, write)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	// What is on disk at each path and above it.
 	for _, p := range paths {
 		ok, err := restorable(root, p, from, want)
 		if err != nil {
-			return 0, 0, fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
+			return 0, 0, nil, fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
 		}
 		if !ok {
 			bad = append(bad, p)
@@ -74,11 +75,11 @@ func Restore(project string, paths []string, want map[string]string, before func
 	}
 	if len(bad) > 0 {
 		slices.Sort(bad)
-		return 0, 0, fmt.Errorf("%w: move or delete what is there first (%s)", ErrConflict, named(slices.Compact(bad)))
+		return 0, 0, nil, fmt.Errorf("%w: move or delete what is there first (%s)", ErrConflict, named(slices.Compact(bad)))
 	}
 	if before != nil {
 		if err := before(); err != nil {
-			return 0, 0, err
+			return 0, 0, nil, err
 		}
 	}
 
@@ -89,27 +90,27 @@ func Restore(project string, paths []string, want map[string]string, before func
 			continue // already gone, or a folder that holds the files being restored
 		}
 		if err := retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return 0, 0, fmt.Errorf("remove %s: %w", textsafe.Quote(p), err)
+			return 0, 0, nil, fmt.Errorf("remove %s: %w", textsafe.Quote(p), err)
 		}
 		removed++
 		pruneEmptyParents(root, path)
 	}
 	for _, p := range write {
 		if err := writeFile(repoDir, root, p, want[p]); err != nil {
-			return 0, 0, err
+			return 0, 0, nil, err
 		}
 		written++
 	}
 	if err := ix.Write(repoDir); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
-	return written, removed, nil
+	return written, removed, dropped, nil
 }
 
 // dropClashes looks for staged entries that are a folder above, or lie inside, one of the
 // restored paths. Those whose file no longer exists are removed from ix; the others are
 // returned.
-func dropClashes(root string, ix *index.Index, restored []string) (blocking []string, err error) {
+func dropClashes(root string, ix *index.Index, restored []string) (blocking, dropped []string, err error) {
 	inside := func(p, dir string) bool { return strings.HasPrefix(p, dir+"/") }
 	isRestored := map[string]bool{}
 	for _, p := range restored {
@@ -124,13 +125,14 @@ func dropClashes(root string, ix *index.Index, restored []string) (blocking []st
 		// ENOTDIR: a folder above the path is a file now.
 		case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || (err == nil && fi.IsDir()):
 			ix.Remove(e.Path)
+			dropped = append(dropped, e.Path)
 		case err != nil:
-			return nil, fmt.Errorf("check %s: %w", textsafe.Quote(e.Path), err)
+			return nil, nil, fmt.Errorf("check %s: %w", textsafe.Quote(e.Path), err)
 		default:
 			blocking = append(blocking, e.Path)
 		}
 	}
-	return blocking, nil
+	return blocking, dropped, nil
 }
 
 // restorable reports whether path p can be written or deleted safely: every folder above it

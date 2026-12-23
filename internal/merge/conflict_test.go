@@ -358,15 +358,12 @@ func TestInterruptedAbortCannotBeCommittedAndCanBeRerun(t *testing.T) {
 				t.Fatal(err)
 			}
 			died := errors.New("died")
-			beforeRecordRemoval = func() error { return died }
-			defer func() { beforeRecordRemoval = func() error { return nil } }()
-			if _, err := Abort(dir); !errors.Is(err, died) {
+			if _, err := abort(dir, func() error { return died }); !errors.Is(err, died) {
 				t.Fatal(err)
 			}
 			if _, err := commitMerge(dir, "m"); err == nil {
 				t.Fatal("a half-aborted merge was committed")
 			}
-			beforeRecordRemoval = func() error { return nil }
 			if _, err := Abort(dir); err != nil {
 				t.Fatal("second abort:", err)
 			}
@@ -392,8 +389,26 @@ func TestAbortAfterStagingAClash(t *testing.T) {
 		t.Error("a refused abort changed something")
 	}
 	os.RemoveAll(filepath.Join(dir, "f"))
-	if _, err := Abort(dir); err != nil {
-		t.Fatal(err)
+	res, err := Abort(dir)
+	if err != nil || !slices.Equal(res.Unstaged, []string{"f/g"}) {
+		t.Fatalf("Abort = %+v, %v; want f/g reported as unstaged", res, err)
 	}
 	clean(t, dir)
+}
+
+// ValidBranch allows a name ending in white space; its markers must still be found.
+func TestMarkersOfABranchNameEndingInSpace(t *testing.T) {
+	dir := fork(t, files{"f": "base\n"}, files{"f": "ours\n"}, files{"f": "theirs\n"})
+	const name = "dev\u00a0"
+	if err := os.Rename(filepath.Join(rd(dir), "refs", "heads", "feature"), filepath.Join(rd(dir), "refs", "heads", name)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Merge(dir, name, opts("")); !errors.Is(err, ErrConflicts) {
+		t.Fatal(err)
+	}
+	put(t, dir, "f", "x\n>>>>>>> "+name+"\n")
+	add(t, dir, "f")
+	if _, err := commitMerge(dir, ""); !errors.Is(err, commit.ErrUnresolved) {
+		t.Errorf("commit = %v, want ErrUnresolved", err)
+	}
 }

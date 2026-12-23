@@ -77,7 +77,7 @@ func Do(repoDir string, in Input) (Result, error) {
 	var parents []string
 	if merging != nil {
 		if !merging.Ready {
-			return Result{}, errors.New("the merge was interrupted before it finished; undo it with joat merge --abort")
+			return Result{}, errors.New("the merge or its abort was interrupted; finish undoing it with joat merge --abort (this discards edits to the files the merge changed)")
 		}
 		if parent != merging.Ours {
 			return Result{}, fmt.Errorf("%w: %s moved since the merge started; undo it with joat merge --abort", refs.ErrMoved, branch)
