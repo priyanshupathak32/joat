@@ -51,18 +51,26 @@ func SplitLines(s string) []string {
 // of lines is kept (Equal), everything else is a Delete or Insert. When two scripts are
 // equally short, deletions come before insertions.
 func Compute(a, b []string) ([]Op, error) {
+	return compute(a, b, true, maxCells)
+}
+
+// compute is Compute with two choices. Without trimSuffix, lines are matched as early as
+// they can be, so a change among repeated lines always lands at the last possible place;
+// Merge3 needs that, so that the same edit on two sides lands on the same spot. cells caps
+// the table.
+func compute(a, b []string, trimSuffix bool, cells int64) ([]Op, error) {
 	// Trim what both ends share; it is Equal in every shortest script.
 	p := 0
 	for p < len(a) && p < len(b) && a[p] == b[p] {
 		p++
 	}
 	s := 0
-	for s < len(a)-p && s < len(b)-p && a[len(a)-1-s] == b[len(b)-1-s] {
+	for trimSuffix && s < len(a)-p && s < len(b)-p && a[len(a)-1-s] == b[len(b)-1-s] {
 		s++
 	}
 	ma, mb := a[p:len(a)-s], b[p:len(b)-s]
 	n, m := len(ma), len(mb)
-	if int64(n+1)*int64(m+1) > maxCells { // 64-bit product: it cannot wrap on 32-bit systems
+	if int64(n+1)*int64(m+1) > cells { // 64-bit product: it cannot wrap on 32-bit systems
 		return nil, ErrTooLarge
 	}
 

@@ -33,6 +33,11 @@ func TestMerge3(t *testing.T) {
 		{"empty base, same", "", "x\n", "x\n", "x\n", 0},
 		{"no final newline", "a", "b", "c", conflict("b\n", "c\n"), 1},
 		{"newline kept absent", "a\nb\nc", "A\nb\nc", "a\nb\nc", "A\nb\nc", 0},
+		// Repeated lines: both sides must place the same edit at the same spot.
+		{"same insert in a run", "h\na\na\n", "h\na\na\na\n", "H\na\na\na\n", "", -1},
+		{"same delete in a run", "h\na\na\na\n", "h\na\na\n", "H\na\na\n", "", -1},
+		{"insert at start, delete at end", base, "0\na\nb\nc\nd\ne\n", "a\nb\nc\nd\n", "0\na\nb\nc\nd\n", 0},
+		{"crlf clean", "a\r\nb\r\nc\r\n", "A\r\nb\r\nc\r\n", "a\r\nb\r\nC\r\n", "A\r\nb\r\nC\r\n", 0},
 		{"crlf markers", "a\r\n", "b\r\n", "c\r\n", "<<<<<<< main\r\nb\r\n=======\r\nc\r\n>>>>>>> dev\r\n", 1},
 	}
 	for _, tc := range tests {
@@ -40,6 +45,12 @@ func TestMerge3(t *testing.T) {
 			got, n, err := Merge3(tc.base, tc.ours, tc.theirs, "main", "dev")
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.conflicts < 0 { // either a conflict or exactly theirs: never a line too many or few
+				if n == 0 && got != tc.theirs {
+					t.Errorf("clean but wrong: %q, want %q or a conflict", got, tc.theirs)
+				}
+				return
 			}
 			if got != tc.want || n != tc.conflicts {
 				t.Errorf("got %d conflicts %q, want %d %q", n, got, tc.conflicts, tc.want)
@@ -56,8 +67,13 @@ func TestMerge3Refuses(t *testing.T) {
 	if _, _, err := Merge3("a\n", "b\n", big, "o", "t"); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("too large: %v", err)
 	}
-	many := strings.Repeat("y\n", 3000)
-	if _, _, err := Merge3(strings.Repeat("x\n", 3000), many, "z\n", "o", "t"); !errors.Is(err, ErrTooLarge) {
+	for _, in := range [][3]string{{"a\x00", "b", "c"}, {"a", "b", "\xff"}} {
+		if _, _, err := Merge3(in[0], in[1], in[2], "o", "t"); !errors.Is(err, ErrBinary) {
+			t.Errorf("binary %q: %v", in, err)
+		}
+	}
+	many := strings.Repeat("y\n", 5000)
+	if _, _, err := Merge3(strings.Repeat("x\n", 5000), many, "z\n", "o", "t"); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("too many lines: %v", err)
 	}
 }
@@ -108,6 +124,13 @@ func TestMerge3Random(t *testing.T) {
 		check(o, b, o)
 		check(b, th, th)
 		check(o, o, o)
+
+		// Both make the same edit, and theirs also changes a line above it. A clean result
+		// can only be theirs: the shared edit must not be applied twice.
+		shared, n, err := Merge3("h\n"+b, "h\n"+o, "H\n"+o, "o", "t")
+		if err != nil || (n == 0 && shared != "H\n"+o) {
+			t.Fatalf("shared edit: base %q, ours %q: %q, %d, %v", b, o, shared, n, err)
+		}
 
 		got, n, err := Merge3(b, o, th, "o", "t")
 		if err != nil {

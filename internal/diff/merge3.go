@@ -18,6 +18,10 @@ var ErrBinary = errors.New("binary file")
 // MaxMergeBytes is the largest text Merge3 accepts on any side.
 const MaxMergeBytes = 1 << 20
 
+// maxMergeCells is the table cap for a merge, about 64 MB. It is higher than a plain diff's
+// because the table here covers everything from the first change to the shared ending.
+const maxMergeCells = 16_000_000
+
 const (
 	markOurs   = "<<<<<<< "
 	markMiddle = "======="
@@ -38,7 +42,7 @@ type hunk struct {
 }
 
 func hunks(base, side []string) ([]hunk, error) {
-	ops, err := Compute(base, side)
+	ops, err := compute(base, side, false, maxMergeCells)
 	if err != nil {
 		return nil, err
 	}
@@ -89,12 +93,19 @@ func Merge3(base, ours, theirs, labelOurs, labelTheirs string) (merged string, c
 			return "", 0, ErrBinary
 		}
 	}
-	b := SplitLines(base)
-	ho, err := hunks(b, SplitLines(ours))
+	b, o, t := SplitLines(base), SplitLines(ours), SplitLines(theirs)
+	// Cut off the ending that all three share, the same amount for both sides (ADR 0025).
+	s := 0
+	for s < len(b) && s < len(o) && s < len(t) && b[len(b)-1-s] == o[len(o)-1-s] && b[len(b)-1-s] == t[len(t)-1-s] {
+		s++
+	}
+	tail := b[len(b)-s:]
+	b, o, t = b[:len(b)-s], o[:len(o)-s], t[:len(t)-s]
+	ho, err := hunks(b, o)
 	if err != nil {
 		return "", 0, err
 	}
-	ht, err := hunks(b, SplitLines(theirs))
+	ht, err := hunks(b, t)
 	if err != nil {
 		return "", 0, err
 	}
@@ -157,6 +168,7 @@ func Merge3(base, ours, theirs, labelOurs, labelTheirs string) (merged string, c
 		}
 	}
 	write(b[done:])
+	write(tail)
 	return sb.String(), conflicts, nil
 }
 
