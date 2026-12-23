@@ -51,18 +51,26 @@ func SplitLines(s string) []string {
 // of lines is kept (Equal), everything else is a Delete or Insert. When two scripts are
 // equally short, deletions come before insertions.
 func Compute(a, b []string) ([]Op, error) {
+	return compute(a, b, false, maxCells)
+}
+
+// compute is Compute with two choices. cells caps the table. With earliest, the suffix is
+// not trimmed and each line of a is kept, matched to the first possible line of b, whenever
+// any shortest script keeps it. Merge3 needs that: among repeated lines there are several
+// shortest scripts, and two sides making the same edit must pick the same one.
+func compute(a, b []string, earliest bool, cells int64) ([]Op, error) {
 	// Trim what both ends share; it is Equal in every shortest script.
 	p := 0
 	for p < len(a) && p < len(b) && a[p] == b[p] {
 		p++
 	}
 	s := 0
-	for s < len(a)-p && s < len(b)-p && a[len(a)-1-s] == b[len(b)-1-s] {
+	for !earliest && s < len(a)-p && s < len(b)-p && a[len(a)-1-s] == b[len(b)-1-s] {
 		s++
 	}
 	ma, mb := a[p:len(a)-s], b[p:len(b)-s]
 	n, m := len(ma), len(mb)
-	if int64(n+1)*int64(m+1) > maxCells { // 64-bit product: it cannot wrap on 32-bit systems
+	if int64(n+1)*int64(m+1) > cells { // 64-bit product: it cannot wrap on 32-bit systems
 		return nil, ErrTooLarge
 	}
 
@@ -90,6 +98,11 @@ func Compute(a, b []string) ([]Op, error) {
 			ops = append(ops, Op{Equal, ma[i]})
 			i++
 			j++
+		case earliest && i < n && j < m && keepAt(t, w, mb, ma[i], i, j) >= 0:
+			for k := keepAt(t, w, mb, ma[i], i, j); j < k; j++ {
+				ops = append(ops, Op{Insert, mb[j]})
+			}
+			// The next turn of the loop sees ma[i] == mb[j] and keeps it.
 		case i < n && (j == m || t[(i+1)*w+j] >= t[i*w+j+1]):
 			ops = append(ops, Op{Delete, ma[i]})
 			i++
@@ -102,6 +115,20 @@ func Compute(a, b []string) ([]Op, error) {
 		ops = append(ops, Op{Equal, l})
 	}
 	return ops, nil
+}
+
+// keepAt returns the first position in mb, from j on, holding line, if matching a's line i
+// there still gives a longest common subsequence; otherwise -1. t and w are compute's table.
+func keepAt(t []int32, w int, mb []string, line string, i, j int) int {
+	for k := j; k < len(mb); k++ {
+		if mb[k] == line {
+			if t[(i+1)*w+k+1]+1 == t[i*w+j] {
+				return k
+			}
+			return -1
+		}
+	}
+	return -1
 }
 
 // IsBinary reports whether the text should not be shown line by line: it holds a NUL
