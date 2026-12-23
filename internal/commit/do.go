@@ -117,10 +117,9 @@ func Do(repoDir string, in Input) (Result, error) {
 		return Result{}, err
 	}
 	if merging != nil {
-		// The branch has moved. If this fails, PendingMerge sees the merge commit and cleans up.
-		if err := mergestate.Remove(repoDir); err != nil {
-			return Result{}, err
-		}
+		// The branch has moved, so the commit is made whatever happens here. If the record
+		// cannot be deleted now, PendingMerge sees the merge commit and deletes it later.
+		_ = mergestate.Remove(repoDir)
 	}
 	return Result{Branch: branch, ID: id, Parent: parent, Message: message}, nil
 }

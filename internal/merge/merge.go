@@ -356,8 +356,9 @@ func stopOnConflicts(project, repoDir string, ours, merged, marked map[string]st
 
 	recorded := false
 	written, removed, err := checkout.MoveToAfter(project, ours, merged, "the merge of branch "+st.Branch, func() error {
-		recorded = true
-		return st.Write(repoDir)
+		err := st.Write(repoDir)
+		recorded = err == nil
+		return err
 	})
 	if err == nil {
 		st.Ready = true
@@ -411,11 +412,24 @@ func Abort(project string) (Result, error) {
 	if err != nil {
 		return res, fmt.Errorf("branch %s: %w", tip.Branch, err)
 	}
-	if res.Written, res.Removed, err = checkout.Restore(project, st.Touched, head); err != nil {
+	res.Written, res.Removed, err = checkout.Restore(project, st.Touched, head, func() error {
+		// From here until the record is gone, the files are a mix that must never be
+		// committed: restored files would otherwise look like resolved ones.
+		st.Ready = false
+		return st.Write(repoDir)
+	})
+	if err != nil {
+		return res, err
+	}
+	if err := beforeRecordRemoval(); err != nil {
 		return res, err
 	}
 	return res, mergestate.Remove(repoDir)
 }
+
+// beforeRecordRemoval lets a test stop Abort the way a crash would, after the files are
+// restored and before the record is deleted.
+var beforeRecordRemoval = func() error { return nil }
 
 // conflictError names up to maxNamed conflicting paths, with the reason for each, and says
 // how many more there are. Paths go through textsafe.Quote: they come from stored trees.

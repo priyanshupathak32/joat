@@ -56,7 +56,8 @@ func Unresolved(repoDir string, st *mergestate.State, ix *index.Index, current s
 			return nil, fmt.Errorf("file %s: %w", textsafe.Quote(p), err)
 		}
 		for _, line := range strings.Split(string(content), "\n") {
-			if line = strings.TrimSuffix(line, "\r"); line == opening || line == closing {
+			// Spaces around a marker (an editor indenting it) do not make it resolved.
+			if line = strings.TrimSpace(line); line == opening || line == closing {
 				out = append(out, p)
 				break
 			}

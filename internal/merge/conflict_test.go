@@ -115,6 +115,9 @@ func TestConflictIsMarkedThenResolvedAndCommitted(t *testing.T) {
 	put(t, dir, "f", marked+"more\n")
 	add(t, dir, "f")
 	refused("added with markers")
+	put(t, dir, "f", "  <<<<<<< main  \nx\n")
+	add(t, dir, "f")
+	refused("an indented marker")
 	put(t, dir, "f", "1\r\n>>>>>>> feature\r\n")
 	add(t, dir, "f")
 	refused("one marker left, CRLF")
@@ -318,11 +321,13 @@ func TestDamagedRecordIsAnError(t *testing.T) {
 	dir := stopped(t)
 	good := read(t, dir, ".joat/MERGE_STATE")
 	for name, bad := range map[string]string{
-		"path leaves the repository": good + "touched ../x\n",
-		"path inside .joat":          good + "touched .joat/HEAD\n",
+		"path leaves the repository": strings.Replace(good, "end\n", "touched ../x\nend\n", 1),
+		"path inside .joat":          strings.Replace(good, "end\n", "touched .joat/HEAD\nend\n", 1),
 		"truncated":                  good[:len(good)-1],
-		"unknown entry":              good + "what x\n",
+		"unknown entry":              strings.Replace(good, "end\n", "what x\nend\n", 1),
 		"empty":                      "",
+		"cut at a line boundary":     good[:strings.Index(good, "conflict ")],
+		"no conflict":                good[:strings.Index(good, "conflict ")] + "end\n",
 	} {
 		t.Run(name, func(t *testing.T) {
 			put(t, dir, ".joat/MERGE_STATE", bad)
@@ -331,4 +336,64 @@ func TestDamagedRecordIsAnError(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An abort that dies after restoring must not leave something that can be committed, and
+// running it again must finish the job. Both file/folder directions are covered.
+func TestInterruptedAbortCannotBeCommittedAndCanBeRerun(t *testing.T) {
+	for name, shape := range map[string][2]string{
+		"file became a folder": {"x", "x/y"},
+		"folder became a file": {"x/y", "x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			before, after := shape[0], shape[1]
+			dir := fork(t, files{before: "old", "f": "base\n"}, files{"f": "ours\n"}, files{"f": "theirs\n"})
+			switchTo(t, dir, "feature")
+			os.RemoveAll(filepath.Join(dir, "x"))
+			dropFromIndex(t, dir, before)
+			put(t, dir, after, "new")
+			save(t, dir, "reshape", "x")
+			switchTo(t, dir, "main")
+			if _, err := Merge(dir, "feature", opts("")); !errors.Is(err, ErrConflicts) {
+				t.Fatal(err)
+			}
+			died := errors.New("died")
+			beforeRecordRemoval = func() error { return died }
+			defer func() { beforeRecordRemoval = func() error { return nil } }()
+			if _, err := Abort(dir); !errors.Is(err, died) {
+				t.Fatal(err)
+			}
+			if _, err := commitMerge(dir, "m"); err == nil {
+				t.Fatal("a half-aborted merge was committed")
+			}
+			beforeRecordRemoval = func() error { return nil }
+			if _, err := Abort(dir); err != nil {
+				t.Fatal("second abort:", err)
+			}
+			if read(t, dir, before) != "old" {
+				t.Error("not restored")
+			}
+			clean(t, dir)
+		})
+	}
+}
+
+// Something staged during the merge can clash with what abort restores. The advice it
+// gives (move or delete it) has to work.
+func TestAbortAfterStagingAClash(t *testing.T) {
+	dir := stopped(t)
+	os.Remove(filepath.Join(dir, "f"))
+	put(t, dir, "f/g", "mine")
+	add(t, dir, "f")
+	if _, err := Abort(dir); !errors.Is(err, checkout.ErrConflict) || !strings.Contains(err.Error(), `"f/g"`) {
+		t.Fatalf("err = %v, want a conflict naming f/g", err)
+	}
+	if read(t, dir, "f/g") != "mine" || !pending(t, dir).Ready {
+		t.Error("a refused abort changed something")
+	}
+	os.RemoveAll(filepath.Join(dir, "f"))
+	if _, err := Abort(dir); err != nil {
+		t.Fatal(err)
+	}
+	clean(t, dir)
 }

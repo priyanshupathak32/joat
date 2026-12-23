@@ -9,6 +9,7 @@
 //	message <commit message, as a Go quoted string>
 //	touched <path>               (one per path the merge changes)
 //	conflict <blob id> <path>    (one per file left with conflict markers)
+//	end                          (without it the record was cut short)
 //
 // It is its own package so that commit and checkout can refuse to run over a merge without
 // importing package merge (which imports them).
@@ -22,6 +23,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/store"
@@ -69,9 +71,10 @@ func Read(repoDir string) (*State, error) {
 	}
 	body, ok := strings.CutSuffix(string(data), "\n")
 	lines := strings.Split(body, "\n")
-	if !ok || len(lines) < 6 || lines[0] != header {
-		return nil, bad("missing header or truncated")
+	if !ok || len(lines) < 7 || lines[0] != header || lines[len(lines)-1] != "end" {
+		return nil, bad("missing header or end line")
 	}
+	lines = lines[:len(lines)-1]
 	var fields [5]string
 	for i, key := range []string{"status", "ours", "theirs", "branch", "message"} {
 		v, ok := strings.CutPrefix(lines[i+1], key+" ")
@@ -111,6 +114,14 @@ func Read(repoDir string) (*State, error) {
 			return nil, bad("line %d: unknown entry", n+7)
 		}
 	}
+	if len(s.Conflicts) == 0 {
+		return nil, bad("no conflicted file")
+	}
+	for p := range s.Conflicts {
+		if !slices.Contains(s.Touched, p) {
+			return nil, bad("a conflicted file is not among the touched ones")
+		}
+	}
 	return s, nil
 }
 
@@ -129,6 +140,7 @@ func (s *State) Write(repoDir string) error {
 	for _, p := range s.ConflictPaths() {
 		fmt.Fprintf(&sb, "conflict %s %s\n", s.Conflicts[p], p)
 	}
+	sb.WriteString("end\n")
 	tmp, err := os.CreateTemp(repoDir, "MERGE_STATE-tmp-*")
 	if err != nil {
 		return fmt.Errorf("write merge state: %w", err)
@@ -140,13 +152,26 @@ func (s *State) Write(repoDir string) error {
 	cerr := tmp.Close()
 	err = errors.Join(werr, merr, serr, cerr)
 	if err == nil {
-		err = os.Rename(name, path(repoDir))
+		err = retry(func() error { return os.Rename(name, path(repoDir)) })
 	}
 	if err != nil {
 		os.Remove(name)
 		return fmt.Errorf("write merge state: %w", err)
 	}
 	return nil
+}
+
+// retry runs f a few times, 10 ms apart: on Windows a file that another program has open for
+// a moment (a virus scanner) cannot be replaced or deleted.
+func retry(f func() error) error {
+	var err error
+	for attempt := 0; attempt < 10; attempt++ {
+		if err = f(); err == nil || errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
 }
 
 // ConflictPaths returns the conflicted paths, sorted.
@@ -161,7 +186,7 @@ func (s *State) ConflictPaths() []string {
 
 // Remove deletes the record. No record is not an error.
 func Remove(repoDir string) error {
-	if err := os.Remove(path(repoDir)); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := retry(func() error { return os.Remove(path(repoDir)) }); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("remove merge state: %w", err)
 	}
 	return nil

@@ -8,15 +8,16 @@
   3. Write markers and keep no state. A commit would then lose the second parent, and nothing could abort.
 - **Decision:**
   - **Markers only for text.** Files modified or added on both sides are line-merged. Any other conflict (modify/delete, file against folder, binary, too large) refuses as before and changes nothing, even if other files could have been marked.
-  - **State file:** `status`, `ours`, `theirs`, `branch`, `message`, every `touched` path, and for each marked file the blob ID of the marked text. Written after every check and before the first change, as `started`; rewritten as `ready` when the files and index are in place.
-  - **Resolved** means: `joat add` made the staged blob differ from the marked one, and it holds neither of the merge's `<<<<<<< ours` or `>>>>>>> theirs` lines.
+  - **State file:** `status`, `ours`, `theirs`, `branch`, `message`, every `touched` path, and for each marked file the blob ID of the marked text, closed by an `end` line so a cut record is rejected. Written after every check and before the first change, as `started`; rewritten as `ready` when the files and index are in place.
+  - **Resolved** means: `joat add` made the staged blob differ from the marked one, and it holds neither of the merge's marker lines (`<<<<<<< <current branch>`, `>>>>>>> <merged branch>`), ignoring surrounding spaces.
   - **Finishing:** `joat commit` (message optional) makes a commit with parents `[ours, theirs]`. An unchanged tree is allowed. The record is removed after the branch moves; if the process dies between the two, the next command sees the merge commit and removes it.
-  - **`joat merge --abort`** puts every touched path back to the current commit's version, in the folder and the index. Edits to those paths are discarded; other files and staged changes stay. It checks first and refuses if something is in the way, including a link above a path.
+  - **`joat merge --abort`** puts every touched path back to the current commit's version, in the folder and the index. Edits to those paths are discarded; other files and staged changes stay. It checks first and refuses if something is in the way, including a link above a path. It marks the record `started` before its first change, so a half-finished abort can only be run again, never committed.
   - While a record exists, `merge` and `checkout` refuse. `branch` and the read-only commands work.
 - **Consequences:** `commit.Do` and `checkout` know about merges; the record lives in its own package (`mergestate`) to avoid an import cycle. `diff --staged` shows the markers, `diff` shows edits made since.
 - **Known gaps:**
   - A conflict can only be resolved by editing, not by deleting the file (`joat rm` does not exist yet).
-  - A file that legitimately contains a line equal to one of the two markers cannot be committed during that merge.
+  - A file that legitimately contains a line equal to one of the two markers cannot be committed during that merge. A file re-saved in another encoding (UTF-16) hides its markers from the check.
+  - A record damaged from outside cannot be aborted; delete it, and the merged files stay as ordinary changes.
   - No lock: a command run by another process while a merge is writing can see a half-written state. `commit` refuses a `started` record.
   - No `merge --continue`, `checkout --ours/--theirs`, or diff3-style base section.
   - Paths differing only in case are still not detected (ADR 0017, 0024).

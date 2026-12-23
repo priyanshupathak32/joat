@@ -4,11 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/repo"
@@ -21,8 +21,9 @@ import (
 // plain file is at those paths: that is how "merge --abort" discards the merge (ADR 0026).
 // Everything else, other index entries included, is left alone. It checks first and changes
 // nothing if a path cannot be restored without losing something else or writing through a
-// link. It can be run again after an interruption.
-func Restore(project string, paths []string, want map[string]string) (written, removed int, err error) {
+// link. before (if not nil) runs after every check and before the first change. Restore can
+// be run again after an interruption.
+func Restore(project string, paths []string, want map[string]string, before func() error) (written, removed int, err error) {
 	repoDir, err := repo.Check(project)
 	if err != nil {
 		return 0, 0, err
@@ -54,19 +55,12 @@ func Restore(project string, paths []string, want map[string]string) (written, r
 		}
 	}
 
-	var bad []string
-	// The index must not end up with a file and a folder of the same name.
-	staged := map[string]bool{}
-	for _, e := range ix.Entries() {
-		staged[e.Path] = true
-	}
-	for p := range maps.Keys(staged) {
-		for i := strings.LastIndexByte(p, '/'); i >= 0; i = strings.LastIndexByte(p[:i], '/') {
-			if staged[p[:i]] {
-				bad = append(bad, p)
-				break
-			}
-		}
+	// The index must not end up with a file and a folder of the same name. That can only
+	// happen with something staged during the merge. If its file is gone, the entry is
+	// dropped; if it is still there, the person has to move it.
+	bad, err := dropClashes(root, ix, write)
+	if err != nil {
+		return 0, 0, err
 	}
 	// What is on disk at each path and above it.
 	for _, p := range paths {
@@ -81,6 +75,11 @@ func Restore(project string, paths []string, want map[string]string) (written, r
 	if len(bad) > 0 {
 		slices.Sort(bad)
 		return 0, 0, fmt.Errorf("%w: move or delete what is there first (%s)", ErrConflict, named(slices.Compact(bad)))
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return 0, 0, err
+		}
 	}
 
 	for _, p := range remove {
@@ -107,6 +106,33 @@ func Restore(project string, paths []string, want map[string]string) (written, r
 	return written, removed, nil
 }
 
+// dropClashes looks for staged entries that are a folder above, or lie inside, one of the
+// restored paths. Those whose file no longer exists are removed from ix; the others are
+// returned.
+func dropClashes(root string, ix *index.Index, restored []string) (blocking []string, err error) {
+	inside := func(p, dir string) bool { return strings.HasPrefix(p, dir+"/") }
+	isRestored := map[string]bool{}
+	for _, p := range restored {
+		isRestored[p] = true
+	}
+	for _, e := range ix.Entries() {
+		if isRestored[e.Path] || !slices.ContainsFunc(restored, func(p string) bool { return inside(p, e.Path) || inside(e.Path, p) }) {
+			continue
+		}
+		fi, err := os.Lstat(filepath.Join(root, filepath.FromSlash(e.Path)))
+		switch {
+		// ENOTDIR: a folder above the path is a file now.
+		case errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || (err == nil && fi.IsDir()):
+			ix.Remove(e.Path)
+		case err != nil:
+			return nil, fmt.Errorf("check %s: %w", textsafe.Quote(e.Path), err)
+		default:
+			blocking = append(blocking, e.Path)
+		}
+	}
+	return blocking, nil
+}
+
 // restorable reports whether path p can be written or deleted safely: every folder above it
 // is a real folder (or absent, or a plain file that is being deleted), and p itself is
 // absent, a plain file, or, when it is to be written, a folder holding only files that are
@@ -123,6 +149,9 @@ func restorable(root, p string, deleting, want map[string]string) (bool, error) 
 			return false, err
 		}
 		if fi.Mode().IsRegular() {
+			if _, writing := want[p]; !writing {
+				return true, nil // nothing can be below a file, so there is nothing to delete
+			}
 			_, goes := deleting[anc]
 			return goes, nil
 		}
