@@ -16,6 +16,7 @@ import (
 
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/mergestate"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/status"
@@ -72,6 +73,13 @@ func Switch(project, branch string) (Result, error) {
 	}
 	if !found {
 		return res, fmt.Errorf("%w: %s (see: joat branch)", ErrNoSuchBranch, textsafe.Quote(branch))
+	}
+
+	// A merge that stopped on conflicts must be finished or aborted on its own branch.
+	if st, err := commit.PendingMerge(repoDir); err != nil {
+		return res, err
+	} else if st != nil {
+		return res, mergestate.ErrInProgress
 	}
 
 	// 1. The tree must be clean, so index = current commit = working files.
@@ -143,6 +151,13 @@ func RequireClean(project string) error {
 // makes the change official (ADR 0017, ADR 0023). It returns how many files were written
 // and removed.
 func MoveTo(project string, from, to map[string]string, label string) (written, removed int, err error) {
+	return MoveToAfter(project, from, to, label, nil)
+}
+
+// MoveToAfter is MoveTo with a hook: before (if not nil) runs after every check has passed
+// and before the first change. A merge records itself there, so that a record never exists
+// for a change that was refused.
+func MoveToAfter(project string, from, to map[string]string, label string, before func() error) (written, removed int, err error) {
 	repoDir, err := repo.Check(project)
 	if err != nil {
 		return 0, 0, err
@@ -176,6 +191,12 @@ func MoveTo(project string, from, to map[string]string, label string) (written, 
 	}
 	if err := checkConflicts(root, write, from, to); err != nil {
 		return 0, 0, err
+	}
+
+	if before != nil {
+		if err := before(); err != nil {
+			return 0, 0, err
+		}
 	}
 
 	// Change the working folder, then the index.

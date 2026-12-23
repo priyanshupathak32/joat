@@ -32,6 +32,16 @@ const (
 // (one side made it a file, the other a folder). When there are conflicts the returned map
 // is nil: a half-combined result must never be used. Conflicts are sorted by path.
 func Combine(base, ours, theirs map[string]string) (map[string]string, []Conflict) {
+	merged, conflicts := combine(base, ours, theirs)
+	if len(conflicts) > 0 {
+		return nil, conflicts
+	}
+	return merged, nil
+}
+
+// combine is Combine, but it also returns the paths it could combine when there are
+// conflicts, for the line merge to complete. A path in conflict is not in the map.
+func combine(base, ours, theirs map[string]string) (map[string]string, []Conflict) {
 	paths := make(map[string]struct{}, len(ours)+len(theirs))
 	for p := range base {
 		paths[p] = struct{}{}
@@ -95,7 +105,6 @@ func Combine(base, ours, theirs map[string]string) (map[string]string, []Conflic
 	if len(conflicts) > 0 {
 		slices.SortFunc(conflicts, func(a, b Conflict) int { return strings.Compare(a.Path, b.Path) })
 		conflicts = slices.CompactFunc(conflicts, func(a, b Conflict) bool { return a.Path == b.Path })
-		return nil, conflicts
 	}
-	return merged, nil
+	return merged, conflicts
 }

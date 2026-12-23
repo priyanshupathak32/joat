@@ -1709,7 +1709,7 @@ func TestMergeCommandRefusals(t *testing.T) {
 	}
 	runOK(t, "add", "main.txt")
 	runOK(t, "commit", "-m", "main work")
-	// Both sides changed hello.txt differently: a conflict, nothing printed, nothing changed.
+	// Both sides changed hello.txt differently: a conflict, nothing printed, the branch stays.
 	if err := os.WriteFile("hello.txt", []byte("main version"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1801,5 +1801,66 @@ func TestMergeCommandMakesAMergeCommit(t *testing.T) {
 		if err := run(args, &bytes.Buffer{}); !errors.As(err, &ue) {
 			t.Errorf("run(%q) = %v, want a usage error", args, err)
 		}
+	}
+}
+
+func TestMergeCommandConflictStatusCommitAndAbort(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile("hello.txt", []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runOK(t, "add", "hello.txt")
+	}
+	runOK(t, "init")
+	write("base\n")
+	runOK(t, "commit", "-m", "first")
+	runOK(t, "branch", "dev")
+	write("main\n")
+	runOK(t, "commit", "-m", "main")
+	runOK(t, "checkout", "dev")
+	write("dev\n")
+	runOK(t, "commit", "-m", "dev")
+	runOK(t, "checkout", "main")
+
+	conflict := func() {
+		t.Helper()
+		if err := run([]string{"merge", "dev"}, &bytes.Buffer{}); !errors.Is(err, merge.ErrConflicts) {
+			t.Fatalf("merge: %v", err)
+		}
+	}
+	conflict()
+	if got := runOK(t, "status"); !strings.Contains(got, "Merging 'dev'") || !strings.Contains(got, "Unresolved (1):\n  hello.txt\n") {
+		t.Errorf("status during the merge: %q", got)
+	}
+	if got := runOK(t, "merge", "--abort"); got != "Merge of 'dev' aborted (1 restored, 0 removed)\n" {
+		t.Errorf("abort: %q", got)
+	}
+	if got := runOK(t, "status"); strings.Contains(got, "Merging") || strings.Contains(got, "hello.txt") {
+		t.Errorf("status after the abort: %q", got)
+	}
+	if err := run([]string{"merge", "--abort"}, &bytes.Buffer{}); !errors.Is(err, merge.ErrNoMerge) {
+		t.Errorf("abort with no merge: %v", err)
+	}
+
+	conflict()
+	var ue usageError
+	if err := run([]string{"commit", "-m", "x"}, &bytes.Buffer{}); !errors.Is(err, commit.ErrUnresolved) {
+		t.Errorf("commit while unresolved: %v", err)
+	}
+	write("both\n")
+	if got := runOK(t, "status"); !strings.Contains(got, "Merging 'dev'") || strings.Contains(got, "Unresolved") {
+		t.Errorf("status once resolved: %q", got)
+	}
+	if err := run([]string{"commit", "-m", ""}, &bytes.Buffer{}); err == nil || errors.As(err, &ue) {
+		t.Errorf("commit -m with an empty message: %v", err)
+	}
+	if got := runOK(t, "commit"); !strings.Contains(got, "Merge branch 'dev'") {
+		t.Errorf("commit: %q", got)
+	}
+	if err := run([]string{"commit"}, &bytes.Buffer{}); !errors.As(err, &ue) {
+		t.Errorf("commit without -m and no merge: %v", err)
 	}
 }

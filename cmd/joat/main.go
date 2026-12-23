@@ -39,12 +39,14 @@ const usage = `usage:
   joat hash-object [-w] <file>   print the object ID of a file; -w also stores it in the repository
   joat write-tree                store the staged files as tree objects and print the root tree ID
   joat commit -m <message>       commit the staged files; author from JOAT_AUTHOR_NAME and JOAT_AUTHOR_EMAIL
+                                 (during a merge, -m may be left out)
   joat log [--oneline] [-n N]    show the history of the current branch (all parents), children before parents
   joat branch [name]             list branches (* marks the current one), or create name at the current commit
   joat diff [--staged]           show line changes: working folder vs staged, or with --staged, staged vs last commit
   joat fsck                      check that the repository is consistent (objects, branches, HEAD, index)
   joat viz [--objects] [-n N]    print the commit graph (and with --objects trees, blobs, index) as a Mermaid diagram
-  joat merge [-m msg] <branch>   merge a branch into the current one: up to date, fast-forward, or a merge commit; refuses if both sides changed the same file
+  joat merge [-m msg] <branch>   merge a branch into the current one: up to date, fast-forward, or a merge commit; marks overlapping lines
+  joat merge --abort             undo a merge that stopped on conflicts
   joat merge-base <branch> <branch>  print the best common ancestor commit of two branches
   joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
@@ -219,6 +221,9 @@ func showStatus(args []string, stdout io.Writer) error {
 		header += ", no commits yet"
 	}
 	fmt.Fprintln(stdout, header)
+	if err := showMerge(res.Branch, stdout); err != nil {
+		return err
+	}
 
 	// Each group merges several lists into one list sorted by path, one label per line.
 	type line struct{ path, label string }
@@ -255,6 +260,38 @@ func showStatus(args []string, stdout io.Writer) error {
 	group("Untracked", label(res.Untracked, ""))
 	if res.Skipped > 0 {
 		fmt.Fprintf(stdout, "(%d items skipped: links, special files or names that cannot be staged)\n", res.Skipped)
+	}
+	return nil
+}
+
+// showMerge tells status readers about a merge that stopped on conflicts (ADR 0026).
+func showMerge(current string, stdout io.Writer) error {
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	st, err := commit.PendingMerge(root)
+	if err != nil || st == nil {
+		return err
+	}
+	if !st.Ready {
+		fmt.Fprintf(stdout, "A merge of '%s' was interrupted: undo it with joat merge --abort.\n", display(st.Branch))
+		return nil
+	}
+	ix, err := index.Read(root)
+	if err != nil {
+		return err
+	}
+	open, err := commit.Unresolved(root, st, ix, current)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "Merging '%s' (joat commit to finish, joat merge --abort to undo).\n", display(st.Branch))
+	if len(open) > 0 {
+		fmt.Fprintf(stdout, "Unresolved (%d):\n", len(open))
+		for _, p := range open {
+			fmt.Fprintf(stdout, "  %s\n", display(p))
+		}
 	}
 	return nil
 }
@@ -451,7 +488,25 @@ func isBrokenPipe(err error) bool {
 // commitCmd implements "joat commit -m <message>". The author comes from two environment
 // variables; there is no config file yet (ADR 0014), and nothing is guessed.
 func commitCmd(args []string, stdout io.Writer) error {
-	if len(args) != 2 || args[0] != "-m" {
+	message := ""
+	switch {
+	case len(args) == 2 && args[0] == "-m" && args[1] != "":
+		message = args[1]
+	case len(args) == 2 && args[0] == "-m":
+		// An empty -m is refused here, so that during a merge it is not read as "not given".
+		return errors.New("the commit message is empty")
+	case len(args) == 0:
+		// Only a merge has a message of its own.
+		root, err := repo.Check(".")
+		if err != nil {
+			return err
+		}
+		if st, err := commit.PendingMerge(root); err != nil {
+			return err
+		} else if st == nil {
+			return usageError(usage)
+		}
+	default:
 		return usageError(usage)
 	}
 	var author commit.Identity
@@ -469,7 +524,7 @@ func commitCmd(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	res, err := commit.Do(root, commit.Input{Author: author, Message: args[1], Now: time.Now()})
+	res, err := commit.Do(root, commit.Input{Author: author, Message: message, Now: time.Now()})
 	if err != nil {
 		return err
 	}
@@ -558,6 +613,14 @@ func branchCmd(args []string, stdout io.Writer) error {
 // date, a fast-forward, or a merge commit. The author (needed only for a merge commit) comes
 // from the same two environment variables as "joat commit".
 func mergeCmd(args []string, stdout io.Writer) error {
+	if len(args) == 1 && args[0] == "--abort" {
+		res, err := merge.Abort(".")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Merge of '%s' aborted (%d restored, %d removed)\n", display(res.Branch), res.Written, res.Removed)
+		return nil
+	}
 	message := ""
 	if len(args) == 3 && args[0] == "-m" {
 		message, args = args[1], args[2:]

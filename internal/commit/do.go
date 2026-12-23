@@ -6,12 +6,17 @@ import (
 	"time"
 
 	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/mergestate"
 	"github.com/priyanshupathak32/joat/internal/refs"
+	"github.com/priyanshupathak32/joat/internal/textsafe"
 	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
 // ErrNothingToCommit is returned by Do when there is nothing new to record.
 var ErrNothingToCommit = errors.New("nothing to commit")
+
+// ErrUnresolved is returned by Do while a merge still has conflicted files.
+var ErrUnresolved = errors.New("unresolved conflicts")
 
 // Input is what the person gives to "joat commit".
 type Input struct {
@@ -35,9 +40,20 @@ type Result struct {
 // same root tree as the parent commit, or when the first commit would be empty. If the
 // branch moves while it works, the commit object stays in the store, unreferenced and
 // harmless, and Do returns refs.ErrMoved.
+//
+// During a merge that stopped on conflicts (ADR 0026) it makes the merge commit instead:
+// two parents, every conflicted file resolved first, an empty message meaning the merge's
+// own, and an unchanged tree allowed. It then removes the merge record.
 func Do(repoDir string, in Input) (Result, error) {
 	if err := in.Author.Validate(); err != nil {
 		return Result{}, err
+	}
+	merging, err := PendingMerge(repoDir)
+	if err != nil {
+		return Result{}, err
+	}
+	if merging != nil && in.Message == "" {
+		in.Message = merging.Message
 	}
 	message, err := NormalizeMessage(in.Message)
 	if err != nil {
@@ -59,7 +75,22 @@ func Do(repoDir string, in Input) (Result, error) {
 	}
 
 	var parents []string
-	if parent != "" {
+	if merging != nil {
+		if !merging.Ready {
+			return Result{}, errors.New("the merge was interrupted before it finished; undo it with joat merge --abort")
+		}
+		if parent != merging.Ours {
+			return Result{}, fmt.Errorf("%w: %s moved since the merge started; undo it with joat merge --abort", refs.ErrMoved, branch)
+		}
+		open, err := Unresolved(repoDir, merging, ix, branch)
+		if err != nil {
+			return Result{}, err
+		}
+		if len(open) > 0 {
+			return Result{}, fmt.Errorf("%w: edit, then joat add (%d file(s), first %s)", ErrUnresolved, len(open), textsafe.Quote(open[0]))
+		}
+		parents = []string{parent, merging.Theirs}
+	} else if parent != "" {
 		parents = []string{parent}
 	} else if len(ix.Entries()) == 0 {
 		// Checked before tree.Build, which would store the empty tree.
@@ -71,7 +102,7 @@ func Do(repoDir string, in Input) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	if hasParent && root == parentTree {
+	if merging == nil && hasParent && root == parentTree {
 		return Result{}, fmt.Errorf("%w: the staged files are the same as the last commit", ErrNothingToCommit)
 	}
 
@@ -84,6 +115,12 @@ func Do(repoDir string, in Input) (Result, error) {
 	}
 	if err := refs.Update(repoDir, branch, parent, id); err != nil {
 		return Result{}, err
+	}
+	if merging != nil {
+		// The branch has moved. If this fails, PendingMerge sees the merge commit and cleans up.
+		if err := mergestate.Remove(repoDir); err != nil {
+			return Result{}, err
+		}
 	}
 	return Result{Branch: branch, ID: id, Parent: parent, Message: message}, nil
 }

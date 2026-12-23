@@ -1,0 +1,334 @@
+package merge
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/priyanshupathak32/joat/internal/checkout"
+	"github.com/priyanshupathak32/joat/internal/commit"
+	"github.com/priyanshupathak32/joat/internal/fsck"
+	"github.com/priyanshupathak32/joat/internal/mergestate"
+	"github.com/priyanshupathak32/joat/internal/refs"
+	"github.com/priyanshupathak32/joat/internal/stage"
+)
+
+// fork commits base on main, then feature's changes on feature and main's on main.
+func fork(t *testing.T, base, ours, theirs map[string]string) string {
+	t.Helper()
+	dir := project(t)
+	commitFiles := func(files map[string]string, msg string) {
+		var paths []string
+		for p, content := range files {
+			put(t, dir, p, content)
+			paths = append(paths, p)
+		}
+		save(t, dir, msg, paths...)
+	}
+	commitFiles(base, "base")
+	if _, err := refs.Create(rd(dir), "feature"); err != nil {
+		t.Fatal(err)
+	}
+	switchTo(t, dir, "feature")
+	commitFiles(theirs, "theirs")
+	switchTo(t, dir, "main")
+	commitFiles(ours, "ours")
+	return dir
+}
+
+type files = map[string]string
+
+const lines = "1\n2\n3\n4\n5\n"
+
+// stopped is a repository in the middle of a merge: f conflicts, clean.txt and new.txt
+// come from feature.
+func stopped(t *testing.T) string {
+	t.Helper()
+	dir := fork(t,
+		files{"f": lines, "clean.txt": "base", "keep.txt": "keep"},
+		files{"f": "1\n2\nours\n4\n5\n"},
+		files{"f": "1\n2\ntheirs\n4\n5\n", "clean.txt": "theirs", "new.txt": "new"})
+	res, err := Merge(dir, "feature", opts(""))
+	if !errors.Is(err, ErrConflicts) || !slices.Equal(res.Conflicts, []string{"f"}) {
+		t.Fatalf("Merge = %+v, %v; want a conflict on f", res, err)
+	}
+	return dir
+}
+
+func commitMerge(dir, msg string) (commit.Result, error) {
+	return commit.Do(rd(dir), commit.Input{Author: opts("").Author, Message: msg, Now: mergeTime})
+}
+
+func add(t *testing.T, dir string, paths ...string) {
+	t.Helper()
+	if _, err := stage.Add(dir, paths); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func pending(t *testing.T, dir string) *mergestate.State {
+	t.Helper()
+	st, err := commit.PendingMerge(rd(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func TestSeparateLinesMergeCleanly(t *testing.T) {
+	dir := fork(t, files{"f": lines}, files{"f": "ONE\n2\n3\n4\n5\n"}, files{"f": "1\n2\n3\n4\nFIVE\n"})
+	res, err := Merge(dir, "feature", opts(""))
+	if err != nil || !res.Merged || len(res.Conflicts) != 0 {
+		t.Fatalf("Merge = %+v, %v", res, err)
+	}
+	if got := read(t, dir, "f"); got != "ONE\n2\n3\n4\nFIVE\n" {
+		t.Errorf("f = %q", got)
+	}
+	clean(t, dir)
+}
+
+func TestConflictIsMarkedThenResolvedAndCommitted(t *testing.T) {
+	dir := stopped(t)
+	mainTip, featureTip := tip(t, dir, "main"), tip(t, dir, "feature")
+	const marked = "1\n2\n<<<<<<< main\nours\n=======\ntheirs\n>>>>>>> feature\n4\n5\n"
+	if got := read(t, dir, "f"); got != marked {
+		t.Errorf("f = %q", got)
+	}
+	if read(t, dir, "clean.txt") != "theirs" || read(t, dir, "new.txt") != "new" {
+		t.Error("the files without conflicts were not merged")
+	}
+	if st := pending(t, dir); st == nil || !st.Ready || !slices.Equal(st.Touched, []string{"clean.txt", "f", "new.txt"}) {
+		t.Fatalf("state = %+v", st)
+	}
+	refused := func(why string) {
+		t.Helper()
+		if _, err := commitMerge(dir, ""); !errors.Is(err, commit.ErrUnresolved) {
+			t.Errorf("%s: commit = %v, want ErrUnresolved", why, err)
+		}
+	}
+	refused("untouched")
+	put(t, dir, "f", "resolved\n")
+	refused("edited but not added")
+	put(t, dir, "f", marked+"more\n")
+	add(t, dir, "f")
+	refused("added with markers")
+	put(t, dir, "f", "1\r\n>>>>>>> feature\r\n")
+	add(t, dir, "f")
+	refused("one marker left, CRLF")
+
+	// Nothing else may run over the merge.
+	if _, err := Merge(dir, "feature", opts("")); !errors.Is(err, mergestate.ErrInProgress) {
+		t.Errorf("second merge: %v", err)
+	}
+	if _, err := refs.Create(rd(dir), "other"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := checkout.Switch(dir, "feature"); !errors.Is(err, mergestate.ErrInProgress) {
+		t.Errorf("checkout: %v", err)
+	}
+
+	put(t, dir, "f", "1\n2\nboth\n4\n5\n")
+	add(t, dir, "f")
+	res, err := commitMerge(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mc, err := commit.Read(rd(dir), res.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(mc.Parents, []string{mainTip, featureTip}) || mc.Message != "Merge branch 'feature'\n" {
+		t.Errorf("merge commit = %+v", mc)
+	}
+	if pending(t, dir) != nil {
+		t.Error("the merge record is still there")
+	}
+	clean(t, dir)
+	if rep, err := fsck.Check(rd(dir)); err != nil || len(rep.Problems) != 0 {
+		t.Errorf("fsck: %+v, %v", rep, err)
+	}
+}
+
+func TestResolvingToOursStillMakesAMergeCommit(t *testing.T) {
+	dir := fork(t, files{"f": "base\n"}, files{"f": "ours\n"}, files{"f": "theirs\n"})
+	if _, err := Merge(dir, "feature", opts("my message")); !errors.Is(err, ErrConflicts) {
+		t.Fatal(err)
+	}
+	put(t, dir, "f", "ours\n")
+	add(t, dir, "f")
+	res, err := commitMerge(dir, "")
+	if err != nil || res.Message != "my message\n" {
+		t.Fatalf("commit = %+v, %v", res, err)
+	}
+}
+
+func TestAddedOnBothSidesIsMarked(t *testing.T) {
+	dir := fork(t, files{"k": "k"}, files{"n": "ours\n"}, files{"n": "theirs\n"})
+	if _, err := Merge(dir, "feature", opts("")); !errors.Is(err, ErrConflicts) {
+		t.Fatal(err)
+	}
+	if got := read(t, dir, "n"); got != "<<<<<<< main\nours\n=======\ntheirs\n>>>>>>> feature\n" {
+		t.Errorf("n = %q", got)
+	}
+}
+
+func TestAbortRestoresWhatTheMergeChanged(t *testing.T) {
+	dir := stopped(t)
+	// Edits to merged files are discarded; everything else is kept.
+	put(t, dir, "f", "half resolved")
+	put(t, dir, "new.txt", "edited")
+	put(t, dir, "keep.txt", "my edit")
+	put(t, dir, "untracked.txt", "mine")
+	put(t, dir, "staged.txt", "mine too")
+	add(t, dir, "staged.txt")
+	res, err := Abort(dir)
+	if err != nil || res.Written != 2 || res.Removed != 1 {
+		t.Fatalf("Abort = %+v, %v", res, err)
+	}
+	if read(t, dir, "f") != "1\n2\nours\n4\n5\n" || read(t, dir, "clean.txt") != "base" || exists(dir, "new.txt") {
+		t.Error("merged files were not restored")
+	}
+	if read(t, dir, "keep.txt") != "my edit" || read(t, dir, "untracked.txt") != "mine" || read(t, dir, "staged.txt") != "mine too" {
+		t.Error("abort lost work the merge did not touch")
+	}
+	if pending(t, dir) != nil {
+		t.Error("record left")
+	}
+	remove(t, dir, "staged.txt")
+	os.Remove(filepath.Join(dir, "untracked.txt"))
+	put(t, dir, "keep.txt", "keep")
+	clean(t, dir)
+	if _, err := Abort(dir); !errors.Is(err, ErrNoMerge) {
+		t.Errorf("second abort: %v", err)
+	}
+}
+
+func TestAbortRefusesWhenSomethingIsInTheWay(t *testing.T) {
+	dir := stopped(t)
+	os.Remove(filepath.Join(dir, "clean.txt"))
+	put(t, dir, "clean.txt/mine", "precious")
+	before := snapshot(t, dir)
+	if _, err := Abort(dir); !errors.Is(err, checkout.ErrConflict) {
+		t.Fatalf("err = %v, want ErrConflict", err)
+	}
+	if snapshot(t, dir) != before {
+		t.Error("a refused abort changed something")
+	}
+}
+
+func TestAbortNeverWritesThroughALink(t *testing.T) {
+	dir := fork(t, files{"d/f": "base\n"}, files{"d/f": "ours\n"}, files{"d/f": "theirs\n"})
+	if _, err := Merge(dir, "feature", opts("")); !errors.Is(err, ErrConflicts) {
+		t.Fatal(err)
+	}
+	outside := t.TempDir()
+	put(t, outside, "f", "outside")
+	os.RemoveAll(filepath.Join(dir, "d"))
+	if err := os.Symlink(outside, filepath.Join(dir, "d")); err != nil {
+		t.Skip("cannot make a symlink here:", err)
+	}
+	if _, err := Abort(dir); err == nil {
+		t.Error("abort went through a link")
+	}
+	if read(t, outside, "f") != "outside" {
+		t.Error("a file outside the repository was changed")
+	}
+}
+
+func TestAbortUndoesAFileBecomingAFolder(t *testing.T) {
+	dir := fork(t, files{"x": "file", "f": "base\n"}, files{"f": "ours\n"}, files{"f": "theirs\n"})
+	switchTo(t, dir, "feature")
+	os.Remove(filepath.Join(dir, "x"))
+	dropFromIndex(t, dir, "x")
+	put(t, dir, "x/y", "inside")
+	save(t, dir, "folder", "x")
+	switchTo(t, dir, "main")
+	if _, err := Merge(dir, "feature", opts("")); !errors.Is(err, ErrConflicts) {
+		t.Fatal(err)
+	}
+	if read(t, dir, "x/y") != "inside" {
+		t.Fatal("x/y")
+	}
+	if _, err := Abort(dir); err != nil {
+		t.Fatal(err)
+	}
+	if read(t, dir, "x") != "file" {
+		t.Error("x was not restored")
+	}
+	clean(t, dir)
+}
+
+func TestInterruptedMergeCanOnlyBeAborted(t *testing.T) {
+	dir := stopped(t)
+	st := pending(t, dir)
+	st.Ready = false
+	if err := st.Write(rd(dir)); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "f", "resolved\n")
+	add(t, dir, "f")
+	if _, err := commitMerge(dir, "m"); err == nil || !strings.Contains(err.Error(), "--abort") {
+		t.Errorf("commit of an interrupted merge: %v", err)
+	}
+	if _, err := Abort(dir); err != nil {
+		t.Fatal(err)
+	}
+	clean(t, dir)
+}
+
+func TestRecordLeftAfterTheMergeCommitIsDropped(t *testing.T) {
+	dir := stopped(t)
+	st := pending(t, dir)
+	put(t, dir, "f", "resolved\n")
+	add(t, dir, "f")
+	if _, err := commitMerge(dir, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Write(rd(dir)); err != nil { // as if the process died before removing it
+		t.Fatal(err)
+	}
+	if pending(t, dir) != nil {
+		t.Error("a finished merge is still reported")
+	}
+}
+
+func TestRefusedConflictingMergeLeavesNoRecord(t *testing.T) {
+	for name, setup := range map[string]func(string){
+		"untracked in the way": func(dir string) { put(t, dir, "new.txt", "mine") },
+		"stale lock":           func(dir string) { put(t, dir, ".joat/refs/heads/main.lock", "") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := fork(t, files{"f": "base\n"}, files{"f": "ours\n"}, files{"f": "theirs\n", "new.txt": "new"})
+			setup(dir)
+			before := snapshot(t, dir)
+			if _, err := Merge(dir, "feature", opts("")); err == nil {
+				t.Fatal("merged")
+			}
+			if snapshot(t, dir) != before || exists(dir, ".joat/MERGE_STATE") {
+				t.Error("a refused merge changed something")
+			}
+		})
+	}
+}
+
+func TestDamagedRecordIsAnError(t *testing.T) {
+	dir := stopped(t)
+	good := read(t, dir, ".joat/MERGE_STATE")
+	for name, bad := range map[string]string{
+		"path leaves the repository": good + "touched ../x\n",
+		"path inside .joat":          good + "touched .joat/HEAD\n",
+		"truncated":                  good[:len(good)-1],
+		"unknown entry":              good + "what x\n",
+		"empty":                      "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			put(t, dir, ".joat/MERGE_STATE", bad)
+			if _, err := Abort(dir); !errors.Is(err, mergestate.ErrCorrupt) {
+				t.Errorf("err = %v, want ErrCorrupt", err)
+			}
+		})
+	}
+}

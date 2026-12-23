@@ -152,9 +152,8 @@ func TestConflictsRefuseAndChangeNothing(t *testing.T) {
 		setup func(t *testing.T, dir string) // on main, after split()
 		path  string
 	}{
-		{"modified differently", func(t *testing.T, dir string) { put(t, dir, "a.txt", "main a"); save(t, dir, "x", "a.txt") }, "a.txt"},
 		{"modified here, deleted there", func(t *testing.T, dir string) { put(t, dir, "c.txt", "main c"); save(t, dir, "x", "c.txt") }, "c.txt"},
-		{"added differently", func(t *testing.T, dir string) { put(t, dir, "f.txt", "main f"); save(t, dir, "x", "f.txt") }, "f.txt"},
+		{"binary on both sides", func(t *testing.T, dir string) { put(t, dir, "a.txt", "main\x00"); save(t, dir, "x", "a.txt") }, "a.txt"},
 		{"file here, folder there", func(t *testing.T, dir string) {
 			// feature will add a folder "g/h.txt"; main adds a FILE "g".
 			put(t, dir, "g", "a file")
