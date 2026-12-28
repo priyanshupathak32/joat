@@ -22,6 +22,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/merge"
 	"github.com/priyanshupathak32/joat/internal/refs"
+	"github.com/priyanshupathak32/joat/internal/remove"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/stage"
 	"github.com/priyanshupathak32/joat/internal/status"
@@ -34,6 +35,7 @@ import (
 const usage = `usage:
   joat init [dir]                create a repository in dir (default: current directory)
   joat add <path>...             stage files and folders (run from the repository root)
+  joat rm [--cached] [-r] <path>...  delete files and stage the deletion; --cached keeps the files, -r allows folders
   joat ls-files [-s]             list staged paths; -s adds mode and object ID
   joat status                    show what will be committed, what is not staged, and untracked files
   joat hash-object [-w] <file>   print the object ID of a file; -w also stores it in the repository
@@ -73,6 +75,8 @@ func run(args []string, stdout io.Writer) error {
 		return initRepo(args[1:], stdout)
 	case "add":
 		return add(args[1:], stdout)
+	case "rm":
+		return rmCmd(args[1:], stdout)
 	case "ls-files":
 		return lsFiles(args[1:], stdout)
 	case "status":
@@ -135,6 +139,37 @@ func add(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, ", %d replaced (file/folder change)", res.Replaced)
 	}
 	fmt.Fprintln(stdout)
+	return nil
+}
+
+// rmCmd implements "joat rm [--cached] [-r] <path>..." (ADR 0027). Options come first; a file
+// whose name starts with a dash is given as ./-name.
+func rmCmd(args []string, stdout io.Writer) error {
+	var opt remove.Options
+	for len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "--cached":
+			opt.Cached = true
+		case "-r":
+			opt.Recursive = true
+		default:
+			return usageError(fmt.Sprintf("unknown option %s\n%s", textsafe.Quote(args[0]), usage))
+		}
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return usageError(usage)
+	}
+	for _, a := range args {
+		if strings.HasPrefix(a, "-") { // an option after a path would otherwise look like a file
+			return usageError(fmt.Sprintf("option %s must come before the paths\n%s", textsafe.Quote(a), usage))
+		}
+	}
+	res, err := remove.Remove(".", args, opt)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stdout, "removed %d from the index, deleted %d from the working folder\n", res.Unstaged, res.Deleted)
 	return nil
 }
 

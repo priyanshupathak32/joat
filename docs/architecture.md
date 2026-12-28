@@ -5,12 +5,13 @@ Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the brow
 ## Built
 
 ### 1. Packages and who imports whom
-Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5). There are no cycles. `store`, `textsafe` and `diff` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
+Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5; `remove` added 2026-12-28). There are no cycles. `store`, `textsafe` and `diff` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
 
 ```mermaid
 flowchart TD
     cli["cmd/joat<br/>command line"]
     stage["stage<br/>joat add"]
+    remove["remove<br/>joat rm"]
     status["status<br/>joat status"]
     checkout["checkout<br/>joat checkout, RequireClean, MoveTo"]
     merge["merge<br/>joat merge: fast-forward, three-way"]
@@ -27,6 +28,7 @@ flowchart TD
     mergestate["mergestate<br/>MERGE_STATE file"]
 
     cli --> stage
+    cli --> remove
     cli --> status
     cli --> checkout
     cli --> merge
@@ -83,6 +85,13 @@ flowchart TD
     refs --> index
     refs --> repo
     refs --> store
+    remove --> checkout
+    remove --> commit
+    remove --> store
+    remove --> status
+    remove --> index
+    remove --> repo
+    remove --> textsafe
     stage --> index
     stage --> repo
     stage --> store
@@ -180,6 +189,7 @@ flowchart TD
     combine -- "text changed on both sides" --> lines{"do the changed<br/>lines overlap?"}
     lines -- yes --> marks["write conflict markers and MERGE_STATE<br/>the branch does not move"]
     marks --> fix["edit, joat add, joat commit<br/>(two parents)"]
+    marks --> del["delete the file, joat rm, joat commit<br/>(resolve by deleting)"]
     marks --> abort["joat merge --abort<br/>restore what the merge changed"]
     lines -- no --> mc
     combine -- "no conflicts" --> mc["write the trees and a merge commit<br/>(two parents, ours first),<br/>then files and index (MoveTo),<br/>then the branch moves to the merge commit"]
@@ -195,7 +205,9 @@ stateDiagram-v2
     Staged --> Modified: edit after add
     Modified --> Staged: joat add again
     Staged --> Deleted: file removed after add
-    Deleted --> [*]
+    Deleted --> StagedDeletion: joat rm
+    Committed --> StagedDeletion: joat rm (also deletes the file)
+    StagedDeletion --> [*]: joat commit
     Staged --> Committed: joat commit (status then shows nothing to commit)
     Committed --> Modified: edit after commit
 ```

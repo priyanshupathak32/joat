@@ -330,6 +330,30 @@ func onlyRemoved(root, rel string, from, to map[string]string) bool {
 	return ok
 }
 
+// RemoveFile deletes the working file at slash path p under root (an absolute path) and then
+// the folders this leaves empty. It refuses if p is not a plain file or if a folder above it
+// is a link, so nothing outside root is ever deleted. The caller must already know that the
+// content may go. "joat rm" uses it (ADR 0027).
+func RemoveFile(root, p string) error {
+	parts := strings.Split(p, "/")
+	path := root
+	for i, part := range parts {
+		path = filepath.Join(path, part)
+		fi, err := os.Lstat(path)
+		if err != nil {
+			return fmt.Errorf("remove %s: %w", textsafe.Quote(p), err)
+		}
+		if last := i == len(parts)-1; last && !fi.Mode().IsRegular() || !last && fi.Mode().Type() != fs.ModeDir {
+			return fmt.Errorf("remove %s: it changed while removing; try again", textsafe.Quote(p))
+		}
+	}
+	if err := retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("remove %s: %w", textsafe.Quote(p), err)
+	}
+	pruneEmptyParents(root, path)
+	return nil
+}
+
 // pruneEmptyParents removes the now-empty folders above path, stopping at root. os.Remove
 // refuses a folder that still holds anything, so untracked files are never lost.
 func pruneEmptyParents(root, path string) {

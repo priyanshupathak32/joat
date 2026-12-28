@@ -13,6 +13,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/fsck"
 	"github.com/priyanshupathak32/joat/internal/mergestate"
 	"github.com/priyanshupathak32/joat/internal/refs"
+	rm "github.com/priyanshupathak32/joat/internal/remove"
 	"github.com/priyanshupathak32/joat/internal/stage"
 )
 
@@ -410,5 +411,69 @@ func TestMarkersOfABranchNameEndingInSpace(t *testing.T) {
 	add(t, dir, "f")
 	if _, err := commitMerge(dir, ""); !errors.Is(err, commit.ErrUnresolved) {
 		t.Errorf("commit = %v, want ErrUnresolved", err)
+	}
+}
+
+// A conflict can be resolved by deleting the file (ADR 0027).
+func TestResolvingByDeletingTheFile(t *testing.T) {
+	dir := stopped(t)
+	// With the file still there, --cached would otherwise pass for a resolution and leave the
+	// markers behind in an untracked file.
+	for _, cached := range []bool{false, true} {
+		if _, err := rm.Remove(dir, []string{"f"}, rm.Options{Cached: cached}); !errors.Is(err, rm.ErrConflicted) {
+			t.Fatalf("rm of a conflicted file that is still there, cached %v: %v", cached, err)
+		}
+	}
+	if _, err := commitMerge(dir, ""); !errors.Is(err, commit.ErrUnresolved) {
+		t.Fatalf("commit after the refused rm: %v", err)
+	}
+	drop := func() {
+		t.Helper()
+		if err := os.Remove(filepath.Join(dir, "f")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := rm.Remove(dir, []string{"f"}, rm.Options{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	drop()
+	if _, err := Abort(dir); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "f")); err != nil || string(got) != "1\n2\nours\n4\n5\n" {
+		t.Errorf("f after the abort = %q, %v", got, err)
+	}
+
+	if _, err := Merge(dir, "feature", opts("")); !errors.Is(err, ErrConflicts) {
+		t.Fatal(err)
+	}
+	drop()
+	res, err := commitMerge(dir, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := commit.Read(rd(dir), res.ID)
+	if err != nil || len(c.Parents) != 2 {
+		t.Fatalf("commit = %+v, %v; want two parents", c, err)
+	}
+	if err := checkout.RequireClean(dir); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "f")); err == nil {
+		t.Error("f is back")
+	}
+}
+
+// A conflicted file already resolved to the current commit's version is safe to rm, but not
+// with --cached, which would leave it behind.
+func TestRmOfAConflictResolvedToOurs(t *testing.T) {
+	dir := stopped(t)
+	put(t, dir, "f", "1\n2\nours\n4\n5\n")
+	add(t, dir, "f")
+	if _, err := rm.Remove(dir, []string{"f"}, rm.Options{Cached: true}); !errors.Is(err, rm.ErrConflicted) {
+		t.Errorf("--cached: %v", err)
+	}
+	if res, err := rm.Remove(dir, []string{"f"}, rm.Options{}); err != nil || res.Deleted != 1 {
+		t.Errorf("rm = %+v, %v", res, err)
 	}
 }
