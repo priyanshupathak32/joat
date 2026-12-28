@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -519,5 +520,60 @@ func TestRemoveFileRefusesLinksAndFolders(t *testing.T) {
 		if _, err := os.Lstat(p); err != nil {
 			t.Errorf("%s is gone", p)
 		}
+	}
+}
+
+func TestCreateAndSwitchCarriesUncommittedChanges(t *testing.T) {
+	dir := project(t)
+	head := func() string { return read(t, dir, repo.DirName+"/HEAD") }
+	if err := CreateAndSwitch(dir, "dev"); !errors.Is(err, refs.ErrNoCommits) || head() != "ref: refs/heads/main\n" {
+		t.Errorf("no commits: %v, HEAD %q", err, head())
+	}
+	put(t, dir, "a.txt", "1")
+	put(t, dir, "b.txt", "1")
+	save(t, dir, "first", "a.txt", "b.txt")
+	put(t, dir, "a.txt", "staged")
+	if _, err := stage.Add(dir, []string{"a.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "b.txt", "edited")
+	before, err := status.Compute(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CreateAndSwitch(dir, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := status.Compute(dir)
+	if err != nil || after.Branch != "dev" {
+		t.Fatalf("status = %+v, %v", after, err)
+	}
+	after.Branch = before.Branch
+	if !reflect.DeepEqual(before, after) || read(t, dir, "a.txt") != "staged" || read(t, dir, "b.txt") != "edited" {
+		t.Errorf("changes did not carry over: %+v, want %+v", after, before)
+	}
+	m, _, _ := refs.Branch(rd(dir), "main")
+	if d, _, _ := refs.Branch(rd(dir), "dev"); d != m {
+		t.Errorf("dev at %s, main at %s", d, m)
+	}
+	if err := CreateAndSwitch(dir, "main"); !errors.Is(err, refs.ErrExists) || head() != "ref: refs/heads/dev\n" {
+		t.Errorf("existing name: %v, HEAD %q", err, head())
+	}
+	if err := CreateAndSwitch(dir, "a/b"); err == nil || head() != "ref: refs/heads/dev\n" {
+		t.Errorf("invalid name: %v, HEAD %q", err, head())
+	}
+}
+
+func TestCreateAndSwitchReportsAFailedHeadWrite(t *testing.T) {
+	dir := project(t)
+	put(t, dir, "a.txt", "1")
+	save(t, dir, "first", "a.txt")
+	boom := errors.New("disk full")
+	err := createAndSwitch(dir, "dev", func(string, string) error { return boom })
+	if !errors.Is(err, boom) || !strings.Contains(err.Error(), "was created") {
+		t.Errorf("err = %v", err)
+	}
+	if _, found, _ := refs.Branch(rd(dir), "dev"); !found || read(t, dir, repo.DirName+"/HEAD") != "ref: refs/heads/main\n" {
+		t.Error("want dev to exist and main to stay current")
 	}
 }

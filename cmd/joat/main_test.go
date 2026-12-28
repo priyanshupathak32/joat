@@ -1301,7 +1301,7 @@ func TestBranchCommand(t *testing.T) {
 	if err := run([]string{"branch", "a", "b"}, &bytes.Buffer{}); !errors.As(err, &ue) {
 		t.Errorf("two arguments: err = %v, want a usage error", err)
 	}
-	for _, bad := range []string{"-d", "x/y", ""} {
+	for _, bad := range []string{"-x", "x/y", ""} {
 		if err := run([]string{"branch", bad}, &bytes.Buffer{}); err == nil || !strings.Contains(err.Error(), "invalid branch name") {
 			t.Errorf("branch %q: err = %v, want invalid branch name", bad, err)
 		}
@@ -1905,4 +1905,31 @@ func TestRmCommand(t *testing.T) {
 		t.Errorf("ls-files after the commit: %q", got)
 	}
 	runOK(t, "fsck")
+}
+
+func TestCheckoutNewBranchAndDeleteBranch(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	id := strings.Fields(runOK(t, "commit", "-m", "first"))[2]
+	if got := runOK(t, "checkout", "-b", "dev"); got != "Switched to a new branch 'dev'\n" {
+		t.Errorf("checkout -b: %q", got)
+	}
+	if err := run([]string{"branch", "-d", "dev"}, &bytes.Buffer{}); !errors.Is(err, commit.ErrCurrentBranch) {
+		t.Errorf("delete the current branch: %v", err)
+	}
+	runOK(t, "checkout", "main")
+	if got := runOK(t, "branch", "-d", "dev"); got != "deleted branch dev (was "+id[:12]+")\n" {
+		t.Errorf("branch -d: %q", got)
+	}
+	if got := runOK(t, "branch"); got != "* main\n" {
+		t.Errorf("branch: %q", got)
+	}
+	var ue usageError
+	for _, args := range [][]string{{"checkout", "-b"}, {"branch", "-d"}, {"checkout", "-b", "x", "y"}, {"branch", "-d", "x", "y"}, {"branch", "x", "-d"}} {
+		if err := run(args, &bytes.Buffer{}); !errors.As(err, &ue) {
+			t.Errorf("%q: %v, want a usage error", args, err)
+		}
+	}
 }
