@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -20,6 +21,8 @@ import (
 	"github.com/priyanshupathak32/joat/internal/fsck"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/merge"
+	"github.com/priyanshupathak32/joat/internal/mergestate"
+	"github.com/priyanshupathak32/joat/internal/oplock"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/remove"
 	"github.com/priyanshupathak32/joat/internal/repo"
@@ -690,6 +693,8 @@ func TestMain(m *testing.M) {
 }
 
 // Real processes, not goroutines: several "joat commit" runs on the same parent at once.
+// Most losers stop at the operation lock (ADR 0029); the branch lock below it has its own
+// tests in internal/refs and internal/commit.
 // Exactly one moves the branch; the others fail with a clear message; history stays a line.
 func TestConcurrentCommitProcesses(t *testing.T) {
 	inTempDir(t)
@@ -1931,5 +1936,137 @@ func TestCheckoutNewBranchAndDeleteBranch(t *testing.T) {
 		if err := run(args, &bytes.Buffer{}); !errors.As(err, &ue) {
 			t.Errorf("%q: %v, want a usage error", args, err)
 		}
+	}
+}
+
+func TestWritingCommandsNeedTheOperationLock(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	runOK(t, "branch", "dev")
+	release, err := oplock.Acquire(repo.DirName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writing := [][]string{
+		{"add", "hello.txt"}, {"rm", "hello.txt"}, {"commit", "-m", "x"}, {"checkout", "dev"}, {"checkout", "-b", "new"},
+		{"merge", "dev"}, {"merge", "--abort"}, {"branch", "new"}, {"branch", "-d", "dev"},
+	}
+	snapshot := func() map[string]string {
+		t.Helper()
+		out := map[string]string{}
+		err := filepath.WalkDir(".", func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || p == filepath.Join(repo.DirName, "lock") { // Windows refuses to open a held lock
+				return err
+			}
+			data, err := os.ReadFile(p)
+			out[p] = string(data)
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	before := snapshot()
+	for _, args := range writing {
+		if err := run(args, &bytes.Buffer{}); !errors.Is(err, oplock.ErrBusy) {
+			t.Errorf("%q while locked: %v, want ErrBusy", args, err)
+		}
+		if !reflect.DeepEqual(before, snapshot()) {
+			t.Fatalf("%q changed something although the repository was locked", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"status"}, {"log"}, {"diff"}, {"diff", "--staged"}, {"branch"}, {"ls-files"}, {"fsck"}, {"viz"},
+		{"merge-base", "main", "dev"}, {"write-tree"}, {"hash-object", "-w", "hello.txt"},
+	} {
+		runOK(t, args...)
+	}
+	if err := release(); err != nil {
+		t.Fatal(err)
+	}
+	// Each command releases the lock, also when it fails.
+	if err := run([]string{"merge", "--abort"}, &bytes.Buffer{}); !errors.Is(err, merge.ErrNoMerge) {
+		t.Errorf("abort: %v", err)
+	}
+	runOK(t, "checkout", "dev")
+	runOK(t, "checkout", "main")
+}
+
+// Without the lock, two adds read the same index and the later write drops the other's file.
+func TestConcurrentAddsLoseNothing(t *testing.T) {
+	inTempDir(t)
+	runOK(t, "init")
+	const n = 8
+	var wg sync.WaitGroup
+	for i := range n {
+		name := fmt.Sprintf("f%d.txt", i)
+		if err := os.WriteFile(name, []byte(name), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+				err := run([]string{"add", name}, &bytes.Buffer{})
+				if err == nil {
+					return
+				}
+				if !errors.Is(err, oplock.ErrBusy) {
+					t.Errorf("add %s: %v", name, err)
+					return
+				}
+			}
+			t.Errorf("add %s: always busy", name)
+		}()
+	}
+	wg.Wait()
+	if got := strings.Fields(runOK(t, "ls-files")); len(got) != n {
+		t.Errorf("staged %q, want all %d files", got, n)
+	}
+}
+
+// status runs without the lock, so it must leave even a leftover merge record alone.
+func TestStatusDoesNotDeleteALeftoverMergeRecord(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	save := func(content string) string {
+		t.Helper()
+		if err := os.WriteFile("hello.txt", []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		runOK(t, "add", "hello.txt")
+		return strings.Fields(runOK(t, "commit", "-m", "x"))[1]
+	}
+	runOK(t, "init")
+	save("base")
+	runOK(t, "checkout", "-b", "dev")
+	save("dev")
+	runOK(t, "checkout", "main")
+	save("main")
+	if err := run([]string{"merge", "dev"}, &bytes.Buffer{}); !errors.Is(err, merge.ErrConflicts) {
+		t.Fatal(err)
+	}
+	record := filepath.Join(repo.DirName, "MERGE_STATE")
+	saved, err := os.ReadFile(record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	save("both")
+	if err := os.WriteFile(record, saved, 0o644); err != nil { // as if commit died before deleting it
+		t.Fatal(err)
+	}
+	if got := runOK(t, "status"); strings.Contains(got, "Merging") {
+		t.Errorf("status takes a finished merge for an open one: %q", got)
+	}
+	if st, err := mergestate.Read(repo.DirName); err != nil || st == nil {
+		t.Errorf("status deleted the record (%v)", err)
+	}
+	runOK(t, "checkout", "dev") // holds the lock, so it cleans up
+	if st, err := mergestate.Read(repo.DirName); err != nil || st != nil {
+		t.Errorf("checkout left the record: %v, %v", st, err)
 	}
 }

@@ -5,12 +5,13 @@ Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the brow
 ## Built
 
 ### 1. Packages and who imports whom
-Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5; `remove` added 2026-12-28). There are no cycles. `store`, `textsafe` and `diff` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
+Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5; `remove` added 2026-12-28). There are no cycles. `store`, `textsafe`, `diff` and `oplock` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
 
 ```mermaid
 flowchart TD
     cli["cmd/joat<br/>command line"]
     stage["stage<br/>joat add"]
+    oplock["oplock<br/>one writing command at a time"]
     remove["remove<br/>joat rm"]
     status["status<br/>joat status"]
     checkout["checkout<br/>joat checkout, RequireClean, MoveTo"]
@@ -28,6 +29,7 @@ flowchart TD
     mergestate["mergestate<br/>MERGE_STATE file"]
 
     cli --> stage
+    cli --> oplock
     cli --> remove
     cli --> status
     cli --> checkout
@@ -120,12 +122,14 @@ flowchart LR
     head["HEAD<br/>ref: refs/heads/main"]
     refs["refs/heads/main<br/>newest commit ID<br/>main.lock only while committing"]
 
+    lock["lock<br/>empty; held by the running command"]
     project --> work
     project --> joat
     joat --> objects
     joat --> index
     joat --> head
     joat --> refs
+    joat --> lock
 ```
 
 ### 3. What `joat add` and `joat status` do
@@ -172,6 +176,8 @@ sequenceDiagram
 
 ### 3a. Branches, checkout, diff, fsck, viz (Sprint 3)
 `branch` creates a second file under `refs/heads/` holding the same commit ID (ADR 0016). `checkout` refuses unless the tree is clean, then changes the working folder, then the index, and writes `HEAD` last (ADR 0017). `diff` compares working files with the index, or with `--staged` the index with the last commit, with a tested line-diff package (ADR 0018). `fsck` only reads: it checks every object's hash, every pointer and the index, and reports damage as problems and oddities as notes (ADR 0019). `viz` prints the commit graph, and with `--objects` the trees, blobs and index, as Mermaid text (ADR 0020).
+
+Commands that write take the operation lock `.joat/lock` first; a second one fails at once instead of waiting (ADR 0029).
 
 ### 3b. What `joat merge` does (Sprints 4 and 5)
 `merge` decides from the commit graph (ADR 0022), then either does nothing, moves the branch forward (ADR 0023) or combines two lines of work file by file (ADR 0024), and line by line inside a text file both sides changed (ADR 0025). Where the lines overlap it stops with conflict markers, to be finished with `joat commit` or undone with `joat merge --abort` (ADR 0026). Refusals are checked before the first file changes; the branch pointer always moves last.

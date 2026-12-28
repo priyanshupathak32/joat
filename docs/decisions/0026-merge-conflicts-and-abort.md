@@ -22,3 +22,4 @@
   - No `merge --continue`, `checkout --ours/--theirs`, or diff3-style base section.
   - Paths differing only in case are still not detected (ADR 0017, 0024).
 - **Revisit if:** `rm` arrives (deletion as a resolution), more commands change the working folder, or an operation lock is added (M001-H1).
+- **Update (2026-12-28):** joat commands that write now exclude each other ([ADR 0029](0029-operation-lock.md)); two writing commands can no longer overlap. A reading command such as `status` can still see a half-written merge.

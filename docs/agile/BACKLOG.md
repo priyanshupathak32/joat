@@ -32,7 +32,8 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-M4a | Line-level three-way merge (`diff.Merge3`) | M | Done (merged #30, ADR 0025); learner defend pending |
 | M001-M4b | Conflict markers, finish with `joat commit`, `joat merge --abort` | L | Done (merged #31, ADR 0026); learner defend pending |
 | M001-R1 | `joat rm [--cached] [-r]`: stage a deletion; resolve a merge conflict by deleting | M | Done (merged #33, ADR 0027); learner defend pending |
-| M001-B3 | `joat checkout -b` (create and switch) and `joat branch -d` (delete a merged branch) | S | Built on `story/M001-B3-branch-lifecycle` (sprint 6, ADR 0028), not merged; learner defend pending |
+| M001-B3 | `joat checkout -b` (create and switch) and `joat branch -d` (delete a merged branch) | S | PR #34 open (sprint 6, ADR 0028); learner defend pending |
+| M001-H1b | Operation lock: only one writing command at a time (part of M001-H1) | M | Built on `story/M001-H1b-operation-lock` (sprint 6, ADR 0029), not merged; learner defend pending |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
 | M001-G2 | Study guide for sprint 2 (ADR 0010): full, short PDF, demo output | M | Written (`notes/study-guides/sprint-2.md`, `sprint-2-short.pdf`); awaiting learner read |
 | M001-G3 | Sprint 3 study guide (md + pdf, demo) | S | Done (written, learner has not read it) |

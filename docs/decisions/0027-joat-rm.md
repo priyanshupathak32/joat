@@ -17,3 +17,4 @@
 - **Consequences:** `Remove` uses `status.Compute` for the safety check, so it hashes every staged file even to remove one. Emptied parent folders are removed, as in `checkout`. Objects stay in the store.
 - **Known gaps:** no lock, so an edit saved between the check and the deletion is lost (as in ADR 0017). An unreadable untracked folder makes `rm` fail, as it does `status`. An absolute path must name the project the way it was reached or by its real path; other spellings that `add` accepts are refused as outside. No patterns other than those the shell expands.
 - **Revisit if:** an operation lock is added (M001-H1), `status` becomes slow on big trees, or `--force` is really missed.
+- **Update (2026-12-28):** joat commands that write now exclude each other ([ADR 0029](0029-operation-lock.md)); the gaps above about other joat processes are closed, those about editors and crashes are not.
