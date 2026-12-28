@@ -15,7 +15,7 @@
   - While a record exists, `merge` and `checkout` refuse. `branch` and the read-only commands work.
 - **Consequences:** `commit.Do` and `checkout` know about merges; the record lives in its own package (`mergestate`) to avoid an import cycle. `diff --staged` shows the markers, `diff` shows edits made since.
 - **Known gaps:**
-  - A conflict can only be resolved by editing, not by deleting the file (`joat rm` does not exist yet).
+  - A conflict can only be resolved by editing, not by deleting the file (`joat rm` does not exist yet). *Closed 2026-12-28 by ADR 0027: delete the file, `joat rm` it, `joat commit`.*
   - A file that legitimately contains a line equal to one of the two markers cannot be committed during that merge. A file re-saved in another encoding (UTF-16) hides its markers from the check.
   - A record damaged from outside cannot be aborted; delete it, and the merged files stay as ordinary changes.
   - No lock: a command run by another process while a merge is writing can see a half-written state. `commit` refuses a `started` record.

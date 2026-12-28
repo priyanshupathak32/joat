@@ -479,3 +479,45 @@ func TestFreshRepositoryIsAlreadyOnMain(t *testing.T) {
 		t.Errorf("res = %+v, err = %v", res, err)
 	}
 }
+
+// RemoveFile is the last check before a deletion: whatever a caller believed, it deletes only
+// a plain file reached through real folders.
+func TestRemoveFileRefusesLinksAndFolders(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	for _, p := range []string{filepath.Join(outside, "f"), filepath.Join(root, "d", "f")} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Mkdir(filepath.Join(root, "empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := RemoveFile(root, "empty"); err == nil {
+		t.Error("deleted a folder")
+	}
+	if err := RemoveFile(root, "d/f"); err != nil {
+		t.Errorf("plain file: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(root, "d")); err == nil {
+		t.Error("the emptied folder is still there")
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "linkdir")); err != nil {
+		t.Skipf("no symlinks here: %v", err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "f"), filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"linkdir/f", "link"} {
+		if err := RemoveFile(root, p); err == nil {
+			t.Errorf("%s: deleted through or at a link", p)
+		}
+	}
+	for _, p := range []string{filepath.Join(outside, "f"), filepath.Join(root, "link")} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("%s is gone", p)
+		}
+	}
+}

@@ -31,6 +31,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-M3 | Update `docs/architecture.md` and README for Sprints 3-4; `viz` draws merge commits | S | Done (merged #27); diagrams not render-checked |
 | M001-M4a | Line-level three-way merge (`diff.Merge3`) | M | Done (merged #30, ADR 0025); learner defend pending |
 | M001-M4b | Conflict markers, finish with `joat commit`, `joat merge --abort` | L | Done (merged #31, ADR 0026); learner defend pending |
+| M001-R1 | `joat rm [--cached] [-r]`: stage a deletion; resolve a merge conflict by deleting | M | Built on `story/M001-R1-rm` (sprint 6, ADR 0027), not merged; learner defend pending |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
 | M001-G2 | Study guide for sprint 2 (ADR 0010): full, short PDF, demo output | M | Written (`notes/study-guides/sprint-2.md`, `sprint-2-short.pdf`); awaiting learner read |
 | M001-G3 | Sprint 3 study guide (md + pdf, demo) | S | Done (written, learner has not read it) |

@@ -21,6 +21,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/merge"
 	"github.com/priyanshupathak32/joat/internal/refs"
+	"github.com/priyanshupathak32/joat/internal/remove"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/store"
 	"github.com/priyanshupathak32/joat/internal/tree"
@@ -1863,4 +1864,45 @@ func TestMergeCommandConflictStatusCommitAndAbort(t *testing.T) {
 	if err := run([]string{"commit"}, &bytes.Buffer{}); !errors.As(err, &ue) {
 		t.Errorf("commit without -m and no merge: %v", err)
 	}
+}
+
+func TestRmCommand(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	var ue usageError
+	for _, args := range [][]string{{"rm"}, {"rm", "-r"}, {"rm", "-f", "hello.txt"}, {"rm", "hello.txt", "--cached"}} {
+		if err := run(args, &bytes.Buffer{}); !errors.As(err, &ue) {
+			t.Errorf("%q: %v, want a usage error", args, err)
+		}
+	}
+	if got := runOK(t, "rm", "--cached", "hello.txt"); got != "removed 1 from the index, deleted 0 from the working folder\n" {
+		t.Errorf("rm --cached: %q", got)
+	}
+	runOK(t, "add", "hello.txt")
+	if got := runOK(t, "rm", "hello.txt"); got != "removed 1 from the index, deleted 1 from the working folder\n" {
+		t.Errorf("rm: %q", got)
+	}
+	if got := runOK(t, "status"); got != "On branch main\nTo be committed (1):\n  deleted:  hello.txt\n" {
+		t.Errorf("status: %q", got)
+	}
+	runOK(t, "commit", "-m", "second")
+	if err := os.Mkdir("d", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("d/x", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "d")
+	runOK(t, "commit", "-m", "third")
+	if err := run([]string{"rm", "d"}, &bytes.Buffer{}); !errors.Is(err, remove.ErrIsFolder) {
+		t.Errorf("rm of a folder without -r: %v", err)
+	}
+	runOK(t, "rm", "-r", "d")
+	if got := runOK(t, "ls-files"); got != "" {
+		t.Errorf("ls-files after the commit: %q", got)
+	}
+	runOK(t, "fsck")
 }
