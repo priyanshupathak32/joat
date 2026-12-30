@@ -969,3 +969,33 @@ func TestSwitchToACommitWithADeviceName(t *testing.T) {
 		mustBeClean(t, dir)
 	}
 }
+
+// A Windows version that stores aux.c properly must not lock a person out of a branch.
+func TestSwitchBetweenBranchesThatShareADeviceName(t *testing.T) {
+	if onWindows {
+		t.Skip("aux.c may not be an ordinary file here")
+	}
+	defer func() { onWindows = false }()
+	dir := project(t)
+	put(t, dir, "a.txt", "a")
+	save(t, dir, "base", "a.txt")
+	saveOn(t, dir, "one", map[string]string{"aux.c": "code", "a.txt": "1"})
+	saveOn(t, dir, "two", map[string]string{"aux.c": "code", "a.txt": "2"})
+	saveOn(t, dir, "edited", map[string]string{"aux.c": "new code", "a.txt": "3"})
+	if _, err := Switch(dir, "one"); err != nil {
+		t.Fatal(err)
+	}
+	onWindows = true
+	for _, b := range []string{"two", "one"} {
+		if _, err := Switch(dir, b); err != nil {
+			t.Errorf("%s: %v", b, err)
+		}
+	}
+	if _, err := Switch(dir, "edited"); !errors.Is(err, ErrReserved) {
+		t.Errorf("%v, want ErrReserved: aux.c would be written", err)
+	}
+	if read(t, dir, "aux.c") != "code" || read(t, dir, "a.txt") != "1" {
+		t.Error("wrong content")
+	}
+	mustBeClean(t, dir)
+}

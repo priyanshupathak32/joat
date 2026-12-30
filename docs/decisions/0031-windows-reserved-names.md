@@ -11,10 +11,10 @@
   - **Reserved** are `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, and `COM` or `LPT` followed by 1 to 9 or a superscript 1, 2 or 3; in any letter case, also with an extension, and with spaces before the extension. This is the strictest reading; newer Windows versions allow some of these.
   - **`add`** refuses a new path if any part of it is reserved, and then stores and stages nothing. A path that is already staged can still be updated.
   - **`branch <name>` and `checkout -b`** refuse such a name.
-  - **On Windows, `checkout` and `merge`** refuse to move to a commit that holds such a path, before any file changes. On other systems it works.
+  - **On Windows, `checkout` and `merge`** refuse if they would have to write a file with such a name, before any file changes. A file that is the same before and after is not checked: the working folder is clean, so this Windows version has stored it properly. Otherwise a person could leave a branch and not get back to it. On other systems all of this works.
 - **Consequences:** a project with a file such as `aux.c` cannot be added to JoAT without renaming it, also on Linux, and there is no override. On a newer Windows, some commits are refused that would have worked. To repair an old repository, rename the file on Linux or macOS and commit; Windows can check out that commit.
 - **Known gaps:**
   - `merge` on Linux or macOS accepts such a name if the other branch already holds it.
   - `fsck` does not report these names.
-  - `merge --abort` does not check them: a merge cannot start on Windows if its result holds one.
+  - `merge --abort` does not check them. It only brings back files that were in the working folder before the merge, and refusing would block the undo.
 - **Revisit if:** Git import is built (ADR 0003), or someone needs such a name on Linux.

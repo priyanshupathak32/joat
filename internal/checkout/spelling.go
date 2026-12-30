@@ -44,9 +44,11 @@ var ErrReserved = errors.New("Windows may take a file name for a device")
 // onWindows is a variable so that tests can check the refusal on every system.
 var onWindows = runtime.GOOS == "windows"
 
-// checkReserved refuses a snapshot with a name that Windows takes for a device (ADR 0031).
-func checkReserved(to map[string]string, label string) error {
-	for _, p := range slices.Sorted(maps.Keys(to)) {
+// checkReserved refuses to write a path with a name that Windows takes for a device (ADR
+// 0031). A file that stays as it is needs no check: the working folder is clean, so this
+// Windows version has stored it properly.
+func checkReserved(write []string, label string) error {
+	for _, p := range write {
 		if part := index.ReservedOnWindows(p); part != "" {
 			return fmt.Errorf("%w: %s has %s; rename it on another system (Linux, macOS)", ErrReserved, label, textsafe.Quote(p))
 		}

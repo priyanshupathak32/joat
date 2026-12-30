@@ -959,4 +959,15 @@ func TestReservedNamesAlreadyStagedCanBeUpdated(t *testing.T) {
 	if err := checkReserved(ix, []string{"aux.c", "aux.h"}); !errors.Is(err, ErrReserved) {
 		t.Errorf("%v, want ErrReserved", err)
 	}
+	if runtime.GOOS == "windows" {
+		return // aux.c may not be an ordinary file here
+	}
+	project, repoDir := newProject(t)
+	if err := ix.Write(repoDir); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "aux.c", "edited")
+	if res, err := Add(project, []string{"aux.c"}); err != nil || res.Modified != 1 {
+		t.Errorf("Add = %+v, %v; want one modified file", res, err)
+	}
 }

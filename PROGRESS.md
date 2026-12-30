@@ -4,8 +4,8 @@ Single source of truth for "where are we". A new session reads this first. Updat
 
 ## Now
 - **Sprint 7 (started 2026-12-30):** the rest of M001-H1. Sprint file `notes/sprints/sprint-7.md`.
-  - M001-H1d names that differ only in case (ADR 0030): PR #38. Critic 4 rounds (the learner approved the 4th), the last one free of blocker and major; eval green (Linux container); CI on `0d4eaf8`: Linux, Windows and Rust pass, macOS was still waiting for a runner when this was written.
-  - M001-H1e Windows reserved names (ADR 0031): built on `story/M001-H1e-reserved-names`, stacked on H1d.
+  - M001-H1d names that differ only in case (ADR 0030): PR #38. Critic 4 rounds (the learner approved the 4th), the last one free of blocker and major; eval green (Linux container); CI on `0d4eaf8`: Linux, Windows and Rust pass, macOS passed too (4 of 4). Ready for the learner to merge.
+  - M001-H1e Windows reserved names (ADR 0031): built on `story/M001-H1e-reserved-names`, stacked on H1d, PR #39; in review.
   - M001-H1f size limit: not started.
 - **Sprint 6 (2026-12-28 to 2026-12-30): built and merged;** done once the learner has read the guide (ADR 0010). Sprint file `notes/sprints/sprint-6.md`.
   - M001-R1 `joat rm` (ADR 0027): merged (#33, `main` `d07f907`), CI 4 of 4 on the PR.
