@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -38,18 +37,20 @@ func checkCase(to map[string]string, label string) error {
 	return nil
 }
 
-// ErrReserved is returned on Windows when a commit holds a name that may be a device there.
-var ErrReserved = errors.New("Windows may take a file name for a device")
+// ErrReserved is returned when a file would have to be written under a name that this Windows
+// version takes for a device.
+var ErrReserved = errors.New("this Windows version takes a file name for a device")
 
-// onWindows is a variable so that tests can check the refusal on every system.
-var onWindows = runtime.GOOS == "windows"
+// CanStore reports whether this system can store a file at slash path p. IsLocal asks
+// Windows about names such as aux.c, which only older versions take for a device; on other
+// systems it accepts every valid path. It is a variable so that tests can replace it.
+var CanStore = func(p string) bool { return filepath.IsLocal(filepath.FromSlash(p)) }
 
-// checkReserved refuses to write a path with a name that Windows takes for a device (ADR
-// 0031). A file that stays as it is needs no check: the working folder is clean, so this
-// Windows version has stored it properly.
+// checkReserved refuses to write a path that Windows takes for a device (ADR 0031). A file
+// that stays as it is needs no check: the working folder is clean, so it is stored properly.
 func checkReserved(write []string, label string) error {
 	for _, p := range write {
-		if part := index.ReservedOnWindows(p); part != "" {
+		if !CanStore(p) {
 			return fmt.Errorf("%w: %s has %s; rename it on another system (Linux, macOS)", ErrReserved, label, textsafe.Quote(p))
 		}
 	}

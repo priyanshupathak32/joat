@@ -942,60 +942,65 @@ func TestSwitchBetweenBranchesThatDifferOnlyInCase(t *testing.T) {
 	}
 }
 
-// On Windows nothing may change; elsewhere such a commit from an old repository works.
-func TestSwitchToACommitWithADeviceName(t *testing.T) {
-	was := onWindows
-	defer func() { onWindows = was }()
-	for _, windows := range []bool{true, false} {
-		if !windows && was {
-			continue // these files cannot be made here
-		}
-		onWindows = windows
-		dir := project(t)
-		put(t, dir, "a.txt", "a")
-		save(t, dir, "base", "a.txt")
-		saveOn(t, dir, "old", map[string]string{"a.txt": "changed", "src/aux.c": "code"})
-		_, err := Switch(dir, "old")
-		if windows {
-			if !errors.Is(err, ErrReserved) || !strings.Contains(err.Error(), `"src/aux.c"`) {
-				t.Errorf("%v, want ErrReserved naming the file", err)
-			}
-			if head, err := refs.Head(rd(dir)); err != nil || head != "main" || read(t, dir, "a.txt") != "a" {
-				t.Errorf("something changed: HEAD = %s, %v", head, err)
-			}
-		} else if err != nil || read(t, dir, "src/aux.c") != "code" {
-			t.Errorf("%v", err)
-		}
-		mustBeClean(t, dir)
-	}
+// cannotStore makes the system refuse one name, as Windows refuses NUL (ADR 0031). An
+// ordinary name stands in for it, so that the test runs everywhere.
+func cannotStore(t *testing.T, name string) {
+	t.Helper()
+	was := CanStore
+	CanStore = func(p string) bool { return p != name }
+	t.Cleanup(func() { CanStore = was })
 }
 
-// A Windows version that stores aux.c properly must not lock a person out of a branch.
-func TestSwitchBetweenBranchesThatShareADeviceName(t *testing.T) {
-	if onWindows {
-		t.Skip("aux.c may not be an ordinary file here")
-	}
-	defer func() { onWindows = false }()
+func TestSwitchToACommitWithANameThatCannotBeStored(t *testing.T) {
 	dir := project(t)
 	put(t, dir, "a.txt", "a")
 	save(t, dir, "base", "a.txt")
-	saveOn(t, dir, "one", map[string]string{"aux.c": "code", "a.txt": "1"})
-	saveOn(t, dir, "two", map[string]string{"aux.c": "code", "a.txt": "2"})
-	saveOn(t, dir, "edited", map[string]string{"aux.c": "new code", "a.txt": "3"})
+	saveOn(t, dir, "one", map[string]string{"a.txt": "1", "src/dev.c": "code"})
+	saveOn(t, dir, "two", map[string]string{"a.txt": "2", "src/dev.c": "code"})
+	saveOn(t, dir, "edited", map[string]string{"a.txt": "3", "src/dev.c": "new code"})
+	refused := func(branch, head, a string) {
+		t.Helper()
+		if _, err := Switch(dir, branch); !errors.Is(err, ErrReserved) || !strings.Contains(err.Error(), `"src/dev.c"`) {
+			t.Errorf("%s: %v, want ErrReserved naming the file", branch, err)
+		}
+		if got, err := refs.Head(rd(dir)); err != nil || got != head || read(t, dir, "a.txt") != a {
+			t.Errorf("%s: something changed: HEAD = %s, %v", branch, got, err)
+		}
+		mustBeClean(t, dir)
+	}
+	t.Run("refused", func(t *testing.T) {
+		cannotStore(t, "src/dev.c")
+		refused("one", "main", "a")
+	})
 	if _, err := Switch(dir, "one"); err != nil {
 		t.Fatal(err)
 	}
-	onWindows = true
-	for _, b := range []string{"two", "one"} {
+	cannotStore(t, "src/dev.c")
+	for _, b := range []string{"two", "one"} { // a file that stays as it is is not written
 		if _, err := Switch(dir, b); err != nil {
 			t.Errorf("%s: %v", b, err)
 		}
 	}
-	if _, err := Switch(dir, "edited"); !errors.Is(err, ErrReserved) {
-		t.Errorf("%v, want ErrReserved: aux.c would be written", err)
+	refused("edited", "one", "1")
+}
+
+// Where aux.c is an ordinary file (every system but older Windows versions), a person must be
+// able to leave a branch that holds it and come back, although "joat add" refuses new ones.
+func TestSwitchAwayFromAnOldDeviceNameAndBack(t *testing.T) {
+	if !CanStore("aux.c") {
+		t.Skip("aux.c is a device here")
 	}
-	if read(t, dir, "aux.c") != "code" || read(t, dir, "a.txt") != "1" {
-		t.Error("wrong content")
+	dir := project(t)
+	put(t, dir, "a.txt", "a")
+	save(t, dir, "base", "a.txt")
+	saveOn(t, dir, "old", map[string]string{"a.txt": "a", "aux.c": "code"})
+	for _, b := range []string{"old", "main", "old"} {
+		if _, err := Switch(dir, b); err != nil {
+			t.Fatalf("%s: %v", b, err)
+		}
+		mustBeClean(t, dir)
 	}
-	mustBeClean(t, dir)
+	if got := read(t, dir, "aux.c"); got != "code" {
+		t.Errorf("aux.c = %q", got)
+	}
 }
