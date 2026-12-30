@@ -41,9 +41,11 @@ func checkCase(to map[string]string, label string) error {
 // version takes for a device.
 var ErrReserved = errors.New("this Windows version takes a file name for a device")
 
-// CanStore reports whether this system can store a file at slash path p. IsLocal asks
-// Windows about names such as aux.c, which only older versions take for a device; on other
-// systems it accepts every valid path. It is a variable so that tests can replace it.
+// CanStore reports whether slash path p is free of names that this system takes for a
+// device. IsLocal asks Windows about names with an extension, such as aux.c, which only older
+// versions take for one; it always refuses the bare names. On other systems it accepts every
+// valid path. It does not look for characters that Windows forbids, such as "?" (ADR 0031).
+// It is a variable so that tests can replace it.
 var CanStore = func(p string) bool { return filepath.IsLocal(filepath.FromSlash(p)) }
 
 // checkReserved refuses to write a path that Windows takes for a device (ADR 0031). A file

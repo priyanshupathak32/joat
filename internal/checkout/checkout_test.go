@@ -984,10 +984,21 @@ func TestSwitchToACommitWithANameThatCannotBeStored(t *testing.T) {
 	refused("edited", "one", "1")
 }
 
+// storesAuxC tries it, so that the test below does not depend on the function it is about.
+func storesAuxC(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "aux.c"), []byte("code"), 0o644); err != nil {
+		return false
+	}
+	entries, err := os.ReadDir(dir) // a device leaves no file behind
+	return err == nil && len(entries) == 1 && entries[0].Name() == "aux.c"
+}
+
 // Where aux.c is an ordinary file (every system but older Windows versions), a person must be
 // able to leave a branch that holds it and come back, although "joat add" refuses new ones.
 func TestSwitchAwayFromAnOldDeviceNameAndBack(t *testing.T) {
-	if !CanStore("aux.c") {
+	if !storesAuxC(t) {
 		t.Skip("aux.c is a device here")
 	}
 	dir := project(t)
