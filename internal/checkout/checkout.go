@@ -28,8 +28,9 @@ import (
 // ErrDirty is returned when staged or changed work would be lost by switching.
 var ErrDirty = errors.New("you have changes that checkout would lose")
 
-// ErrConflict is returned when an untracked item is in the way of a file the switch must write.
-var ErrConflict = errors.New("untracked files are in the way")
+// ErrConflict is returned when something of the person's is in the way of a file that must be
+// written: untracked for a switch, possibly staged for "merge --abort".
+var ErrConflict = errors.New("files are in the way")
 
 // ErrNoSuchBranch is returned when the branch does not exist.
 var ErrNoSuchBranch = errors.New("no such branch")
@@ -59,9 +60,8 @@ func Switch(project, branch string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	if strings.EqualFold(cur, branch) && cur != branch {
-		// A case-insensitive file system would find the branch file under either spelling.
-		return res, fmt.Errorf("%w: %s (the current branch is spelled %s)", ErrNoSuchBranch, textsafe.Quote(branch), textsafe.Quote(cur))
+	if err := CheckCurrent(repoDir, cur, branch); err != nil {
+		return res, err
 	}
 	if cur == branch { // also true on a fresh repository, where main has no file yet
 		res.Already = true
@@ -299,7 +299,7 @@ func checkConflicts(root string, write []string, from, to, renamed map[string]st
 		}
 	}
 	if len(bad) > 0 {
-		return fmt.Errorf("%w: move or delete them first (%s)", ErrConflict, named(bad))
+		return fmt.Errorf("%w: move or delete these untracked files first (%s)", ErrConflict, named(bad))
 	}
 	return nil
 }

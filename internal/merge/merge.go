@@ -99,9 +99,8 @@ func Merge(project, branch string, opt Options) (Result, error) {
 		return res, err
 	}
 	res.Current = cur
-	if strings.EqualFold(cur, branch) && cur != branch {
-		// A case-insensitive file system would find the branch file under either spelling.
-		return res, fmt.Errorf("%w: %s (the current branch is spelled %s)", checkout.ErrNoSuchBranch, textsafe.Quote(branch), textsafe.Quote(cur))
+	if err := checkout.CheckCurrent(repoDir, cur, branch); err != nil {
+		return res, err
 	}
 	if cur == branch { // a branch merged into itself, also true on a fresh repository
 		res.UpToDate = true

@@ -203,6 +203,56 @@ func foldFolders(p string) string {
 	return index.Fold(p[:i]) + p[i:]
 }
 
+// spellings holds, for a set of paths, how each of their folders and each path itself is
+// spelled, level by level.
+type spellings map[string]bool
+
+func spellingsOf(paths []string) spellings {
+	s := spellings{}
+	for _, p := range paths {
+		for _, prefix := range prefixes(p) {
+			s[foldFolders(prefix)] = true
+		}
+	}
+	return s
+}
+
+// has reports whether every part of p is spelled as in one of the paths, not necessarily the
+// same one: with Dir/Sub/x and dir/sub/x it accepts dir/Sub/x, which an interrupted rename of
+// the folders leaves behind, but not DIR/Sub/x, which only a person can have made.
+func (s spellings) has(p string) bool {
+	for _, prefix := range prefixes(p) {
+		if !s[foldFolders(prefix)] {
+			return false
+		}
+	}
+	return true
+}
+
+// prefixes returns a, a/b and a/b/c for a/b/c.
+func prefixes(p string) []string {
+	var all []string
+	for i := range len(p) {
+		if p[i] == '/' {
+			all = append(all, p[:i])
+		}
+	}
+	return append(all, p)
+}
+
+// CheckCurrent refuses a branch name that is only another spelling of cur, the current
+// branch. An old repository on a case-sensitive system may hold both as two branches.
+func CheckCurrent(repoDir, cur, branch string) error {
+	if cur == branch || !strings.EqualFold(cur, branch) {
+		return nil
+	}
+	stored, err := refs.Spelling(repoDir, branch)
+	if err != nil || stored == branch {
+		return err
+	}
+	return fmt.Errorf("%w: %s (the current branch is spelled %s)", ErrNoSuchBranch, textsafe.Quote(branch), textsafe.Quote(cur))
+}
+
 // FindBranch returns the commit of an existing branch. The name must be spelled as it is
 // stored: where case is ignored, the branch file would be found under any spelling.
 func FindBranch(repoDir, branch string) (string, error) {

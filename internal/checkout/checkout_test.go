@@ -898,3 +898,46 @@ func TestSpellingIsNotThatOfAHardLink(t *testing.T) {
 		t.Errorf("%q, %v, %v; want NEW.txt", got, found, err)
 	}
 }
+
+func TestSpellingsHas(t *testing.T) {
+	s := spellingsOf([]string{"Dir/Sub/x", "dir/sub/x", "docs/new"})
+	for p, want := range map[string]bool{
+		"Dir/Sub/x": true, "dir/sub/x": true, "dir/Sub/x": true, "Dir/sub/x": true, // half renamed
+		"DIR/Sub/x": false, "Dir/SUB/x": false, "Dir/Sub/X": false,
+		"docs/new": true, "DOCS/new": false, "docs/NEW": false, "docs/other": false,
+	} {
+		if got := s.has(p); got != want {
+			t.Errorf("%s: %v, want %v", p, got, want)
+		}
+	}
+}
+
+// A repository from before ADR 0030, made on a case-sensitive system, may hold both.
+func TestSwitchBetweenBranchesThatDifferOnlyInCase(t *testing.T) {
+	dir := project(t)
+	if ignoresCase(t, dir) {
+		t.Skip("this file system cannot hold both branches")
+	}
+	put(t, dir, "a.txt", "a")
+	save(t, dir, "base", "a.txt")
+	id, _, err := refs.Branch(rd(dir), "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"Zed", "zed"} {
+		if err := refs.Update(rd(dir), name, "", id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"Zed", "zed", "Zed"} {
+		if _, err := Switch(dir, name); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if head, err := refs.Head(rd(dir)); err != nil || head != name {
+			t.Errorf("HEAD = %s, %v; want %s", head, err, name)
+		}
+	}
+	if _, err := Switch(dir, "ZED"); !errors.Is(err, ErrNoSuchBranch) {
+		t.Errorf("ZED: %v, want ErrNoSuchBranch", err)
+	}
+}

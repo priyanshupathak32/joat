@@ -206,3 +206,49 @@ func TestMergeNeedsTheStoredSpellingOfABranch(t *testing.T) {
 		t.Error("a refused merge changed something")
 	}
 }
+
+// Neither commit spells the folder DOCS, so what is in it is the person's.
+func TestAbortKeepsAnOwnFileInAFolderInAnotherCase(t *testing.T) {
+	dir := fork(t, files{"f": lines}, files{"f": "ours"}, files{"f": "theirs", "docs/new": "merged"})
+	if _, err := Merge(dir, "feature", opts("")); !errors.Is(err, ErrConflicts) {
+		t.Fatalf("%v, want ErrConflicts", err)
+	}
+	folds := ignoresCase(t, dir)
+	if err := os.RemoveAll(filepath.Join(dir, "docs")); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "DOCS/new", "mine")
+	put(t, dir, "DOCS/other", "mine")
+	before := snapshot(t, dir)
+	_, err := Abort(dir)
+	if folds {
+		if !errors.Is(err, checkout.ErrConflict) || !strings.Contains(err.Error(), `"DOCS/new"`) {
+			t.Errorf("%v, want ErrConflict naming DOCS/new", err)
+		}
+		if snapshot(t, dir) != before {
+			t.Error("a refused abort changed something")
+		}
+	} else if err != nil {
+		t.Error(err)
+	}
+	if read(t, dir, "DOCS/new") != "mine" || read(t, dir, "DOCS/other") != "mine" {
+		t.Error("the own files changed")
+	}
+}
+
+func TestMergeABranchThatDiffersFromTheCurrentOneOnlyInCase(t *testing.T) {
+	dir := ahead(t)
+	if ignoresCase(t, dir) {
+		t.Skip("this file system cannot hold both branches")
+	}
+	want := tip(t, dir, "feature")
+	if err := refs.Update(rd(dir), "Main", "", want); err != nil { // main is current
+		t.Fatal(err)
+	}
+	if _, err := Merge(dir, "Main", opts("")); err != nil {
+		t.Fatal(err)
+	}
+	if got := tip(t, dir, "main"); got != want {
+		t.Errorf("main is at %s, want %s", got, want)
+	}
+}

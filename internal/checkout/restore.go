@@ -22,8 +22,8 @@ import (
 // Everything else is left alone, except staged entries that clash with a restored path and
 // whose file is gone: those are dropped from the index and returned in dropped. It checks
 // first and changes nothing if a path cannot be restored without losing something else or
-// writing through a link. A file whose own name on disk differs from every one of paths, only
-// in case for example, belongs to the person and is refused too (ADR 0030). before (if not nil)
+// writing through a link. A file whose name or folder is spelled on disk as in none of
+// paths, only in case for example, belongs to the person and is refused too (ADR 0030). before (if not nil)
 // runs after every check and before the first change to a file; only folders may have been
 // renamed in case by then. Restore can be run again after an interruption.
 func Restore(project string, paths []string, want map[string]string, before func() error) (written, removed int, dropped []string, err error) {
@@ -68,16 +68,13 @@ func Restore(project string, paths []string, want map[string]string, before func
 	}
 	// What is on disk at each path and above it.
 	// A folder may be spelled differently: an interrupted merge or abort may have renamed it.
-	touched := make(map[string]bool, len(paths))
-	for _, p := range paths {
-		touched[foldFolders(p)] = true
-	}
+	touched := spellingsOf(paths)
 	for _, p := range paths {
 		stored, found, err := disk.storedPath(root, p)
 		if err != nil {
 			return 0, 0, nil, fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
 		}
-		if found && !touched[foldFolders(stored)] {
+		if found && !touched.has(stored) {
 			bad = append(bad, stored)
 			continue
 		}
