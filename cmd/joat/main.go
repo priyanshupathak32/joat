@@ -87,8 +87,13 @@ func run(args []string, stdout io.Writer) error {
 		return usageError(usage)
 	}
 	if changesRepository(args) {
-		// Outside a repository there is nothing to lock; the command reports that itself.
-		if root, err := repo.Check("."); err == nil {
+		// Outside a repository there is nothing to lock; the command reports that itself. Any
+		// other error stops here: the command must not go on without the lock.
+		root, err := repo.Check(".")
+		if err != nil && !errors.Is(err, repo.ErrNotRepo) {
+			return err
+		}
+		if err == nil {
 			release, err := oplock.Acquire(root)
 			if err != nil {
 				return err

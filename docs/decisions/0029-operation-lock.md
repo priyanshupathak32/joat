@@ -17,6 +17,8 @@
 - **Known gaps:**
   - Editors and other programs do not know the lock: a file saved between a check and a write can still be lost.
   - Reading commands can see a half-finished change, for example `status` during a `checkout`.
+  - On Windows a reader that has the index open blocks its replacement. The write retries for about 0.1 s; a reader that holds it longer (another program) makes the command fail.
+  - A writing command started while `joat init` is still creating `.joat` may see no repository when it takes the lock and one a moment later, and so run without the lock.
   - A Linux joat and a Windows joat on the same folder (WSL, a Docker mount) use different mechanisms, so do not count on them to exclude each other.
   - The lock file must be readable by everyone who uses the repository; a user with a strict umask who creates it first locks others out.
   - Go's standard library has no `flock` on Solaris-like systems, so joat does not build there.

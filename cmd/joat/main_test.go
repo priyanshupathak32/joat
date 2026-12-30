@@ -1984,6 +1984,15 @@ func TestWritingCommandsNeedTheOperationLock(t *testing.T) {
 		{"merge-base", "main", "dev"}, {"write-tree"}, {"hash-object", "-w", "hello.txt"},
 	} {
 		runOK(t, args...)
+		after := snapshot()
+		for p := range after { // adding an object is allowed without the lock
+			if _, old := before[p]; !old && strings.HasPrefix(p, filepath.Join(repo.DirName, "objects")) {
+				delete(after, p)
+			}
+		}
+		if !reflect.DeepEqual(before, after) {
+			t.Fatalf("%q changed more than objects without the lock", args)
+		}
 	}
 	if err := release(); err != nil {
 		t.Fatal(err)

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 var (
@@ -16,6 +17,36 @@ var (
 )
 
 func entry(path, id string) Entry { return Entry{Path: path, Mode: ModeFile, ID: id} }
+
+// A reader takes no lock, so it may have the index open when a writer replaces it. Windows
+// refuses the rename for that moment; other systems allow it, so there this cannot fail.
+func TestWriteWhileTheIndexIsBeingRead(t *testing.T) {
+	dir := t.TempDir()
+	ix := New()
+	if err := ix.Write(dir); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(filepath.Join(dir, fileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		time.Sleep(25 * time.Millisecond)
+		reader.Close()
+	}()
+	if err := ix.Set(entry("a.txt", id1)); err != nil {
+		t.Error(err)
+	}
+	if err := ix.Write(dir); err != nil {
+		t.Errorf("write while a reader has the index open: %v", err)
+	}
+	<-closed
+	if got, err := Read(dir); err != nil || len(got.Entries()) != 1 {
+		t.Errorf("after the write: %v, %v", got, err)
+	}
+}
 
 func TestValidatePath(t *testing.T) {
 	tests := []struct {
