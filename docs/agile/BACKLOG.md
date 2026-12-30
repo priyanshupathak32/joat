@@ -33,10 +33,10 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-M4b | Conflict markers, finish with `joat commit`, `joat merge --abort` | L | Done (merged #31, ADR 0026); learner defend pending |
 | M001-R1 | `joat rm [--cached] [-r]`: stage a deletion; resolve a merge conflict by deleting | M | Done (merged #33, ADR 0027); learner defend pending |
 | M001-B3 | `joat checkout -b` (create and switch) and `joat branch -d` (delete a merged branch) | S | Done (merged #34, ADR 0028); learner defend pending |
-| M001-H1b | Operation lock: only one writing command at a time (part of M001-H1) | M | PR #35 open (sprint 6, ADR 0029); learner defend pending |
-| CI-1 | Move CI to action versions that use a supported Node version (`actions/checkout`, `actions/setup-go`) | S | In review (sprint 6) |
+| M001-H1b | Operation lock: only one writing command at a time (part of M001-H1) | M | Done (merged #35, ADR 0029); learner defend pending |
+| CI-1 | Move CI to action versions that use a supported Node version (`actions/checkout`, `actions/setup-go`) | S | Done (merged #36) |
 | M001-H1c | Journal so that a crash part way through `checkout`, `merge` or `rm` can be finished or undone (ADR 0029 known gap) | L (split it) | Todo |
-| M001-G4 | Sprint 6 study guide (ADR 0010) | M | Todo, at sprint end |
+| M001-G4 | Sprint 6 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-6.md`, `sprint-6.pdf`); awaiting learner read |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
 | M001-G2 | Study guide for sprint 2 (ADR 0010): full, short PDF, demo output | M | Written (`notes/study-guides/sprint-2.md`, `sprint-2-short.pdf`); awaiting learner read |
 | M001-G3 | Sprint 3 study guide (md + pdf, demo) | S | Done (written, learner has not read it) |
