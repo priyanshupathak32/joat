@@ -8,10 +8,12 @@
   3. **Stream everything and never hold an object in memory.** The real answer for large files, but `diff`, `merge`, `add` and `checkout` all work on whole contents today. A larger, separate story.
   4. **A setting.** There is no configuration file yet, and a repository that only some people can read is what these stories try to prevent.
 - **Decision:**
-  - **Limits:** a file (blob) 512 MiB, a folder (tree) 128 MiB, a commit 1 MiB. A commit that follows its own rules stays below 128 KiB.
-  - **Reading** parses the header first, refuses a size over the limit (`ErrTooLarge`), and then decompresses at most one byte more than declared. More or less than declared is `ErrCorrupt`, as before. Memory grows with the data that really arrives, not with the size the header claims.
+  - **Limits:** a file (blob) 512 MiB, a folder (tree) 32 MiB, some 300,000 files in one folder, a commit 1 MiB. A commit that follows its own rules stays below 128 KiB. The tree limit is low because a decoded tree takes several times its size.
+  - **Reading** parses the header first, refuses a size over the limit (`ErrTooLarge`), and then takes at most one byte more than declared from the decompressor, which itself works a small, fixed buffer ahead. More or less than declared is `ErrCorrupt`, as before. Memory grows with the data that really arrives, not with the size the header claims.
+  - **Decoding** a tree, and searching a resolved file for conflict markers, goes line by line and stops at the first bad line. The first version listed all lines beforehand: 16 bytes for each, so a 260 KB file with a tree of only newlines still got `fsck` killed.
+  - **`diff` and `merge`** ask only for blobs up to their own limit of 1 MiB (`ReadBlobUpTo`), so a larger one is refused after its header.
   - **Writing** uses the same limits, so nothing can be stored that cannot be read back.
-  - **`add`** looks at the size of every file before it reads or stores any, and refuses the whole command if one is too large. A file that grows in between is caught when it is read.
+  - **`add`** looks at the size of every file before it reads or stores any, and refuses the whole command if one is too large. A file that grows in between is caught when it is opened or read.
   - **`fsck`** reports an object over the limit as a problem and goes on with the others.
 - **Consequences:** files over 512 MiB cannot be stored, and an object over the limit in an old repository can no longer be read. Reading a blob near the limit still takes that much memory and more, because the buffer is copied as it grows.
 - **Known gaps:**

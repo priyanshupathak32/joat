@@ -989,3 +989,32 @@ func TestAddRefusesAFileOverTheLimit(t *testing.T) {
 		t.Error("something was stored")
 	}
 }
+
+// The size check before reading cannot see a file that grows afterwards.
+func TestReadCheckedRefusesAFileThatGrew(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(p, []byte("small"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info.Size()
+	if !os.SameFile(info, info) { // Windows reads the identity lazily; do it before the change
+		t.Skip("no file identity here")
+	}
+	if err := os.Truncate(p, store.MaxBlobSize+1); err != nil {
+		t.Skip(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err = readChecked(candidate{osPath: p, info: info})
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, store.ErrTooLarge) {
+		t.Errorf("%v, want ErrTooLarge", err)
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 1<<20 {
+		t.Errorf("the file was read: %d bytes allocated", used)
+	}
+}

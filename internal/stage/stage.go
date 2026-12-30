@@ -93,8 +93,8 @@ func Add(project string, args []string) (Result, error) {
 		return res, err
 	}
 	for _, rel := range slices.Sorted(maps.Keys(seen)) { // before anything is read or stored
-		if size := seen[rel].info.Size(); size > store.MaxBlobSize {
-			return res, tooLarge(rel, size)
+		if err := checkSize(seen[rel].info.Size()); err != nil {
+			return res, fmt.Errorf("%s: %w", q(rel), err)
 		}
 	}
 	changed := false
@@ -102,9 +102,6 @@ func Add(project string, args []string) (Result, error) {
 		content, err := readChecked(seen[rel])
 		if err != nil {
 			return res, fmt.Errorf("read %s: %w", q(rel), err)
-		}
-		if len(content) > store.MaxBlobSize { // it grew since the check above
-			return res, tooLarge(rel, int64(len(content)))
 		}
 		id, err := store.WriteBlob(repoDir, content)
 		if err != nil {
@@ -219,8 +216,11 @@ func pin(fi fs.FileInfo) fs.FileInfo {
 	return fi
 }
 
-func tooLarge(rel string, size int64) error {
-	return fmt.Errorf("%w: %s has %d bytes, the limit is %d", store.ErrTooLarge, q(rel), size, store.MaxBlobSize)
+func checkSize(size int64) error {
+	if size > store.MaxBlobSize {
+		return fmt.Errorf("%w: a file of %d bytes, the limit is %d", store.ErrTooLarge, size, store.MaxBlobSize)
+	}
+	return nil
 }
 
 // readChecked reads a collected file. It opens the file once and checks that what was
@@ -240,7 +240,14 @@ func readChecked(c candidate) ([]byte, error) {
 	if !fi.Mode().IsRegular() || !os.SameFile(fi, c.info) {
 		return nil, errors.New("file changed while adding; try again")
 	}
-	return io.ReadAll(io.LimitReader(f, store.MaxBlobSize+1))
+	if err := checkSize(fi.Size()); err != nil { // it grew since it was collected
+		return nil, err
+	}
+	content, err := io.ReadAll(io.LimitReader(f, store.MaxBlobSize+1))
+	if err != nil {
+		return nil, err
+	}
+	return content, checkSize(int64(len(content))) // or while it was read
 }
 
 // inside returns the path of abs relative to base, and whether abs is base or below it.

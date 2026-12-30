@@ -415,7 +415,8 @@ func TestReadStopsAtTheLimits(t *testing.T) {
 		want               error
 	}{
 		{"a blob that declares too much", KindBlob, "blob 536870913\x00", 5, ErrTooLarge},
-		{"a tree that declares too much", KindTree, "tree 134217729\x00", 5, ErrTooLarge},
+		{"a tree that declares too much", KindTree, "tree 33554433\x00", 5, ErrTooLarge},
+		{"more than 32 bits can count", KindBlob, "blob 5000000000\x00", 5, ErrTooLarge},
 		{"a commit that is too large", KindCommit, "commit 1048577\x00", 1<<20 + 1, ErrTooLarge},
 		{"too large for its own kind, asked for as a blob", KindBlob, "commit 1048577\x00", 1<<20 + 1, ErrTooLarge},
 		{"the largest commit", KindCommit, "commit 1048576\x00", 1 << 20, nil},
@@ -455,15 +456,44 @@ func TestReadDoesNotExpandABomb(t *testing.T) {
 	if err := errors.Join(zw.Close(), f.Close()); err != nil {
 		t.Fatal(err)
 	}
+	readsCheaply(t, repo, id)
+}
+
+// The other lie: a few bytes that claim to be 512 MiB.
+func TestReadDoesNotTrustALargeSize(t *testing.T) {
+	repo := t.TempDir()
+	readsCheaply(t, repo, plantRaw(t, repo, []byte("blob 536870912\x00small")))
+}
+
+func readsCheaply(t *testing.T, repo, id string) {
+	t.Helper()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	_, err = ReadBlob(repo, id)
+	_, err := ReadBlob(repo, id)
 	runtime.ReadMemStats(&after)
 	if !errors.Is(err, ErrCorrupt) {
 		t.Errorf("%v, want ErrCorrupt", err)
 	}
 	if used := after.TotalAlloc - before.TotalAlloc; used > 1<<20 {
 		t.Errorf("reading allocated %d bytes", used)
+	}
+}
+
+func TestReadBlobUpTo(t *testing.T) {
+	repo := t.TempDir()
+	id, err := WriteBlob(repo, []byte("hello"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadBlobUpTo(repo, id, 5); err != nil || string(got) != "hello" {
+		t.Errorf("%q, %v", got, err)
+	}
+	if _, err := ReadBlobUpTo(repo, id, 4); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("%v, want ErrTooLarge", err)
+	}
+	huge := plantRaw(t, repo, []byte("blob 536870913\x00small"))
+	if _, err := ReadBlobUpTo(repo, huge, 1<<40); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("%v, want the limit of the kind to hold", err)
 	}
 }
 
@@ -483,7 +513,7 @@ func TestWriteRefusesWhatCouldNotBeReadBack(t *testing.T) {
 		t.Error(err)
 	}
 	for _, kind := range []string{KindBlob, KindTree, KindCommit} {
-		if checkSize(kind, maxSize(kind)) != nil || checkSize(kind, maxSize(kind)+1) == nil {
+		if checkSize(kind, maxSize(kind), maxSize(kind)) != nil || checkSize(kind, maxSize(kind)+1, maxSize(kind)) == nil {
 			t.Errorf("%s: the limit is off by one", kind)
 		}
 	}

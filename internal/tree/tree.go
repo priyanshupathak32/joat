@@ -89,13 +89,17 @@ func Decode(body []byte) ([]Entry, error) {
 		return nil, fmt.Errorf("%w: body does not end with a newline (truncated?)", ErrCorrupt)
 	}
 	var entries []Entry
-	for i, line := range strings.Split(text, "\n") {
-		// SplitN with 3 keeps spaces inside the name intact.
-		fields := strings.SplitN(line, " ", 3)
-		if len(fields) != 3 {
+	i := -1
+	// SplitSeq yields one line at a time. The body is not trusted: Split would first make a
+	// list of all lines, 16 bytes for each, also for a body of nothing but newlines.
+	for line := range strings.SplitSeq(text, "\n") {
+		i++
+		mode, rest, ok1 := strings.Cut(line, " ")
+		id, name, ok2 := strings.Cut(rest, " ") // the name may contain spaces
+		if !ok1 || !ok2 {
 			return nil, fmt.Errorf("%w: line %d: want \"<mode> <id> <name>\"", ErrCorrupt, i+1)
 		}
-		e := Entry{Mode: fields[0], ID: fields[1], Name: fields[2]}
+		e := Entry{Mode: mode, ID: id, Name: name}
 		if err := validateEntry(e); err != nil {
 			return nil, fmt.Errorf("%w: line %d: %v", ErrCorrupt, i+1, err)
 		}

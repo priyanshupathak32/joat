@@ -55,19 +55,19 @@ const MaxBlobSize = 512 << 20
 
 // maxSize returns the largest body an object of a (valid) kind may have. Writing and reading
 // use the same limit, so nothing can be stored that cannot be read back.
-func maxSize(kind string) int {
+func maxSize(kind string) int64 {
 	switch kind {
 	case KindBlob:
 		return MaxBlobSize
 	case KindTree:
-		return 128 << 20 // about a million files in one folder
+		return 32 << 20 // some 300,000 files in one folder; decoded, a tree takes several times its size
 	default:
 		return 1 << 20 // a commit: its own rules keep it below 128 KiB
 	}
 }
 
-func checkSize(kind string, size int) error {
-	if limit := maxSize(kind); size > limit {
+func checkSize(kind string, size, limit int64) error {
+	if size > limit {
 		return fmt.Errorf("%w: a %s of %d bytes, the limit is %d", ErrTooLarge, kind, size, limit)
 	}
 	return nil
@@ -191,7 +191,7 @@ func WriteObject(repo, kind string, body []byte) (string, error) {
 	if !validKind(kind) {
 		return "", fmt.Errorf("unknown object kind %q", kind)
 	}
-	if err := checkSize(kind, len(body)); err != nil {
+	if err := checkSize(kind, int64(len(body)), maxSize(kind)); err != nil {
 		return "", err
 	}
 	raw := encode(kind, body)
@@ -257,14 +257,27 @@ func ReadBlob(repo, id string) ([]byte, error) {
 	return ReadObject(repo, KindBlob, id)
 }
 
+// ReadBlobUpTo is ReadBlob for a caller that has no use for more than limit bytes. A larger
+// blob is refused with ErrTooLarge after reading only its header.
+func ReadBlobUpTo(repo, id string, limit int64) ([]byte, error) {
+	return readObject(repo, KindBlob, id, min(limit, maxSize(KindBlob)))
+}
+
 // ReadObject returns the body of the object with the given ID, which must be of the given
 // kind. It verifies the header, the size and the hash (ErrCorrupt), and the kind
-// (ErrWrongType). It never decompresses more than the header declares, and refuses an object
+// (ErrWrongType). Apart from a small read buffer it never
+// decompresses more than the header declares, and it refuses an object
 // that declares more than its kind may have (ErrTooLarge).
 func ReadObject(repo, kind, id string) ([]byte, error) {
 	if !validKind(kind) {
 		return nil, fmt.Errorf("unknown object kind %q", kind)
 	}
+	return readObject(repo, kind, id, maxSize(kind))
+}
+
+// readObject is ReadObject with a limit for objects of the wanted kind. One of another kind
+// is held to its own limit; it is read only to tell a wrong type from damage.
+func readObject(repo, kind, id string, limit int64) ([]byte, error) {
 	if !ValidID(id) {
 		return nil, fmt.Errorf("invalid object id %q", id)
 	}
@@ -288,17 +301,20 @@ func ReadObject(repo, kind, id string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
 	}
-	if err := checkSize(gotKind, size); err != nil {
+	if gotKind != kind {
+		limit = maxSize(gotKind)
+	}
+	if err := checkSize(gotKind, size, limit); err != nil {
 		return nil, fmt.Errorf("%s: %w", id, err)
 	}
 	// One byte more than declared, to notice a longer body, and because zlib verifies its
 	// checksum only when the end is read. ReadAll grows its buffer as data arrives, so a small
 	// file that declares a large size does not cost memory.
-	content, err := io.ReadAll(io.LimitReader(br, int64(size)+1))
+	content, err := io.ReadAll(io.LimitReader(br, size+1))
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
 	}
-	if len(content) != size {
+	if int64(len(content)) != size {
 		return nil, fmt.Errorf("%w: %s: the body does not have the declared %d bytes", ErrCorrupt, id, size)
 	}
 	h := sha256.New()
@@ -317,7 +333,7 @@ func ReadObject(repo, kind, id string) ([]byte, error) {
 const maxHeaderLen = 32
 
 // readHeader reads "<kind> <size>\0" and returns its parts and its bytes, the NUL included.
-func readHeader(r io.ByteReader) (kind string, size int, header []byte, err error) {
+func readHeader(r io.ByteReader) (kind string, size int64, header []byte, err error) {
 	for {
 		b, err := r.ReadByte()
 		if errors.Is(err, io.EOF) || len(header) == maxHeaderLen {
@@ -333,9 +349,9 @@ func readHeader(r io.ByteReader) (kind string, size int, header []byte, err erro
 	}
 	text := string(header[:len(header)-1])
 	kind, sizeStr, found := strings.Cut(text, " ")
-	size, convErr := strconv.Atoi(sizeStr)
+	size, convErr := strconv.ParseInt(sizeStr, 10, 64) // not Atoi: an int may have 32 bits
 	// Require the canonical decimal form, so "blob 05" or "blob +5" cannot be a second ID for the same content.
-	if !found || !validKind(kind) || convErr != nil || size < 0 || strconv.Itoa(size) != sizeStr {
+	if !found || !validKind(kind) || convErr != nil || size < 0 || strconv.FormatInt(size, 10) != sizeStr {
 		return "", 0, nil, fmt.Errorf("bad header %q", text)
 	}
 	return kind, size, header, nil
