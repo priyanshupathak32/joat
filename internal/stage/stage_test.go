@@ -971,3 +971,21 @@ func TestReservedNamesAlreadyStagedCanBeUpdated(t *testing.T) {
 		t.Errorf("Add = %+v, %v; want one modified file", res, err)
 	}
 }
+
+// The file has a size but no content on disk, so a test that read it would be slow, not wrong:
+// what matters is that nothing is stored.
+func TestAddRefusesAFileOverTheLimit(t *testing.T) {
+	project, repoDir := newProject(t)
+	write(t, project, "a.txt", "not stored if anything is refused")
+	write(t, project, "big.bin", "")
+	if err := os.Truncate(filepath.Join(project, "big.bin"), store.MaxBlobSize+1); err != nil {
+		t.Skip(err) // no room for it
+	}
+	before := countFiles(t, filepath.Join(repoDir, "objects"))
+	if _, err := Add(project, []string{"."}); !errors.Is(err, store.ErrTooLarge) || !strings.Contains(err.Error(), `"big.bin"`) {
+		t.Errorf("%v, want ErrTooLarge naming the file", err)
+	}
+	if indexExists(repoDir) || countFiles(t, filepath.Join(repoDir, "objects")) != before {
+		t.Error("something was stored")
+	}
+}

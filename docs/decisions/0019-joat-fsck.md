@@ -19,3 +19,4 @@
   - `store.List` returns sorted IDs and lists strays; a missing `objects/` is an empty store.
 - **Revisit if:** we add packfiles (ADR 0009: `fsck` must then verify packs), merges, or want `fsck --repair`, `--unreachable` listing or a decompression limit.
 - **Amendments from critic r1:** `fsck` reads HEAD, the branch files and the index *before* listing objects (a concurrent `commit` can then at worst leave an unreferenced object, never a pointer to a missing one); it walks `refs/heads` itself so one corrupt branch does not hide the others, and reports non-branch entries as problems, leftover `.lock` files and a HEAD naming a branch with no commits as notes; objects that cannot be read are counted as damaged in the total; a broken output pipe cannot turn damage into success.
+- **Update (2026-12-30):** the decompression limit of choice 5 exists since [ADR 0032](0032-object-size-limits.md).

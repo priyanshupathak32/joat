@@ -3,6 +3,9 @@ package fsck
 import (
 	"bytes"
 	"compress/zlib"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -365,5 +368,25 @@ func TestCheckWritesNothing(t *testing.T) {
 	check(t, rd)
 	if after := listing(t, rd); after != before {
 		t.Errorf("fsck changed the repository:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+}
+
+// AC3 of M001-H1f: an object over the limit is reported, and the others are still checked.
+func TestAnObjectOverTheLimitDoesNotStopTheCheck(t *testing.T) {
+	_, rd := healthy(t)
+	was := check(t, rd)
+	raw := []byte("blob 536870913\x00small")
+	sum := sha256.Sum256(raw)
+	path := objectFile(rd, hex.EncodeToString(sum[:]))
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	zw.Write(raw)
+	if err := errors.Join(zw.Close(), os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, buf.Bytes(), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	r := check(t, rd)
+	wantProblem(t, r, "too large")
+	if r.Damaged != 1 || r.Blobs != was.Blobs || r.Trees != was.Trees || r.Commits != was.Commits || len(r.Problems) != 1 {
+		t.Errorf("%+v, want the earlier counts %+v and one problem", r, was)
 	}
 }

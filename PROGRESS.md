@@ -6,13 +6,13 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - **Sprint 7 (started 2026-12-30):** the rest of M001-H1. Sprint file `notes/sprints/sprint-7.md`.
   - M001-H1d names that differ only in case (ADR 0030): PR #38. Critic 4 rounds (the learner approved the 4th), the last one free of blocker and major; eval green (Linux container); CI on `0d4eaf8`: Linux, Windows and Rust pass, macOS passed too (4 of 4). Ready for the learner to merge.
   - M001-H1e Windows reserved names (ADR 0031): built on `story/M001-H1e-reserved-names`, stacked on H1d, PR #39. Critic 3 rounds, the last one free of blocker and major; its 4 minors fixed or recorded; eval green (Linux container).
-  - M001-H1f size limit: not started.
+  - M001-H1f size limits on objects (ADR 0032): built on `story/M001-H1f-object-size-limit`, stacked on H1e; in review.
 - **Sprint 6 (2026-12-28 to 2026-12-30): built and merged;** done once the learner has read the guide (ADR 0010). Sprint file `notes/sprints/sprint-6.md`.
   - M001-R1 `joat rm` (ADR 0027): merged (#33, `main` `d07f907`), CI 4 of 4 on the PR.
   - M001-B3 `checkout -b`, `branch -d` (ADR 0028): merged by the learner 2026-12-30 (#34, `main` `30c9d66`); CI 4 of 4 on the PR after a re-run of the macOS job.
   - M001-H1b operation lock (ADR 0029): merged by the learner 2026-12-30 (#35, `main` `364a9b1`); CI 4 of 4 on `bbd636a`, so the lock is tested on Linux, Windows and macOS.
   - CI-1 `actions/checkout@v7` and `actions/setup-go@v7` (Node 24): merged by the learner 2026-12-30 (#36, `main` `ddec96b`); CI 4 of 4.
-- **Next action:** merge the Sprint 7 PRs in order as they turn green, starting with M001-H1d; Claude builds M001-H1f (size limit).
+- **Next action:** merge the Sprint 7 PRs in order as they turn green, starting with M001-H1d; then the Sprint 7 guide, review and retro.
 - **Sprint 5 (merged 2026-12-23):** line-level merge (M001-M4a, ADR 0025) and conflicts with `joat merge --abort` (M001-M4b, ADR 0026); PRs #29, #30, #31 merged by the learner. The learner said "do it all": scope, design and code are Claude's. The learner said they have read the Sprint 4 guide; nothing is defended.
 - **After that:** the Sprint 7 guide at sprint end; the journal (M001-H1c, to be split first).
 - **Defend debt:** no story is defended. The learner has read the Sprint 5 guide (2026-12-28) and asked Claude to answer the merge questions, so those answers do not count. Open: B1/B2, then Sprint 6 (why `rm` deletes files before writing the index; why `checkout -b` allows uncommitted changes; why `.joat/lock` is never deleted).
@@ -48,9 +48,9 @@ Single source of truth for "where are we". A new session reads this first. Updat
 ## Open questions / deferred
 - Learner has not restated any defend answers yet (tutor supplied answer keys; learner is studying Go first).
 - `notes/` exists only on this machine: learner should back it up (ADR 0007).
-- Deferred (ADR 0008/0011, study guide section 11): an unreadable untracked folder aborts `status`; a traversable-but-unreadable folder keeps the typed spelling in `add`; `os.SameFile` unreliable on volumes with no file IDs; Windows drive aliases (`subst`, `\\?\`) refused as outside; no test for a file replaced by a folder mid-scan; no locking; no size limits.
-- Deferred (details in the private sprint log): decompression size limit, streaming large files, parent-dir fsync, tmp-file cleanup, Unicode duplicate paths, parent-folder repository discovery.
-- Deferred in Sprint 4 (ADRs 0022-0024): inflated-size cap in `store.ReadObject`; no test counts object reads; line-level merge, rename detection, criss-cross handling, `merge --abort`; a millisecond window between the stale-lock preflight and the branch update; four minor test-strength points from M2b critic round 2 (error-text and time-check cases).
+- Deferred (ADR 0008/0011, study guide section 11): an unreadable untracked folder aborts `status`; a traversable-but-unreadable folder keeps the typed spelling in `add`; `os.SameFile` unreliable on volumes with no file IDs; Windows drive aliases (`subst`, `\\?\`) refused as outside; no test for a file replaced by a folder mid-scan; `status` reads files of any size.
+- Deferred (details in the private sprint log): streaming large files, parent-dir fsync, tmp-file cleanup, Unicode duplicate paths, parent-folder repository discovery.
+- Deferred in Sprint 4 (ADRs 0022-0024): no test counts object reads; line-level merge, rename detection, criss-cross handling, `merge --abort`; a millisecond window between the stale-lock preflight and the branch update; four minor test-strength points from M2b critic round 2 (error-text and time-check cases).
 - Line-ending policy: objects store bytes verbatim (ADR 0005). Git import/export deferred (ADR 0003).
 - ARCH-1 (microservice boundaries, icebox): decide only after the local VCS works (modular monolith first).
 
@@ -60,7 +60,7 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - H1b critic round 2: 4 minors; fixed (index rename retry on Windows, no unlocked run after a failed check, wider AC5 test), except a tiny `joat init` window documented in ADR 0029.
 - CI-1: action versions that run on Node 24 (#36). The learner merged #34, #35 and #36 and closed the sprint.
 - Wrote the Sprint 6 guide and PDF; four safety checks removed on purpose were each caught by a test. Eval green on `ddec96b`.
-- Started Sprint 7 (the learner chose the rest of M001-H1); built M001-H1d and M001-H1e.
+- Started Sprint 7 (the learner chose the rest of M001-H1); built M001-H1d, M001-H1e and M001-H1f.
 ### 2026-12-28 (session 10)
 - The learner read the Sprint 5 guide and asked Claude to answer the merge questions and resume; nothing defended.
 - Built R1 `rm` (ADR 0027, merged #33), B3 `checkout -b` and `branch -d` (ADR 0028, PR #34) and H1b operation lock (ADR 0029, not pushed). Without the lock, 8 parallel `add`s kept 1 file of 8.

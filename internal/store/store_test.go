@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -395,5 +396,119 @@ func TestListReturnsSortedIDsAndStrays(t *testing.T) {
 	}
 	if len(strays) != 3 {
 		t.Errorf("strays = %v, want README, zz and the tmp file", strays)
+	}
+}
+
+// Objects whose bytes match their ID, so that only the size rules can refuse them (ADR 0032).
+func plantRaw(t *testing.T, repo string, raw []byte) string {
+	t.Helper()
+	id := hashBytes(raw)
+	plant(t, filepath.Join(repo, "objects", id[:2], id[2:]), zlibBytes(t, raw))
+	return id
+}
+
+func TestReadStopsAtTheLimits(t *testing.T) {
+	repo := t.TempDir()
+	for _, c := range []struct {
+		name, kind, header string
+		body               int
+		want               error
+	}{
+		{"a blob that declares too much", KindBlob, "blob 536870913\x00", 5, ErrTooLarge},
+		{"a tree that declares too much", KindTree, "tree 134217729\x00", 5, ErrTooLarge},
+		{"a commit that is too large", KindCommit, "commit 1048577\x00", 1<<20 + 1, ErrTooLarge},
+		{"too large for its own kind, asked for as a blob", KindBlob, "commit 1048577\x00", 1<<20 + 1, ErrTooLarge},
+		{"the largest commit", KindCommit, "commit 1048576\x00", 1 << 20, nil},
+		{"more than declared", KindBlob, "blob 5\x00", 6, ErrCorrupt},
+		{"less than declared", KindBlob, "blob 536870912\x00", 5, ErrCorrupt},
+		{"a negative size", KindBlob, "blob -1\x00", 0, ErrCorrupt},
+		{"a size that does not fit an int", KindBlob, "blob 99999999999999999999\x00", 0, ErrCorrupt},
+		{"a header without an end", KindBlob, "blob " + strings.Repeat("1", 100), 0, ErrCorrupt},
+		{"nothing at all", KindBlob, "", 0, ErrCorrupt},
+	} {
+		id := plantRaw(t, repo, append([]byte(c.header), make([]byte, c.body)...))
+		body, err := ReadObject(repo, c.kind, id)
+		if !errors.Is(err, c.want) || (c.want == nil && len(body) != c.body) {
+			t.Errorf("%s: %d bytes, %v; want %v", c.name, len(body), err, c.want)
+		}
+	}
+}
+
+// A small file that expands to 32 MiB while its header says 5 bytes.
+func TestReadDoesNotExpandABomb(t *testing.T) {
+	repo := t.TempDir()
+	id := strings.Repeat("a", 64)
+	path := filepath.Join(repo, "objects", id[:2], id[2:])
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zlib.NewWriter(f)
+	zw.Write([]byte("blob 5\x00"))
+	chunk := make([]byte, 1<<20)
+	for range 32 {
+		zw.Write(chunk)
+	}
+	if err := errors.Join(zw.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err = ReadBlob(repo, id)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, ErrCorrupt) {
+		t.Errorf("%v, want ErrCorrupt", err)
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 1<<20 {
+		t.Errorf("reading allocated %d bytes", used)
+	}
+}
+
+func TestWriteRefusesWhatCouldNotBeReadBack(t *testing.T) {
+	repo := t.TempDir()
+	if _, err := WriteObject(repo, KindCommit, make([]byte, 1<<20+1)); !errors.Is(err, ErrTooLarge) {
+		t.Errorf("%v, want ErrTooLarge", err)
+	}
+	if _, err := os.Stat(filepath.Join(repo, "objects")); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("something was stored: %v", err)
+	}
+	id, err := WriteObject(repo, KindCommit, make([]byte, 1<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadObject(repo, KindCommit, id); err != nil {
+		t.Error(err)
+	}
+	for _, kind := range []string{KindBlob, KindTree, KindCommit} {
+		if checkSize(kind, maxSize(kind)) != nil || checkSize(kind, maxSize(kind)+1) == nil {
+			t.Errorf("%s: the limit is off by one", kind)
+		}
+	}
+}
+
+// The object is right up to the declared size; what follows it was never part of the ID.
+func TestReadRefusesAnythingAfterAValidObject(t *testing.T) {
+	repo := t.TempDir()
+	raw := []byte("blob 5\x00hello")
+	id := hashBytes(raw)
+	path := filepath.Join(repo, "objects", id[:2], id[2:])
+	good := zlibBytes(t, raw)
+	badSum := bytes.Clone(good)
+	badSum[len(badSum)-1] ^= 1 // zlib's own checksum is the end of the file
+	for name, data := range map[string][]byte{
+		"more content":       zlibBytes(t, append(bytes.Clone(raw), "junk"...)),
+		"a damaged checksum": badSum,
+	} {
+		plant(t, path, data)
+		if _, err := ReadBlob(repo, id); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: %v, want ErrCorrupt", name, err)
+		}
+	}
+	plant(t, path, good)
+	if got, err := ReadBlob(repo, id); err != nil || string(got) != "hello" {
+		t.Errorf("%q, %v", got, err)
 	}
 }
