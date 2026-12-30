@@ -403,3 +403,130 @@ func TestSetHead(t *testing.T) {
 		}
 	}
 }
+
+func TestDelete(t *testing.T) {
+	rd := newRepo(t)
+	id1, id2 := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	if err := Update(rd, "dev", "", id1); err != nil {
+		t.Fatal(err)
+	}
+	lock := branchPath(rd, "dev") + ".lock"
+	present := func() bool { _, found, err := Branch(rd, "dev"); return err == nil && found }
+
+	if err := Delete(rd, "dev", id2); !errors.Is(err, ErrMoved) || !present() {
+		t.Errorf("branch at another commit: %v, present %v", err, present())
+	}
+	if _, err := os.Lstat(lock); err == nil {
+		t.Error("a refused delete left its lock")
+	}
+	write(t, lock, "")
+	if err := Delete(rd, "dev", id1); !errors.Is(err, ErrLocked) || !present() {
+		t.Errorf("locked: %v, present %v", err, present())
+	}
+	if _, err := os.Lstat(lock); err != nil {
+		t.Error("deleted someone else's lock")
+	}
+	os.Remove(lock)
+	if err := Delete(rd, "dev", id1); err != nil || present() {
+		t.Errorf("delete: %v, present %v", err, present())
+	}
+	if _, err := os.Lstat(lock); err == nil {
+		t.Error("the lock was left behind")
+	}
+	if err := Delete(rd, "dev", id1); !errors.Is(err, ErrMoved) {
+		t.Errorf("already gone: %v", err)
+	}
+	if Delete(rd, "../HEAD", id1) == nil || Delete(rd, "dev", "") == nil {
+		t.Error("bad arguments accepted")
+	}
+}
+
+func TestDeleteRefusesTheCurrentBranchUnderAnyName(t *testing.T) {
+	rd := newRepo(t)
+	id := strings.Repeat("a", 64)
+	if err := Update(rd, "main", "", id); err != nil {
+		t.Fatal(err)
+	}
+	names := []string{"main", "MAIN"}
+	// A hard link stands in for a Windows short name: two names, one file.
+	if err := os.Link(branchPath(rd, "main"), branchPath(rd, "alias")); err == nil {
+		names = append(names, "alias")
+	}
+	for _, name := range names {
+		if err := Delete(rd, name, id); !errors.Is(err, ErrCurrent) {
+			t.Errorf("%s: %v, want ErrCurrent", name, err)
+		}
+	}
+	if _, found, err := Branch(rd, "main"); err != nil || !found {
+		t.Errorf("main: found %v, %v", found, err)
+	}
+}
+
+// Whatever Delete's caller checked earlier, the branch may move or become current before the
+// lock is taken. Both are checked again under the lock; otherwise a new commit would be lost.
+func TestDeleteChecksAgainUnderTheLock(t *testing.T) {
+	id1, id2 := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for name, tc := range map[string]struct {
+		change func(rd string) error
+		want   error
+	}{
+		"moved": {func(rd string) error {
+			return os.WriteFile(branchPath(rd, "dev"), []byte(id2+"\n"), 0o644)
+		}, ErrMoved},
+		"became current": {func(rd string) error { return SetHead(rd, "dev") }, ErrCurrent},
+	} {
+		rd := newRepo(t)
+		if err := Update(rd, "dev", "", id1); err != nil {
+			t.Fatal(err)
+		}
+		err := deleteBranch(rd, "dev", id1, func() {
+			if err := Update(rd, "dev", id1, id2); !errors.Is(err, ErrLocked) {
+				t.Errorf("%s: a commit during the deletion: %v, want ErrLocked", name, err)
+			}
+			if err := tc.change(rd); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if !errors.Is(err, tc.want) {
+			t.Errorf("%s: %v, want %v", name, err, tc.want)
+		}
+		if _, found, _ := Branch(rd, "dev"); !found {
+			t.Errorf("%s: the branch is gone", name)
+		}
+	}
+}
+
+func TestDeleteAndItsLockFile(t *testing.T) {
+	id1, id2 := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	for _, tc := range []struct {
+		name         string
+		stuck, moved bool
+	}{{name: "already gone"}, {name: "stuck", stuck: true}, {name: "stuck after a refusal", stuck: true, moved: true}} {
+		rd := newRepo(t)
+		if err := Update(rd, "dev", "", id1); err != nil {
+			t.Fatal(err)
+		}
+		lock := branchPath(rd, "dev") + ".lock"
+		err := deleteBranch(rd, "dev", id1, func() {
+			os.Remove(lock)
+			if tc.stuck { // a folder that is not empty cannot be removed
+				write(t, filepath.Join(lock, "x"), "")
+			}
+			if tc.moved {
+				write(t, branchPath(rd, "dev"), id2+"\n")
+			}
+		})
+		if says := err != nil && strings.Contains(err.Error(), "lock file is still there"); says != tc.stuck {
+			t.Errorf("%s: err = %v", tc.name, err)
+		}
+		if !tc.stuck && err != nil {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if errors.Is(err, ErrMoved) != tc.moved {
+			t.Errorf("%s: err = %v, ErrMoved wanted: %v", tc.name, err, tc.moved)
+		}
+		if _, found, _ := Branch(rd, "dev"); found != tc.moved {
+			t.Errorf("%s: branch present: %v", tc.name, found)
+		}
+	}
+}

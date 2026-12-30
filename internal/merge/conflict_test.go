@@ -477,3 +477,16 @@ func TestRmOfAConflictResolvedToOurs(t *testing.T) {
 		t.Errorf("rm = %+v, %v", res, err)
 	}
 }
+
+func TestCreateAndSwitchIsRefusedDuringAMerge(t *testing.T) {
+	dir := stopped(t)
+	if err := checkout.CreateAndSwitch(dir, "dev"); !errors.Is(err, mergestate.ErrInProgress) {
+		t.Errorf("err = %v", err)
+	}
+	if _, found, _ := refs.Branch(rd(dir), "dev"); found {
+		t.Error("the branch was created")
+	}
+	if cur, err := refs.Head(rd(dir)); err != nil || cur != "main" {
+		t.Errorf("HEAD = %q, %v", cur, err)
+	}
+}

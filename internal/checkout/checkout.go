@@ -120,6 +120,33 @@ func Switch(project, branch string) (Result, error) {
 	return res, nil
 }
 
+// CreateAndSwitch creates a branch at the current commit and makes it current (ADR 0028). Both
+// branches name the same commit, so the working folder and the index are not touched and
+// uncommitted changes carry over. It refuses while a merge is unfinished.
+func CreateAndSwitch(project, branch string) error {
+	return createAndSwitch(project, branch, refs.SetHead)
+}
+
+// createAndSwitch is CreateAndSwitch with the last step passed in, so that a test can fail it.
+func createAndSwitch(project, branch string, setHead func(repoDir, name string) error) error {
+	repoDir, err := repo.Check(project)
+	if err != nil {
+		return err
+	}
+	if st, err := commit.PendingMerge(repoDir); err != nil {
+		return err
+	} else if st != nil {
+		return mergestate.ErrInProgress
+	}
+	if _, err := refs.Create(repoDir, branch); err != nil {
+		return err
+	}
+	if err := setHead(repoDir, branch); err != nil {
+		return fmt.Errorf("branch %s was created, but switching to it failed: %w", textsafe.Quote(branch), err)
+	}
+	return nil
+}
+
 // RequireClean returns ErrDirty (naming up to five paths) unless the index equals the current
 // commit's tree and the working files equal the index, for every tracked path. Untracked
 // files are not looked at here. Callers that change the working folder from one commit to

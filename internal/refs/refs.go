@@ -25,10 +25,10 @@ const (
 	headPrefix = "ref: refs/heads/"
 )
 
-// ErrLocked is returned by Update when the branch's lock file already exists.
+// ErrLocked is returned by Update and Delete when the branch's lock file already exists.
 var ErrLocked = errors.New("branch is locked")
 
-// ErrMoved is returned by Update when the branch no longer points where the caller expected.
+// ErrMoved is returned by Update and Delete when the branch no longer points where the caller expected.
 var ErrMoved = errors.New("branch moved")
 
 // ErrCorrupt is returned when HEAD or a branch file does not follow the format.
@@ -303,4 +303,106 @@ func SetHead(repoDir, name string) error {
 		return fmt.Errorf("write HEAD: %w", err)
 	}
 	return nil
+}
+
+// ErrCurrent is returned by Delete for the branch HEAD names.
+var ErrCurrent = errors.New("cannot delete the current branch")
+
+// IsCurrent reports whether name is the current branch, also when it is another spelling of
+// it: a different letter case, or any alias the file system resolves to the same file (a
+// Windows short name, another Unicode form on macOS).
+func IsCurrent(repoDir, name string) (bool, error) {
+	cur, err := Head(repoDir)
+	if err != nil {
+		return false, err
+	}
+	if strings.EqualFold(cur, name) {
+		return true, nil
+	}
+	a, err := os.Stat(branchPath(repoDir, cur))
+	if errors.Is(err, os.ErrNotExist) { // no commits yet, so no file
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check branch %s: %w", cur, err)
+	}
+	b, err := os.Stat(branchPath(repoDir, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("check branch %s: %w", name, err)
+	}
+	return os.SameFile(a, b), nil
+}
+
+// Delete removes the branch, but only if it is not current and still points at oldID. It
+// holds the same lock as Update meanwhile, so a commit to the branch and its deletion can
+// never both succeed: the later one gets ErrLocked or ErrMoved. It does not check whether the
+// branch is merged: that is the caller's job.
+func Delete(repoDir, name, oldID string) error {
+	return deleteBranch(repoDir, name, oldID, func() {})
+}
+
+// deleteBranch is Delete with a hook that runs once the lock is held, so that a test can
+// change the branch or HEAD at the moment a check made too early would miss it.
+func deleteBranch(repoDir, name, oldID string, locked func()) (err error) {
+	if err := ValidBranch(name); err != nil {
+		return err
+	}
+	if !store.ValidID(oldID) {
+		return errors.New("delete branch: invalid commit ID")
+	}
+	path := branchPath(repoDir, name)
+	lock := path + ".lock"
+	f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, os.ErrExist) {
+		return fmt.Errorf("%w: a commit is in progress, or a crash left %s; delete it if no joat is running", ErrLocked, lock)
+	}
+	if err != nil {
+		return fmt.Errorf("delete branch %s: %w", name, err)
+	}
+	f.Close()
+	defer func() {
+		lerr := removeRetry(lock)
+		if lerr == nil || errors.Is(lerr, os.ErrNotExist) {
+			return
+		}
+		lerr = fmt.Errorf("the lock file is still there; delete it: %w", lerr)
+		if err == nil {
+			err = fmt.Errorf("branch %s was deleted, but %w", name, lerr)
+		} else {
+			err = fmt.Errorf("%w; also, %w", err, lerr)
+		}
+	}()
+
+	locked()
+	if current, err := IsCurrent(repoDir, name); err != nil {
+		return err
+	} else if current {
+		return fmt.Errorf("%w: %s", ErrCurrent, name)
+	}
+	cur, found, err := Branch(repoDir, name)
+	if err != nil {
+		return err
+	}
+	if !found || cur != oldID {
+		return fmt.Errorf("%w: %s changed while deleting; run the command again", ErrMoved, name)
+	}
+	if err := removeRetry(path); err != nil {
+		return fmt.Errorf("delete branch %s: %w", name, err)
+	}
+	return nil
+}
+
+// removeRetry is os.Remove with the retries of renameOver, for the same reason.
+func removeRetry(path string) error {
+	var err error
+	for attempt := 0; attempt < 10; attempt++ {
+		if err = os.Remove(path); err == nil || errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
 }

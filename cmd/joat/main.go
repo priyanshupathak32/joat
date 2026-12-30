@@ -44,6 +44,7 @@ const usage = `usage:
                                  (during a merge, -m may be left out)
   joat log [--oneline] [-n N]    show the history of the current branch (all parents), children before parents
   joat branch [name]             list branches (* marks the current one), or create name at the current commit
+  joat branch -d <name>          delete a branch whose commits are all in the current branch
   joat diff [--staged]           show line changes: working folder vs staged, or with --staged, staged vs last commit
   joat fsck                      check that the repository is consistent (objects, branches, HEAD, index)
   joat viz [--objects] [-n N]    print the commit graph (and with --objects trees, blobs, index) as a Mermaid diagram
@@ -51,6 +52,7 @@ const usage = `usage:
   joat merge --abort             undo a merge that stopped on conflicts
   joat merge-base <branch> <branch>  print the best common ancestor commit of two branches
   joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
+  joat checkout -b <name>        create a branch at the current commit and switch to it, keeping uncommitted changes
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
 
 func main() {
@@ -610,13 +612,24 @@ func writeTree(args []string, stdout io.Writer) error {
 
 // branchCmd implements "joat branch [name]" (ADR 0016): with no argument it lists the
 // branches, with one it creates a branch at the current commit. HEAD never changes.
+//
+// "joat branch -d <name>" deletes a branch the current one already contains (ADR 0028).
 func branchCmd(args []string, stdout io.Writer) error {
-	if len(args) > 1 {
+	remove := len(args) == 2 && args[0] == "-d"
+	if len(args) > 1 && !remove || len(args) == 1 && args[0] == "-d" {
 		return usageError(usage)
 	}
 	root, err := repo.Check(".")
 	if err != nil {
 		return err
+	}
+	if remove {
+		id, err := commit.DeleteBranch(root, args[1])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "deleted branch %s (was %s)\n", display(args[1]), shortID(id))
+		return nil
 	}
 	if len(args) == 1 {
 		id, err := refs.Create(root, args[0])
@@ -721,7 +734,14 @@ func mergeBaseCmd(args []string, stdout io.Writer) error {
 
 // checkoutCmd implements "joat checkout <branch>" (ADR 0017).
 func checkoutCmd(args []string, stdout io.Writer) error {
-	if len(args) != 1 {
+	if len(args) == 2 && args[0] == "-b" { // create the branch first (ADR 0028)
+		if err := checkout.CreateAndSwitch(".", args[1]); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Switched to a new branch '%s'\n", display(args[1]))
+		return nil
+	}
+	if len(args) != 1 || args[0] == "-b" {
 		return usageError(usage)
 	}
 	res, err := checkout.Switch(".", args[0])
