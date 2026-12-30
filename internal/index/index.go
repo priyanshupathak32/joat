@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/store"
@@ -186,11 +187,25 @@ func (ix *Index) Write(repoDir string) error {
 		os.Remove(tmpName)
 		return fmt.Errorf("write index: %w", errors.Join(werr, merr, serr, cerr))
 	}
-	if err := os.Rename(tmpName, filepath.Join(repoDir, fileName)); err != nil {
+	if err := renameOver(tmpName, filepath.Join(repoDir, fileName)); err != nil {
 		os.Remove(tmpName)
 		return fmt.Errorf("write index: %w", err)
 	}
 	return nil
+}
+
+// renameOver renames src onto dst. On Windows this fails while another process has dst open,
+// for example a "joat status" that is reading the index (it takes no lock, ADR 0029), so it is
+// tried a few times; elsewhere the first attempt succeeds.
+func renameOver(src, dst string) error {
+	var err error
+	for attempt := 0; attempt < 10; attempt++ {
+		if err = os.Rename(src, dst); err == nil {
+			return nil
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return err
 }
 
 // Read loads the index from <repoDir>/index. A missing file is an empty index.

@@ -21,6 +21,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/fsck"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/merge"
+	"github.com/priyanshupathak32/joat/internal/oplock"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/remove"
 	"github.com/priyanshupathak32/joat/internal/repo"
@@ -68,9 +69,37 @@ func main() {
 	}
 }
 
+// changesRepository reports whether a command writes the index, a branch, HEAD, the merge
+// record or the working folder, and so must hold the operation lock (ADR 0029). Commands that
+// only read, or only add objects, run without it.
+func changesRepository(args []string) bool {
+	switch args[0] {
+	case "add", "rm", "commit", "checkout", "merge":
+		return true
+	case "branch":
+		return len(args) > 1 // with no argument it only lists
+	}
+	return false
+}
+
 func run(args []string, stdout io.Writer) error {
 	if len(args) == 0 {
 		return usageError(usage)
+	}
+	if changesRepository(args) {
+		// Outside a repository there is nothing to lock; the command reports that itself. Any
+		// other error stops here: the command must not go on without the lock.
+		root, err := repo.Check(".")
+		if err != nil && !errors.Is(err, repo.ErrNotRepo) {
+			return err
+		}
+		if err == nil {
+			release, err := oplock.Acquire(root)
+			if err != nil {
+				return err
+			}
+			defer release()
+		}
 	}
 	switch args[0] {
 	case "init":
@@ -307,7 +336,7 @@ func showMerge(current string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	st, err := commit.PendingMerge(root)
+	st, err := commit.ReadPendingMerge(root) // status holds no lock, so it must not clean up
 	if err != nil || st == nil {
 		return err
 	}

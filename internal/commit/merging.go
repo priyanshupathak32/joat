@@ -14,26 +14,43 @@ import (
 
 // PendingMerge returns the unfinished merge of the repository at repoDir, or nil (ADR 0026).
 // A record left behind after its merge commit was made (a crash between moving the branch
-// and deleting the record) is removed and reported as no merge.
+// and deleting the record) is removed and reported as no merge, so the caller must hold the
+// operation lock (ADR 0029); others use ReadPendingMerge.
 func PendingMerge(repoDir string) (*mergestate.State, error) {
-	st, err := mergestate.Read(repoDir)
+	st, stale, err := readMerge(repoDir)
+	if stale {
+		return nil, mergestate.Remove(repoDir)
+	}
+	return st, err
+}
+
+// ReadPendingMerge is PendingMerge without the cleaning up: it never writes.
+func ReadPendingMerge(repoDir string) (*mergestate.State, error) {
+	st, _, err := readMerge(repoDir)
+	return st, err
+}
+
+// readMerge returns the unfinished merge, or nil. stale means there is a record but its merge
+// commit was already made.
+func readMerge(repoDir string) (st *mergestate.State, stale bool, err error) {
+	st, err = mergestate.Read(repoDir)
 	if err != nil || st == nil {
-		return nil, err
+		return nil, false, err
 	}
 	tip, err := ReadTip(repoDir)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if tip.Commit != "" && tip.Commit != st.Ours {
 		c, err := Read(repoDir, tip.Commit)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if slices.Equal(c.Parents, []string{st.Ours, st.Theirs}) {
-			return nil, mergestate.Remove(repoDir)
+			return nil, true, nil
 		}
 	}
-	return st, nil
+	return st, false, nil
 }
 
 // Unresolved returns the conflicted files that are not resolved yet, sorted: the staged

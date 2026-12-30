@@ -9,7 +9,7 @@ Learn backend, systems and infrastructure engineering by building the interestin
 
 | Subsystem | Purpose | Status |
 |-----------|---------|--------|
-| JoAT VCS | Local version-control engine (content-addressed objects, index, commits, history) | In progress: repository init, blob, tree and commit object store (SHA-256), staging index, `joat add`, `joat rm`, `joat ls-files`, `joat status`, `joat write-tree`, `joat commit`, `joat log`, `joat branch` (list, create and delete), `joat checkout`, `joat merge` with a line-level three-way merge, `joat diff`, `joat fsck`, `joat viz` (Mermaid diagram of commits, branches and objects) and a lock-protected branch pointer |
+| JoAT VCS | Local version-control engine (content-addressed objects, index, commits, history) | In progress: repository init, blob, tree and commit object store (SHA-256), staging index, `joat add`, `joat rm`, `joat ls-files`, `joat status`, `joat write-tree`, `joat commit`, `joat log`, `joat branch` (list, create and delete), `joat checkout`, `joat merge` with a line-level three-way merge, `joat diff`, `joat fsck`, `joat viz` (Mermaid diagram of commits, branches and objects), a lock-protected branch pointer, and a repository lock so that only one writing command runs at a time |
 | JoAT Hub | Remote repositories and collaboration | Planned |
 | JoAT CI | Workflows, runners, builds and tests | Planned |
 | JoAT Deploy | Container-based deployment | Planned |
