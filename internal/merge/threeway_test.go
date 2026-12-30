@@ -35,6 +35,13 @@ func TestCombineOnePathAtATime(t *testing.T) {
 		{name: "ours made a file, theirs a folder", base: m{}, ours: m{"x": "1"}, theirs: m{"x/y": "2"}, conflictPaths: []string{"x"}, wantReasonSubstring: "file on one side and a folder"},
 		{name: "theirs made a file, ours a folder, deeper", base: m{}, ours: m{"p/q/r": "1"}, theirs: m{"p/q": "2"}, conflictPaths: []string{"p/q"}, wantReasonSubstring: "file on one side and a folder"},
 		{name: "a file with several paths under it is reported once", base: m{}, ours: m{"x": "1"}, theirs: m{"x/a": "2", "x/b": "3"}, conflictPaths: []string{"x"}, wantReasonSubstring: "file on one side and a folder"},
+		{name: "theirs adds our name in another case", base: m{}, ours: m{"README": "1"}, theirs: m{"readme": "2"}, conflictPaths: []string{"readme"}, wantReasonSubstring: "letter case"},
+		{name: "the same content does not help", base: m{}, ours: m{"README": "1"}, theirs: m{"readme": "1"}, conflictPaths: []string{"readme"}, wantReasonSubstring: "letter case"},
+		{name: "a folder in another case", base: m{}, ours: m{"Dir/a": "1"}, theirs: m{"dir/b": "2"}, conflictPaths: []string{"dir/b"}, wantReasonSubstring: "letter case"},
+		{name: "theirs renamed only the case", base: m{"README": "1"}, ours: m{"README": "1"}, theirs: m{"readme": "1"}, want: m{"readme": "1"}},
+		{name: "ours renamed only the case", base: m{"README": "1"}, ours: m{"readme": "1"}, theirs: m{"README": "1"}, want: m{"readme": "1"}},
+		{name: "ours already has both", base: m{"A": "1", "a": "2"}, ours: m{"A": "1", "a": "2"}, theirs: m{"A": "1", "a": "2", "b": "3"}, want: m{"A": "1", "a": "2", "b": "3"}},
+		{name: "a path in conflict counts too", base: m{"README": "1"}, ours: m{"README": "2"}, theirs: m{"README": "3", "readme": "4"}, conflictPaths: []string{"README", "readme"}},
 		{name: "one clean path and two conflicts, sorted", base: m{"a": "1", "b": "1", "c": "1"}, ours: m{"a": "2", "b": "2", "c": "1"}, theirs: m{"a": "3", "b": "3", "c": "9"}, conflictPaths: []string{"a", "b"}},
 	}
 	for _, c := range cases {

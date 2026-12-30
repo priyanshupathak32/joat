@@ -18,3 +18,4 @@
   - Needs a repository (clear error outside one).
 - **Revisit if:** we add delete/rename/start point, hierarchical names, or Git import (ADR 0003).
 - **Known gaps (deferred to M001-H1, critic r1):** Windows reserved device names (`con`, `nul`) are not refused as branch names (the same gap exists for file names); the branch list ignores write errors to stdout (no sticky writer).
+- **Update (2026-12-30):** the known gap about case-only duplicates of branch names is handled by [ADR 0030](0030-names-that-differ-only-in-case.md).

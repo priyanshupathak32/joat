@@ -216,7 +216,21 @@ func MoveToAfter(project string, from, to map[string]string, label string, befor
 	if err != nil {
 		return 0, 0, err
 	}
-	if err := checkConflicts(root, write, from, to); err != nil {
+	ignoresCase, err := caseInsensitive(root)
+	if err != nil {
+		return 0, 0, err
+	}
+	var renamed map[string]string
+	if ignoresCase {
+		if err := checkCase(to, label); err != nil {
+			return 0, 0, err
+		}
+		renamed = make(map[string]string, len(remove))
+		for _, p := range remove {
+			renamed[index.Fold(p)] = p
+		}
+	}
+	if err := checkConflicts(root, write, from, to, renamed); err != nil {
 		return 0, 0, err
 	}
 
@@ -266,7 +280,9 @@ func named(paths []string) string {
 // checkConflicts refuses when a path the switch must create is already occupied by
 // something the switch would not remove. A path in "write" that is also in "from" is a
 // tracked file (the tree is clean, so it holds the old content) and is replaced in place.
-func checkConflicts(root string, write []string, from, to map[string]string) error {
+// renamed is nil unless the file system ignores case; then it maps the Fold of each tracked
+// file that goes away to its path.
+func checkConflicts(root string, write []string, from, to, renamed map[string]string) error {
 	var bad []string
 	for _, p := range write {
 		if _, tracked := from[p]; tracked {
@@ -276,6 +292,11 @@ func checkConflicts(root string, write []string, from, to map[string]string) err
 		if err != nil {
 			return fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
 		}
+		// README becoming readme: what is "in the way" is the old file itself, which is deleted
+		// before the new one is written.
+		if old, ok := renamed[index.Fold(p)]; c && ok && sameFile(root, old, p) {
+			c = false
+		}
 		if c {
 			bad = append(bad, p)
 		}
@@ -284,6 +305,47 @@ func checkConflicts(root string, write []string, from, to map[string]string) err
 		return fmt.Errorf("%w: move or delete them first (%s)", ErrConflict, named(bad))
 	}
 	return nil
+}
+
+// ErrCaseClash is returned when a commit holds names that differ only in letter case and the
+// file system cannot store both (ADR 0030).
+var ErrCaseClash = errors.New("this file system cannot store names that differ only in letter case")
+
+// checkCase refuses a snapshot in which two paths would be one file here: the second would
+// silently overwrite the first.
+func checkCase(to map[string]string, label string) error {
+	names := index.Spellings{}
+	for _, p := range slices.Sorted(maps.Keys(to)) {
+		if part, clash := names.Add(p); clash != "" {
+			return fmt.Errorf("%w: %s has both %s and %s; remove or rename one of them on a system that can (Linux)",
+				ErrCaseClash, label, textsafe.Quote(clash), textsafe.Quote(part))
+		}
+	}
+	return nil
+}
+
+// caseInsensitive reports whether the project folder ignores letter case, by looking for its
+// .joat folder under another spelling. The answer is for that folder: a file system can be
+// mounted, or on Windows set, differently further down.
+func caseInsensitive(root string) (bool, error) {
+	a, err := os.Stat(filepath.Join(root, repo.DirName))
+	if err != nil {
+		return false, err
+	}
+	b, err := os.Stat(filepath.Join(root, strings.ToUpper(repo.DirName)))
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(a, b), nil
+}
+
+func sameFile(root, p, q string) bool {
+	a, aerr := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
+	b, berr := os.Lstat(filepath.Join(root, filepath.FromSlash(q)))
+	return aerr == nil && berr == nil && a.Mode().IsRegular() && os.SameFile(a, b)
 }
 
 // conflict reports whether creating file p would collide with an untracked item. An error

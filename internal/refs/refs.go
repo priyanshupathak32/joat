@@ -267,6 +267,9 @@ func Create(repoDir, name string) (string, error) {
 	} else if exists {
 		return "", fmt.Errorf("%w: %s", ErrExists, name)
 	}
+	if err := checkCase(repoDir, name); err != nil {
+		return "", err
+	}
 	if err := Update(repoDir, name, "", id); err != nil {
 		if errors.Is(err, ErrLocked) {
 			return "", fmt.Errorf("%w: another branch command is running for %s, or a crash left %s.lock in refs/heads", ErrLocked, name, name)
@@ -277,6 +280,22 @@ func Create(repoDir, name string) (string, error) {
 		return "", err
 	}
 	return id, nil
+}
+
+// checkCase refuses name if a branch exists that differs from it only in letter case: on
+// Windows and usually on macOS both would be the same file (ADR 0030). It reads names only,
+// so a damaged branch file does not stop a new branch.
+func checkCase(repoDir, name string) error {
+	entries, err := os.ReadDir(filepath.Join(repoDir, "refs", "heads"))
+	if err != nil {
+		return fmt.Errorf("list branches: %w", err)
+	}
+	for _, e := range entries {
+		if e.Name() != name && strings.EqualFold(e.Name(), name) && ValidBranch(e.Name()) == nil {
+			return fmt.Errorf("%w: %s (it differs from %s only in letter case)", ErrExists, e.Name(), name)
+		}
+	}
+	return nil
 }
 
 // SetHead makes HEAD name the given branch. It writes a temp file and renames it over HEAD,

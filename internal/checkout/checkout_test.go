@@ -15,6 +15,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/stage"
 	"github.com/priyanshupathak32/joat/internal/status"
+	"github.com/priyanshupathak32/joat/internal/store"
 	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
@@ -575,5 +576,161 @@ func TestCreateAndSwitchReportsAFailedHeadWrite(t *testing.T) {
 	}
 	if _, found, _ := refs.Branch(rd(dir), "dev"); !found || read(t, dir, repo.DirName+"/HEAD") != "ref: refs/heads/main\n" {
 		t.Error("want dev to exist and main to stay current")
+	}
+}
+
+// saveOn commits files (path to content) on a new branch without touching the working folder,
+// so that a commit can hold names this file system cannot. It ends on the branch it began on.
+func saveOn(t *testing.T, dir, branch string, files map[string]string) {
+	t.Helper()
+	was, err := refs.Head(rd(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := index.Read(rd(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix := index.New()
+	for p, content := range files {
+		id, err := store.WriteBlob(rd(dir), []byte(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ix.Set(index.Entry{Path: p, Mode: index.ModeFile, ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, cerr := refs.Create(rd(dir), branch)
+	clock = clock.Add(time.Minute)
+	if err := errors.Join(cerr, refs.SetHead(rd(dir), branch), ix.Write(rd(dir))); err != nil {
+		t.Fatal(err)
+	}
+	_, derr := commit.Do(rd(dir), commit.Input{Author: commit.Identity{Name: "T", Email: "t@example.com"}, Message: branch, Now: clock})
+	if err := errors.Join(derr, refs.SetHead(rd(dir), was), old.Write(rd(dir))); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func ignoresCase(t *testing.T, dir string) bool {
+	t.Helper()
+	yes, err := caseInsensitive(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "CaseProbe.tmp", "") // a second opinion on the function under test
+	if got := exists(dir, "caseprobe.tmp"); got != yes {
+		t.Fatalf("caseInsensitive = %v, but a real file says %v", yes, got)
+	}
+	if err := os.Remove(filepath.Join(dir, "CaseProbe.tmp")); err != nil {
+		t.Fatal(err)
+	}
+	return yes
+}
+
+func mustBeClean(t *testing.T, dir string) {
+	t.Helper()
+	st, err := status.Compute(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(st.Added) + len(st.Changed) + len(st.Removed) + len(st.Modified) + len(st.Deleted) + len(st.Untracked); n != 0 {
+		t.Errorf("status is not clean: %+v", st)
+	}
+}
+
+// Where README and readme are one file, writing both would silently lose one (ADR 0030).
+func TestSwitchToACommitWithNamesThatDifferOnlyInCase(t *testing.T) {
+	for _, files := range []map[string]string{
+		{"a.txt": "a", "README": "one", "readme": "two"},
+		{"a.txt": "a", "Dir/x": "one", "dir/y": "two"},
+	} {
+		dir := project(t)
+		put(t, dir, "a.txt", "a")
+		save(t, dir, "base", "a.txt")
+		saveOn(t, dir, "both", files)
+		_, err := Switch(dir, "both")
+		if !ignoresCase(t, dir) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			for p, want := range files {
+				if got := read(t, dir, p); got != want {
+					t.Errorf("%s = %q, want %q", p, got, want)
+				}
+			}
+			mustBeClean(t, dir)
+			continue
+		}
+		if !errors.Is(err, ErrCaseClash) {
+			t.Errorf("%v, want ErrCaseClash", err)
+		}
+		if head, err := refs.Head(rd(dir)); err != nil || head != "main" {
+			t.Errorf("HEAD = %s, %v", head, err)
+		}
+		mustBeClean(t, dir)
+	}
+}
+
+func TestCheckCaseNamesBothPaths(t *testing.T) { // the refusal itself, on every system
+	err := checkCase(map[string]string{"src/Dir/x": "1", "src/dir/y": "2"}, "branch b")
+	if !errors.Is(err, ErrCaseClash) || !strings.Contains(err.Error(), `"src/Dir"`) || !strings.Contains(err.Error(), `"src/dir"`) {
+		t.Errorf("%v", err)
+	}
+	if err := checkCase(map[string]string{"Dir/x": "1", "Dir/y": "2", "dirt": "3"}, "branch b"); err != nil {
+		t.Errorf("%v", err)
+	}
+}
+
+func TestSwitchAcrossACaseOnlyRename(t *testing.T) {
+	dir := project(t)
+	put(t, dir, "README", "same")
+	put(t, dir, "Dir/x.txt", "old")
+	save(t, dir, "base", ".")
+	saveOn(t, dir, "lower", map[string]string{"readme": "same", "dir/x.txt": "new"})
+	spelled := func(want ...string) {
+		t.Helper()
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, e := range entries {
+			if e.Name() != repo.DirName {
+				got = append(got, e.Name())
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("the folder holds %v, want %v", got, want)
+		}
+	}
+	if _, err := Switch(dir, "lower"); err != nil {
+		t.Fatal(err)
+	}
+	spelled("dir", "readme")
+	mustBeClean(t, dir)
+	if got := read(t, dir, "dir/x.txt"); got != "new" {
+		t.Errorf("dir/x.txt = %q", got)
+	}
+	if _, err := Switch(dir, "main"); err != nil {
+		t.Fatal(err)
+	}
+	spelled("Dir", "README")
+	mustBeClean(t, dir)
+}
+
+// An untracked file under another spelling is still in the way.
+func TestSwitchKeepsAnUntrackedFileInAnotherCase(t *testing.T) {
+	dir := project(t)
+	put(t, dir, "a.txt", "a")
+	save(t, dir, "base", "a.txt")
+	saveOn(t, dir, "notes", map[string]string{"a.txt": "a", "notes.txt": "tracked"})
+	put(t, dir, "NOTES.txt", "mine")
+	_, err := Switch(dir, "notes")
+	if ignoresCase(t, dir) != errors.Is(err, ErrConflict) {
+		t.Errorf("%v", err)
+	}
+	if got := read(t, dir, "NOTES.txt"); got != "mine" {
+		t.Errorf("NOTES.txt = %q", got)
 	}
 }

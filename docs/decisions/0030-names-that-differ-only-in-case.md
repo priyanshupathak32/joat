@@ -1,0 +1,24 @@
+# 0030 - Names that differ only in letter case
+
+- **Status:** accepted (2026-12-30). The learner chose the hardening story; the design is Claude's, to be questioned at the defend step. Story: M001-H1d. Closes known gaps of ADRs 0006, 0013, 0016 and 0017.
+- **Context:** `README` and `readme` are two files on Linux and one on Windows and, by default, on macOS. A commit could hold both. Checking it out on Windows would write one over the other with no error, and the next `add` would record the wrong content. A file renamed only in case could not be switched to: `checkout` said an untracked file was in the way, although it was the tracked file itself.
+- **Options:**
+  1. **Refuse only where the file system ignores case.** Linux users keep full freedom, but they create commits that others cannot check out.
+  2. **Refuse new clashes everywhere, and still read old ones (chosen).** One rule on every system, like the other name rules of ADR 0006.
+  3. **Make clashing names invalid in the index and tree formats.** Simplest, but a repository that already has such a commit could no longer be read.
+- **Decision:**
+  - **`add`** refuses a new path if it, or a folder above it, differs only in case from another staged or new path. Nothing is stored or staged. A path that is already staged is not checked, so old repositories keep working. After a case-only rename, the person runs `joat rm` on the old name first; deleting stays explicit (ADR 0027).
+  - **`branch <name>` and `checkout -b`** refuse a name that differs only in case from an existing branch.
+  - **`merge`** treats a clash that the merge would create as a conflict, and changes nothing. A clash that is already on our side is accepted.
+  - **`checkout`, and the file step of `merge`,** refuse a commit that holds a clash if the project folder ignores case, before any change. On a case-sensitive system it works.
+  - **A case-only rename between two commits works.** The file "in the way" is recognised as the tracked file that is about to be deleted: same name apart from case, and the same file on disk.
+  - **Whether case is ignored is measured,** by looking for `.joat` as `.JOAT` and comparing file identity. It is not guessed from the operating system: macOS volumes come in both kinds.
+  - **"Differs only in case" means `strings.EqualFold`** (Unicode simple folding). `index.Fold` gives the same answer as a map key, so a check is one pass over the paths.
+- **Consequences:** a project that needs both `README` and `readme` cannot be added to JoAT, and there is no override. `add` and `checkout` do one more pass over all paths.
+- **Known gaps:**
+  - The case probe looks at the project folder only. A folder further down can differ (a mount, or a Windows folder marked case-sensitive).
+  - Each file system has its own folding table. `EqualFold` treats a few pairs as equal that Windows keeps apart, so JoAT is slightly stricter there.
+  - Accented letters written in two Unicode forms (NFC and NFD) are still two names; Go's standard library has no normaliser.
+  - If a folder is renamed only in case and also holds untracked files, the old folder stays, with its old spelling. `status` then shows the tracked files in it as deleted and untracked.
+  - A file that becomes a folder whose name differs only in case is still refused as "in the way" where case is ignored.
+- **Revisit if:** Git import is built (ADR 0003), or someone needs such names on Linux.

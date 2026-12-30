@@ -846,3 +846,83 @@ func TestAddManyFilesWithConflictsStaysCorrect(t *testing.T) {
 		t.Errorf("index = %v, want d, dd/4, e", got)
 	}
 }
+
+// README on disk is renamed to readme: works on every file system, and staging the new name
+// must not leave both in the index (ADR 0030).
+func TestAddRefusesANameThatDiffersOnlyInCase(t *testing.T) {
+	for _, c := range []struct{ old, new, moveFrom, moveTo string }{
+		{"README", "readme", "README", "readme"},
+		{"Dir/a.txt", "dir/a.txt", "Dir", "dir"},
+	} {
+		project, repoDir := newProject(t)
+		write(t, project, c.old, "one")
+		if _, err := Add(project, []string{"."}); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(filepath.Join(project, c.moveFrom), filepath.Join(project, c.moveTo)); err != nil {
+			t.Fatal(err)
+		}
+		write(t, project, "other.txt", "not stored if anything is refused")
+		before := countFiles(t, filepath.Join(repoDir, "objects"))
+		_, err := Add(project, []string{"."})
+		if !errors.Is(err, ErrCaseClash) || !strings.Contains(err.Error(), c.moveFrom) || !strings.Contains(err.Error(), c.moveTo) {
+			t.Errorf("%s: %v, want ErrCaseClash naming both", c.new, err)
+		}
+		if got := staged(t, repoDir); len(got) != 1 || got[c.old] == "" {
+			t.Errorf("%s: the index changed: %v", c.new, got)
+		}
+		if n := countFiles(t, filepath.Join(repoDir, "objects")); n != before {
+			t.Errorf("%s: %d objects, want %d", c.new, n, before)
+		}
+
+		ix, err := index.Read(repoDir) // as "joat rm" on the old name does
+		if err != nil {
+			t.Fatal(err)
+		}
+		ix.Remove(c.old)
+		if err := ix.Write(repoDir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Add(project, []string{"."}); err != nil {
+			t.Errorf("%s after dropping the old name: %v", c.new, err)
+		}
+	}
+}
+
+func TestAddRefusesTwoNewNamesThatDifferOnlyInCase(t *testing.T) {
+	project, repoDir := newProject(t)
+	if caseInsensitive(t, project) {
+		t.Skip("this file system cannot hold both files")
+	}
+	write(t, project, "README", "one")
+	write(t, project, "readme", "two")
+	if _, err := Add(project, []string{"."}); !errors.Is(err, ErrCaseClash) {
+		t.Errorf("%v, want ErrCaseClash", err)
+	}
+	if indexExists(repoDir) {
+		t.Error("something was staged")
+	}
+}
+
+// A repository from before this rule may hold both names; its files can still be updated.
+func TestAddKeepsWorkingWhenBothNamesAreAlreadyStaged(t *testing.T) {
+	project, repoDir := newProject(t)
+	write(t, project, "readme", "one")
+	if _, err := Add(project, []string{"."}); err != nil {
+		t.Fatal(err)
+	}
+	id := staged(t, repoDir)["readme"]
+	ix := index.New()
+	for _, p := range []string{"README", "readme"} {
+		if err := ix.Set(index.Entry{Path: p, Mode: index.ModeFile, ID: id}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := ix.Write(repoDir); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, "readme", "two")
+	if res, err := Add(project, []string{"readme"}); err != nil || res.Modified != 1 {
+		t.Errorf("%+v, %v", res, err)
+	}
+}

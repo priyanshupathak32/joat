@@ -26,6 +26,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/remove"
 	"github.com/priyanshupathak32/joat/internal/repo"
+	"github.com/priyanshupathak32/joat/internal/stage"
 	"github.com/priyanshupathak32/joat/internal/store"
 	"github.com/priyanshupathak32/joat/internal/tree"
 )
@@ -2077,5 +2078,32 @@ func TestStatusDoesNotDeleteALeftoverMergeRecord(t *testing.T) {
 	runOK(t, "checkout", "dev") // holds the lock, so it cleans up
 	if st, err := mergestate.Read(repo.DirName); err != nil || st != nil {
 		t.Errorf("checkout left the record: %v, %v", st, err)
+	}
+}
+
+// The advice in the message of ADR 0030 must work, also where README and readme are one file.
+func TestRenamingOnlyTheCase(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	if err := os.WriteFile("README", []byte("text"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "README")
+	runOK(t, "commit", "-m", "upper")
+	if err := os.Rename("README", "readme"); err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"add", "readme"}, &bytes.Buffer{}); !errors.Is(err, stage.ErrCaseClash) {
+		t.Fatalf("%v, want ErrCaseClash", err)
+	}
+	runOK(t, "rm", "README")
+	runOK(t, "add", "readme")
+	runOK(t, "commit", "-m", "lower")
+	if got := runOK(t, "ls-files"); got != "readme\n" {
+		t.Errorf("staged %q", got)
+	}
+	if got, err := os.ReadFile("readme"); err != nil || string(got) != "text" {
+		t.Errorf("the file is %q, %v", got, err)
 	}
 }
