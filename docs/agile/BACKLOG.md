@@ -34,13 +34,13 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-R1 | `joat rm [--cached] [-r]`: stage a deletion; resolve a merge conflict by deleting | M | Done (merged #33, ADR 0027); learner defend pending |
 | M001-B3 | `joat checkout -b` (create and switch) and `joat branch -d` (delete a merged branch) | S | Done (merged #34, ADR 0028); learner defend pending |
 | M001-H1b | Operation lock: only one writing command at a time (part of M001-H1) | M | Done (merged #35, ADR 0029); learner defend pending |
-| M001-H1d | Names that differ only in letter case: refuse new ones, never overwrite one with the other, allow case-only renames | M | In review (sprint 7, ADR 0030) |
-| M001-H1e | Windows reserved names (`CON`, `NUL`, ...) in `add`, `branch` and, on Windows, `checkout` and `merge` | S | In review (sprint 7, ADR 0031) |
-| M001-H1f | Size limit when reading and writing objects | S | In review (sprint 7, ADR 0032) |
+| M001-H1d | Names that differ only in letter case: refuse new ones, never overwrite one with the other, allow case-only renames | M | Reviewed, CI green, PR #38 waits for the merge (ADR 0030) |
+| M001-H1e | Windows reserved names (`CON`, `NUL`, ...) in `add`, `branch` and, on Windows, `checkout` and `merge` | S | Reviewed, CI green, PR #39 waits for #38 (ADR 0031) |
+| M001-H1f | Size limit when reading and writing objects | S | In review, PR #40 (sprint 7, ADR 0032) |
 | M001-H1g | Characters that Windows forbids in names (`?`, `*`, ...): refuse new ones, never stop a checkout halfway (ADR 0031 known gap) | S | Todo |
 | CI-1 | Move CI to action versions that use a supported Node version (`actions/checkout`, `actions/setup-go`) | S | Done (merged #36) |
 | M001-H1c | Journal so that a crash part way through `checkout`, `merge` or `rm` can be finished or undone (ADR 0029 known gap) | L (split it) | Todo |
-| M001-G4 | Sprint 6 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-6.md`, `sprint-6.pdf`); awaiting learner read |
+| M001-G4 | Sprint 6 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-6.md`, `sprint-6.pdf`); read by the learner |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
 | M001-G2 | Study guide for sprint 2 (ADR 0010): full, short PDF, demo output | M | Written (`notes/study-guides/sprint-2.md`, `sprint-2-short.pdf`); awaiting learner read |
 | M001-G3 | Sprint 3 study guide (md + pdf, demo) | S | Done (written, learner has not read it) |
