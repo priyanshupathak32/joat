@@ -552,3 +552,19 @@ func TestCreateRefusesANameThatDiffersOnlyInCase(t *testing.T) {
 		t.Errorf("branches %v, %v", names, err)
 	}
 }
+
+// Where case is ignored, dev.LOCK would be the lock file of dev.
+func TestCreateRefusesLockInAnyCase(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "refs", "heads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Update(dir, "main", "", strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"dev.lock", "dev.LOCK", "dev.Lock"} {
+		if _, err := Create(dir, name); err == nil {
+			t.Errorf("%s was created", name)
+		}
+	}
+}

@@ -734,3 +734,93 @@ func TestSwitchKeepsAnUntrackedFileInAnotherCase(t *testing.T) {
 		t.Errorf("NOTES.txt = %q", got)
 	}
 }
+
+// A folder that also holds an untracked file cannot disappear, so it has to be renamed.
+func TestSwitchRespellsAFolderWithUntrackedFiles(t *testing.T) {
+	dir := project(t)
+	put(t, dir, "Dir/Sub/x.txt", "old")
+	save(t, dir, "base", ".")
+	saveOn(t, dir, "lower", map[string]string{"dir/sub/x.txt": "new"})
+	put(t, dir, "Dir/Sub/mine.txt", "mine")
+	folds := ignoresCase(t, dir)
+	if _, err := Switch(dir, "lower"); err != nil {
+		t.Fatal(err)
+	}
+	mine := "Dir/Sub/mine.txt" // two folders on a case-sensitive system
+	if folds {
+		mine = "dir/sub/mine.txt"
+	}
+	st, err := status.Compute(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Deleted)+len(st.Modified)+len(st.Added)+len(st.Removed)+len(st.Changed) != 0 || len(st.Untracked) != 1 {
+		t.Errorf("only the own file should be untracked: %+v", st)
+	}
+	if got, found, err := (folders{}).storedPath(dir, mine); err != nil || !found || got != mine {
+		t.Errorf("stored as %q, %v, %v; want %q", got, found, err, mine)
+	}
+	if read(t, dir, mine) != "mine" || read(t, dir, "dir/sub/x.txt") != "new" {
+		t.Error("wrong content")
+	}
+}
+
+func TestBranchNamesInAnotherCase(t *testing.T) {
+	dir := project(t)
+	put(t, dir, "a.txt", "a")
+	save(t, dir, "base", "a.txt")
+	if _, err := refs.Create(rd(dir), "Dev"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Switch(dir, "dev"); !errors.Is(err, ErrNoSuchBranch) {
+		t.Errorf("Switch: %v, want ErrNoSuchBranch", err)
+	}
+	if err := CreateAndSwitch(dir, "dev"); !errors.Is(err, refs.ErrExists) {
+		t.Errorf("CreateAndSwitch: %v, want ErrExists", err)
+	}
+	if head, err := refs.Head(rd(dir)); err != nil || head != "main" {
+		t.Errorf("HEAD = %s, %v", head, err)
+	}
+}
+
+func TestWriteFileKeepsWhatItDidNotExpect(t *testing.T) {
+	dir := project(t)
+	id, err := store.WriteBlob(rd(dir), []byte("from the commit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "a.txt", "already here")
+	if err := writeFile(rd(dir), dir, "a.txt", id, false); err == nil {
+		t.Error("want a refusal")
+	}
+	if got := read(t, dir, "a.txt"); got != "already here" {
+		t.Errorf("a.txt = %q", got)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 { // .joat and a.txt
+		t.Errorf("a temp file was left: %v, %v", entries, err)
+	}
+	if err := writeFile(rd(dir), dir, "a.txt", id, true); err != nil || read(t, dir, "a.txt") != "from the commit" {
+		t.Errorf("replace: %v", err)
+	}
+}
+
+// Two Unicode forms of one accented name are one file on macOS, and JoAT cannot tell
+// beforehand (ADR 0030). One may not silently overwrite the other.
+func TestTwoUnicodeFormsAreNeverLostSilently(t *testing.T) {
+	dir := project(t)
+	put(t, dir, "a.txt", "a")
+	save(t, dir, "base", "a.txt")
+	files := map[string]string{"a.txt": "a", "caf\u00e9": "one", "cafe\u0301": "two"}
+	saveOn(t, dir, "forms", files)
+	if _, err := Switch(dir, "forms"); err != nil {
+		if !strings.Contains(err.Error(), "already there") {
+			t.Errorf("unexpected error: %v", err)
+		}
+		return
+	}
+	for p, want := range files {
+		if got := read(t, dir, p); got != want {
+			t.Errorf("%q = %q, want %q", p, got, want)
+		}
+	}
+}

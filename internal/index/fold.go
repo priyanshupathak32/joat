@@ -30,7 +30,15 @@ type Spellings map[string][]string // Fold of a path or folder -> its spellings
 // A spelling that was recorded before is never a clash, even if there is another one: that
 // is how a repository that already holds both keeps working.
 func (s Spellings) Add(p string) (part, clash string) {
-	var fresh []string
+	part, clash = s.Clash(p)
+	if clash == "" {
+		s.AddExisting(p)
+	}
+	return part, clash
+}
+
+// Clash is Add without the recording.
+func (s Spellings) Clash(p string) (part, clash string) {
 	for i := 0; i <= len(p); i++ {
 		if i < len(p) && p[i] != '/' {
 			continue
@@ -43,10 +51,6 @@ func (s Spellings) Add(p string) (part, clash string) {
 		if len(known) > 0 {
 			return prefix, known[0]
 		}
-		fresh = append(fresh, prefix)
-	}
-	for _, prefix := range fresh {
-		s[Fold(prefix)] = []string{prefix}
 	}
 	return "", ""
 }

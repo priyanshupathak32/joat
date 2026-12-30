@@ -41,3 +41,11 @@ func TestSpellings(t *testing.T) {
 		t.Errorf("part %q", part)
 	}
 }
+
+func TestClashDoesNotRecord(t *testing.T) {
+	s := Spellings{}
+	s.Clash("README")
+	if _, clash := s.Clash("readme"); clash != "" {
+		t.Errorf("clash with %q, which was only asked about", clash)
+	}
+}

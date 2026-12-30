@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/textsafe"
 )
 
 // Conflict is a path on which the two sides cannot be combined without a person deciding.
@@ -20,7 +21,7 @@ const (
 	reasonModifyDelete = "changed on one side and deleted on the other"
 	reasonBothAdded    = "added differently on both sides"
 	reasonFileFolder   = "a file on one side and a folder on the other"
-	reasonCase         = "differs only in letter case from a name on the other side"
+	reasonCase         = "differs only in letter case from "
 )
 
 // Combine merges two snapshots that both descend from base (ADR 0024). Each argument maps a
@@ -123,7 +124,7 @@ func combine(base, ours, theirs map[string]string) (map[string]string, []Conflic
 			continue
 		}
 		if _, clash := names.Add(p); clash != "" {
-			conflicts = append(conflicts, Conflict{Path: p, Reason: reasonCase})
+			conflicts = append(conflicts, Conflict{Path: p, Reason: reasonCase + textsafe.Quote(clash)})
 		}
 	}
 

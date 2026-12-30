@@ -74,6 +74,12 @@ func Switch(project, branch string) (Result, error) {
 	if !found {
 		return res, fmt.Errorf("%w: %s (see: joat branch)", ErrNoSuchBranch, textsafe.Quote(branch))
 	}
+	// The same for the other branches: HEAD must hold the stored spelling.
+	if stored, err := refs.Spelling(repoDir, branch); err != nil {
+		return res, err
+	} else if stored != branch {
+		return res, fmt.Errorf("%w: %s (it is spelled %s)", ErrNoSuchBranch, textsafe.Quote(branch), textsafe.Quote(stored))
+	}
 
 	// A merge that stopped on conflicts must be finished or aborted on its own branch.
 	if st, err := commit.PendingMerge(repoDir); err != nil {
@@ -234,6 +240,11 @@ func MoveToAfter(project string, from, to map[string]string, label string, befor
 		return 0, 0, err
 	}
 
+	if ignoresCase {
+		if err := respellFolders(root, write); err != nil {
+			return 0, 0, err
+		}
+	}
 	if before != nil {
 		if err := before(); err != nil {
 			return 0, 0, err
@@ -249,7 +260,8 @@ func MoveToAfter(project string, from, to map[string]string, label string, befor
 		pruneEmptyParents(root, path)
 	}
 	for _, p := range write {
-		if err := writeFile(repoDir, root, p, to[p]); err != nil {
+		_, replaces := from[p]
+		if err := writeFile(repoDir, root, p, to[p], replaces); err != nil {
 			return 0, 0, err
 		}
 	}
@@ -305,47 +317,6 @@ func checkConflicts(root string, write []string, from, to, renamed map[string]st
 		return fmt.Errorf("%w: move or delete them first (%s)", ErrConflict, named(bad))
 	}
 	return nil
-}
-
-// ErrCaseClash is returned when a commit holds names that differ only in letter case and the
-// file system cannot store both (ADR 0030).
-var ErrCaseClash = errors.New("this file system cannot store names that differ only in letter case")
-
-// checkCase refuses a snapshot in which two paths would be one file here: the second would
-// silently overwrite the first.
-func checkCase(to map[string]string, label string) error {
-	names := index.Spellings{}
-	for _, p := range slices.Sorted(maps.Keys(to)) {
-		if part, clash := names.Add(p); clash != "" {
-			return fmt.Errorf("%w: %s has both %s and %s; remove or rename one of them on a system that can (Linux)",
-				ErrCaseClash, label, textsafe.Quote(clash), textsafe.Quote(part))
-		}
-	}
-	return nil
-}
-
-// caseInsensitive reports whether the project folder ignores letter case, by looking for its
-// .joat folder under another spelling. The answer is for that folder: a file system can be
-// mounted, or on Windows set, differently further down.
-func caseInsensitive(root string) (bool, error) {
-	a, err := os.Stat(filepath.Join(root, repo.DirName))
-	if err != nil {
-		return false, err
-	}
-	b, err := os.Stat(filepath.Join(root, strings.ToUpper(repo.DirName)))
-	if errors.Is(err, fs.ErrNotExist) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
-	}
-	return os.SameFile(a, b), nil
-}
-
-func sameFile(root, p, q string) bool {
-	a, aerr := os.Lstat(filepath.Join(root, filepath.FromSlash(p)))
-	b, berr := os.Lstat(filepath.Join(root, filepath.FromSlash(q)))
-	return aerr == nil && berr == nil && a.Mode().IsRegular() && os.SameFile(a, b)
 }
 
 // conflict reports whether creating file p would collide with an untracked item. An error
@@ -454,8 +425,10 @@ func pruneEmptyParents(root, path string) {
 }
 
 // writeFile writes blob id to the working file for slash path p: into a temp file in the
-// same folder, synced, then renamed over the target.
-func writeFile(repoDir, root, p, id string) error {
+// same folder, synced, then renamed over the target. Unless replace is set, it refuses if
+// there is something at p by then. The checks made earlier rule that out, except when the file
+// system takes two names of one commit for the same file and checkCase does not (ADR 0030).
+func writeFile(repoDir, root, p, id string, replace bool) error {
 	content, err := store.ReadBlob(repoDir, id)
 	if err != nil {
 		return fmt.Errorf("file %s: %w", textsafe.Quote(p), err)
@@ -476,6 +449,12 @@ func writeFile(repoDir, root, p, id string) error {
 	if err := errors.Join(werr, merr, serr, cerr); err != nil {
 		os.Remove(name)
 		return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
+	}
+	if !replace {
+		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+			os.Remove(name)
+			return fmt.Errorf("write %s: something is already there; this file system may take two names of the commit for one", textsafe.Quote(p))
+		}
 	}
 	if err := retry(func() error { return os.Rename(name, path) }); err != nil {
 		os.Remove(name)

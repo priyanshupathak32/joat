@@ -12,13 +12,16 @@
   - **`merge`** treats a clash that the merge would create as a conflict, and changes nothing. A clash that is already on our side is accepted.
   - **`checkout`, and the file step of `merge`,** refuse a commit that holds a clash if the project folder ignores case, before any change. On a case-sensitive system it works.
   - **A case-only rename between two commits works.** The file "in the way" is recognised as the tracked file that is about to be deleted: same name apart from case, and the same file on disk.
+  - **A folder whose name changes only in case is renamed** as the first step, where case is ignored. Otherwise a folder kept alive by an untracked file would keep its old spelling, and `status` would show its tracked files as deleted and untracked. If a folder cannot be renamed, those already renamed are put back.
+  - **`merge --abort`** refuses, and names the file, if a path it must restore is stored under a spelling the merge did not write: that file is the person's own. A staged entry that differs only in case from a restored path is unstaged if its file is gone, and refused if it is still there.
+  - **`checkout <branch>`** accepts only the stored spelling of a branch name, on every system. A new branch may not end in `.lock` in any case.
+  - **A new file never replaces something that is already there,** checked just before the write. This catches names that the file system takes for one but `EqualFold` does not.
   - **Whether case is ignored is measured,** by looking for `.joat` as `.JOAT` and comparing file identity. It is not guessed from the operating system: macOS volumes come in both kinds.
   - **"Differs only in case" means `strings.EqualFold`** (Unicode simple folding). `index.Fold` gives the same answer as a map key, so a check is one pass over the paths.
 - **Consequences:** a project that needs both `README` and `readme` cannot be added to JoAT, and there is no override. `add` and `checkout` do one more pass over all paths.
 - **Known gaps:**
   - The case probe looks at the project folder only. A folder further down can differ (a mount, or a Windows folder marked case-sensitive).
-  - Each file system has its own folding table. `EqualFold` treats a few pairs as equal that Windows keeps apart, so JoAT is slightly stricter there.
-  - Accented letters written in two Unicode forms (NFC and NFD) are still two names; Go's standard library has no normaliser.
-  - If a folder is renamed only in case and also holds untracked files, the old folder stays, with its old spelling. `status` then shows the tracked files in it as deleted and untracked.
-  - A file that becomes a folder whose name differs only in case is still refused as "in the way" where case is ignored.
+  - Each file system has its own folding table, and it can differ from `EqualFold` in both directions. Where JoAT is stricter, a name is refused needlessly.
+  - Where the file system is stricter, for example with accented letters in two Unicode forms (NFC and NFD) on macOS, the clash is found only at the second write. `checkout` then stops with an error in the middle: no file is lost, but the folder holds a mix of both commits. Go's standard library has no normaliser to find it earlier.
+  - A file that becomes a folder whose name differs only in case is still refused where case is ignored, with the misleading message that untracked files are in the way.
 - **Revisit if:** Git import is built (ADR 0003), or someone needs such names on Linux.
