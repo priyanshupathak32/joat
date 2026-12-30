@@ -1,0 +1,20 @@
+# 0031 - Windows reserved names
+
+- **Status:** accepted (2026-12-30). The learner chose the hardening story; the design is Claude's, to be questioned at the defend step. Story: M001-H1e. Closes known gaps of ADRs 0006 and 0016.
+- **Context:** Windows takes some names for devices, in every folder: `NUL`, `CON`, `COM1` and others. Writing to `NUL` succeeds and stores nothing. Many versions do the same for `aux.c`, because the extension is ignored. A repository made on Linux with a file `aux.c` could therefore lose that file on Windows, or fail halfway through a checkout.
+- **Options:**
+  1. **Refuse only on Windows.** Linux users notice nothing, and make commits that Windows users cannot check out.
+  2. **Refuse new names everywhere, still read old ones (chosen).** The same choice as for letter case (ADR 0030).
+  3. **Add the rule to `ValidateComponent`.** One line, but that function also runs when an index or a tree is read, so an old repository with `aux.c` could no longer be opened.
+  4. **Ask the operating system.** Go's `filepath.IsLocal` knows these names, but only when it runs on Windows, and the answer depends on the Windows version.
+- **Decision:**
+  - **Reserved** are `CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, and `COM` or `LPT` followed by 1 to 9 or a superscript 1, 2 or 3; in any letter case, also with an extension, and with spaces before the extension. This is the strictest reading; newer Windows versions allow some of these.
+  - **`add`** refuses a new path if any part of it is reserved, and then stores and stages nothing. A path that is already staged can still be updated.
+  - **`branch <name>` and `checkout -b`** refuse such a name.
+  - **On Windows, `checkout` and `merge`** refuse to move to a commit that holds such a path, before any file changes. On other systems it works.
+- **Consequences:** a project with a file such as `aux.c` cannot be added to JoAT without renaming it, also on Linux, and there is no override. On a newer Windows, some commits are refused that would have worked. To repair an old repository, rename the file on Linux or macOS and commit; Windows can check out that commit.
+- **Known gaps:**
+  - `merge` on Linux or macOS accepts such a name if the other branch already holds it.
+  - `fsck` does not report these names.
+  - `merge --abort` does not check them: a merge cannot start on Windows if its result holds one.
+- **Revisit if:** Git import is built (ADR 0003), or someone needs such a name on Linux.

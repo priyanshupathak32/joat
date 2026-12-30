@@ -941,3 +941,31 @@ func TestSwitchBetweenBranchesThatDifferOnlyInCase(t *testing.T) {
 		t.Errorf("ZED: %v, want ErrNoSuchBranch", err)
 	}
 }
+
+// On Windows nothing may change; elsewhere such a commit from an old repository works.
+func TestSwitchToACommitWithADeviceName(t *testing.T) {
+	was := onWindows
+	defer func() { onWindows = was }()
+	for _, windows := range []bool{true, false} {
+		if !windows && was {
+			continue // these files cannot be made here
+		}
+		onWindows = windows
+		dir := project(t)
+		put(t, dir, "a.txt", "a")
+		save(t, dir, "base", "a.txt")
+		saveOn(t, dir, "old", map[string]string{"a.txt": "changed", "src/aux.c": "code"})
+		_, err := Switch(dir, "old")
+		if windows {
+			if !errors.Is(err, ErrReserved) || !strings.Contains(err.Error(), `"src/aux.c"`) {
+				t.Errorf("%v, want ErrReserved naming the file", err)
+			}
+			if head, err := refs.Head(rd(dir)); err != nil || head != "main" || read(t, dir, "a.txt") != "a" {
+				t.Errorf("something changed: HEAD = %s, %v", head, err)
+			}
+		} else if err != nil || read(t, dir, "src/aux.c") != "code" {
+			t.Errorf("%v", err)
+		}
+		mustBeClean(t, dir)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -17,7 +18,8 @@ import (
 	"github.com/priyanshupathak32/joat/internal/textsafe"
 )
 
-// This file deals with names that a file system takes for the same one (ADR 0030).
+// This file deals with names that a file system takes for the same one (ADR 0030) or cannot
+// store (ADR 0031).
 
 // ErrCaseClash is returned when a commit holds names that differ only in letter case and the
 // file system cannot store both.
@@ -31,6 +33,22 @@ func checkCase(to map[string]string, label string) error {
 		if part, clash := names.Add(p); clash != "" {
 			return fmt.Errorf("%w: %s has both %s and %s; remove or rename one of them on a system that can (Linux)",
 				ErrCaseClash, label, textsafe.Quote(clash), textsafe.Quote(part))
+		}
+	}
+	return nil
+}
+
+// ErrReserved is returned on Windows when a commit holds a name that may be a device there.
+var ErrReserved = errors.New("Windows may take a file name for a device")
+
+// onWindows is a variable so that tests can check the refusal on every system.
+var onWindows = runtime.GOOS == "windows"
+
+// checkReserved refuses a snapshot with a name that Windows takes for a device (ADR 0031).
+func checkReserved(to map[string]string, label string) error {
+	for _, p := range slices.Sorted(maps.Keys(to)) {
+		if part := index.ReservedOnWindows(p); part != "" {
+			return fmt.Errorf("%w: %s has %s; rename it on another system (Linux, macOS)", ErrReserved, label, textsafe.Quote(p))
 		}
 	}
 	return nil

@@ -568,3 +568,21 @@ func TestCreateRefusesLockInAnyCase(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateRefusesNamesThatAreDevicesOnWindows(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "refs", "heads"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Update(dir, "main", "", strings.Repeat("a", 64)); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"nul", "CON", "aux.fix", "com1"} {
+		if _, err := Create(dir, name); err == nil || !strings.Contains(err.Error(), "device") {
+			t.Errorf("%s: %v, want a refusal", name, err)
+		}
+	}
+	if _, err := Create(dir, "console"); err != nil {
+		t.Error(err)
+	}
+}

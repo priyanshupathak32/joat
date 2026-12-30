@@ -35,7 +35,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-B3 | `joat checkout -b` (create and switch) and `joat branch -d` (delete a merged branch) | S | Done (merged #34, ADR 0028); learner defend pending |
 | M001-H1b | Operation lock: only one writing command at a time (part of M001-H1) | M | Done (merged #35, ADR 0029); learner defend pending |
 | M001-H1d | Names that differ only in letter case: refuse new ones, never overwrite one with the other, allow case-only renames | M | In review (sprint 7, ADR 0030) |
-| M001-H1e | Windows reserved names (`CON`, `NUL`, ...) in `add`, `branch` and, on Windows, `checkout` | S | Sprint 7 |
+| M001-H1e | Windows reserved names (`CON`, `NUL`, ...) in `add`, `branch` and, on Windows, `checkout` | S | In review (sprint 7, ADR 0031) |
 | M001-H1f | Size limit when reading and writing objects | S | Sprint 7 |
 | CI-1 | Move CI to action versions that use a supported Node version (`actions/checkout`, `actions/setup-go`) | S | Done (merged #36) |
 | M001-H1c | Journal so that a crash part way through `checkout`, `merge` or `rm` can be finished or undone (ADR 0029 known gap) | L (split it) | Todo |

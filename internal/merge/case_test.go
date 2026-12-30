@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -251,4 +252,44 @@ func TestMergeABranchThatDiffersFromTheCurrentOneOnlyInCase(t *testing.T) {
 	if got := tip(t, dir, "main"); got != want {
 		t.Errorf("main is at %s, want %s", got, want)
 	}
+}
+
+// AC3 of M001-H1e for merge, where Windows really applies the rule (ADR 0031).
+func TestFastForwardToADeviceName(t *testing.T) {
+	dir := project(t)
+	put(t, dir, "a.txt", "a")
+	save(t, dir, "base", "a.txt")
+	base := tip(t, dir, "main")
+	old, err := index.Read(rd(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix, err := index.Read(rd(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.WriteBlob(rd(dir), []byte("code"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ix.Set(index.Entry{Path: "aux.c", Mode: index.ModeFile, ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	_, cerr := refs.Create(rd(dir), "old")
+	if err := errors.Join(cerr, refs.SetHead(rd(dir), "old"), ix.Write(rd(dir))); err != nil {
+		t.Fatal(err)
+	}
+	commitIndex(t, dir, "old")
+	if err := errors.Join(refs.SetHead(rd(dir), "main"), old.Write(rd(dir))); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Merge(dir, "old", opts(""))
+	if runtime.GOOS == "windows" {
+		if !errors.Is(err, checkout.ErrReserved) || tip(t, dir, "main") != base {
+			t.Errorf("%v, want ErrReserved and main unchanged", err)
+		}
+	} else if err != nil || read(t, dir, "aux.c") != "code" {
+		t.Errorf("%v", err)
+	}
+	clean(t, dir)
 }

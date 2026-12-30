@@ -926,3 +926,37 @@ func TestAddKeepsWorkingWhenBothNamesAreAlreadyStaged(t *testing.T) {
 		t.Errorf("%+v, %v", res, err)
 	}
 }
+
+func TestAddRefusesNamesThatAreDevicesOnWindows(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("such files may not exist here; the refusal itself is tested below")
+	}
+	for _, name := range []string{"NUL", "src/aux.c", "com1/readme"} {
+		project, repoDir := newProject(t)
+		write(t, project, name, "x")
+		write(t, project, "a.txt", "not stored if anything is refused")
+		before := countFiles(t, filepath.Join(repoDir, "objects"))
+		if _, err := Add(project, []string{"."}); !errors.Is(err, ErrReserved) || !strings.Contains(err.Error(), `"`+name+`"`) {
+			t.Errorf("%s: %v, want ErrReserved naming it", name, err)
+		}
+		if indexExists(repoDir) || countFiles(t, filepath.Join(repoDir, "objects")) != before {
+			t.Errorf("%s: something was stored", name)
+		}
+		if _, err := Add(project, []string{"a.txt"}); err != nil {
+			t.Errorf("other files must still work: %v", err)
+		}
+	}
+}
+
+func TestReservedNamesAlreadyStagedCanBeUpdated(t *testing.T) {
+	ix := index.New()
+	if err := ix.Set(index.Entry{Path: "aux.c", Mode: index.ModeFile, ID: strings.Repeat("a", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkReserved(ix, []string{"aux.c", "b"}); err != nil {
+		t.Error(err)
+	}
+	if err := checkReserved(ix, []string{"aux.c", "aux.h"}); !errors.Is(err, ErrReserved) {
+		t.Errorf("%v, want ErrReserved", err)
+	}
+}
