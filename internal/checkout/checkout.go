@@ -67,18 +67,9 @@ func Switch(project, branch string) (Result, error) {
 		res.Already = true
 		return res, nil
 	}
-	targetID, found, err := refs.Branch(repoDir, branch)
+	targetID, err := FindBranch(repoDir, branch)
 	if err != nil {
 		return res, err
-	}
-	if !found {
-		return res, fmt.Errorf("%w: %s (see: joat branch)", ErrNoSuchBranch, textsafe.Quote(branch))
-	}
-	// The same for the other branches: HEAD must hold the stored spelling.
-	if stored, err := refs.Spelling(repoDir, branch); err != nil {
-		return res, err
-	} else if stored != branch {
-		return res, fmt.Errorf("%w: %s (it is spelled %s)", ErrNoSuchBranch, textsafe.Quote(branch), textsafe.Quote(stored))
 	}
 
 	// A merge that stopped on conflicts must be finished or aborted on its own branch.
@@ -188,7 +179,8 @@ func MoveTo(project string, from, to map[string]string, label string) (written, 
 }
 
 // MoveToAfter is MoveTo with a hook: before (if not nil) runs after every check has passed
-// and before the first change. A merge records itself there, so that a record never exists
+// and before the first change to a file; folders may have been renamed in case by then, and
+// are put back if before fails. A merge records itself there, so that a record never exists
 // for a change that was refused.
 func MoveToAfter(project string, from, to map[string]string, label string, before func() error) (written, removed int, err error) {
 	repoDir, err := repo.Check(project)
@@ -240,15 +232,8 @@ func MoveToAfter(project string, from, to map[string]string, label string, befor
 		return 0, 0, err
 	}
 
-	if ignoresCase {
-		if err := respellFolders(root, write); err != nil {
-			return 0, 0, err
-		}
-	}
-	if before != nil {
-		if err := before(); err != nil {
-			return 0, 0, err
-		}
+	if err := prepare(root, write, ignoresCase, before); err != nil {
+		return 0, 0, err
 	}
 
 	// Change the working folder, then the index.
@@ -451,7 +436,10 @@ func writeFile(repoDir, root, p, id string, replace bool) error {
 		return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
 	}
 	if !replace {
-		if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			os.Remove(name)
+			return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
+		} else if err == nil {
 			os.Remove(name)
 			return fmt.Errorf("write %s: something is already there; this file system may take two names of the commit for one", textsafe.Quote(p))
 		}

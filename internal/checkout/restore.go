@@ -22,8 +22,8 @@ import (
 // Everything else is left alone, except staged entries that clash with a restored path and
 // whose file is gone: those are dropped from the index and returned in dropped. It checks
 // first and changes nothing if a path cannot be restored without losing something else or
-// writing through a link. A file whose name on disk differs from every one of paths, only in
-// case for example, belongs to the person and is refused too (ADR 0030). before (if not nil)
+// writing through a link. A file whose own name on disk differs from every one of paths, only
+// in case for example, belongs to the person and is refused too (ADR 0030). before (if not nil)
 // runs after every check and before the first change to a file; only folders may have been
 // renamed in case by then. Restore can be run again after an interruption.
 func Restore(project string, paths []string, want map[string]string, before func() error) (written, removed int, dropped []string, err error) {
@@ -67,16 +67,17 @@ func Restore(project string, paths []string, want map[string]string, before func
 		return 0, 0, nil, err
 	}
 	// What is on disk at each path and above it.
+	// A folder may be spelled differently: an interrupted merge or abort may have renamed it.
 	touched := make(map[string]bool, len(paths))
 	for _, p := range paths {
-		touched[p] = true
+		touched[foldFolders(p)] = true
 	}
 	for _, p := range paths {
 		stored, found, err := disk.storedPath(root, p)
 		if err != nil {
 			return 0, 0, nil, fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
 		}
-		if found && !touched[stored] {
+		if found && !touched[foldFolders(stored)] {
 			bad = append(bad, stored)
 			continue
 		}
@@ -96,15 +97,8 @@ func Restore(project string, paths []string, want map[string]string, before func
 	if err != nil {
 		return 0, 0, nil, err
 	}
-	if ignoresCase {
-		if err := respellFolders(root, write); err != nil {
-			return 0, 0, nil, err
-		}
-	}
-	if before != nil {
-		if err := before(); err != nil {
-			return 0, 0, nil, err
-		}
+	if err := prepare(root, write, ignoresCase, before); err != nil {
+		return 0, 0, nil, err
 	}
 
 	for _, p := range remove {

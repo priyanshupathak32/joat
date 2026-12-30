@@ -107,12 +107,9 @@ func Merge(project, branch string, opt Options) (Result, error) {
 		res.UpToDate = true
 		return res, nil
 	}
-	targetID, found, err := refs.Branch(repoDir, branch)
+	targetID, err := checkout.FindBranch(repoDir, branch)
 	if err != nil {
 		return res, err
-	}
-	if !found {
-		return res, fmt.Errorf("%w: %s (see: joat branch)", checkout.ErrNoSuchBranch, textsafe.Quote(branch))
 	}
 	tip, err := commit.ReadTip(repoDir)
 	if err != nil {

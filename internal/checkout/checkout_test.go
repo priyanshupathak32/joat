@@ -775,6 +775,9 @@ func TestBranchNamesInAnotherCase(t *testing.T) {
 	if _, err := Switch(dir, "dev"); !errors.Is(err, ErrNoSuchBranch) {
 		t.Errorf("Switch: %v, want ErrNoSuchBranch", err)
 	}
+	if _, err := FindBranch(rd(dir), "dev"); !errors.Is(err, ErrNoSuchBranch) {
+		t.Errorf("FindBranch: %v, want ErrNoSuchBranch", err)
+	}
 	if err := CreateAndSwitch(dir, "dev"); !errors.Is(err, refs.ErrExists) {
 		t.Errorf("CreateAndSwitch: %v, want ErrExists", err)
 	}
@@ -822,5 +825,76 @@ func TestTwoUnicodeFormsAreNeverLostSilently(t *testing.T) {
 		if got := read(t, dir, p); got != want {
 			t.Errorf("%q = %q, want %q", p, got, want)
 		}
+	}
+}
+
+// interruptedCaseRename has Dir/x and Dir/gone tracked; the target commit has dir/x and
+// dir/new.
+func interruptedCaseRename(t *testing.T) (dir string, from, to map[string]string) {
+	t.Helper()
+	dir = project(t)
+	put(t, dir, "Dir/x", "x")
+	put(t, dir, "Dir/gone", "gone")
+	save(t, dir, "base", ".")
+	id := func(content string) string {
+		id, err := store.WriteBlob(rd(dir), []byte(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	return dir, map[string]string{"Dir/x": id("x"), "Dir/gone": id("gone")},
+		map[string]string{"dir/x": id("x"), "dir/new": id("new")}
+}
+
+func TestFoldersArePutBackIfTheChangeCannotStart(t *testing.T) {
+	dir, from, to := interruptedCaseRename(t)
+	errStop := errors.New("stop")
+	if _, _, err := MoveToAfter(dir, from, to, "test", func() error { return errStop }); !errors.Is(err, errStop) {
+		t.Fatalf("%v, want the error of the hook", err)
+	}
+	if stored, found, err := (folders{}).storedPath(dir, "Dir/x"); err != nil || !found || stored != "Dir/x" {
+		t.Errorf("stored as %q, %v, %v", stored, found, err)
+	}
+	mustBeClean(t, dir)
+}
+
+// A crash can leave a folder in either spelling, with files of both commits in it. Undoing
+// the change must still work: these files are not the person's.
+func TestRestoreAfterAnInterruptedCaseRename(t *testing.T) {
+	paths := []string{"Dir/gone", "Dir/x", "dir/new", "dir/x"}
+	for _, folder := range []string{"Dir", "dir"} {
+		dir, from, _ := interruptedCaseRename(t)
+		folds := ignoresCase(t, dir)
+		if folder != "Dir" {
+			if err := os.Rename(filepath.Join(dir, "Dir"), filepath.Join(dir, folder)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		put(t, dir, folder+"/new", "new")
+		if _, _, _, err := Restore(dir, paths, from, nil); err != nil {
+			t.Errorf("%s: %v", folder, err)
+			continue
+		}
+		if read(t, dir, "Dir/x") != "x" || read(t, dir, "Dir/gone") != "gone" {
+			t.Errorf("%s: wrong content", folder)
+		}
+		if folds { // elsewhere Dir and dir are two folders, and no crash mixes them
+			mustBeClean(t, dir)
+		}
+	}
+}
+
+func TestSpellingIsNotThatOfAHardLink(t *testing.T) {
+	dir := t.TempDir()
+	put(t, dir, "NEW.txt", "mine")
+	if err := os.Link(filepath.Join(dir, "NEW.txt"), filepath.Join(dir, "AAA")); err != nil {
+		t.Skip(err)
+	}
+	if !exists(dir, "new.txt") {
+		return // case-sensitive: there is no second name to look up
+	}
+	if got, found, err := (folders{}).spelling(dir, "new.txt"); err != nil || !found || got != "NEW.txt" {
+		t.Errorf("%q, %v, %v; want NEW.txt", got, found, err)
 	}
 }

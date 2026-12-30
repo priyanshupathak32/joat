@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/textsafe"
 )
@@ -96,6 +97,13 @@ func (c folders) spelling(dir, name string) (stored string, found bool, err erro
 	if _, exact := slices.BinarySearch(names, name); exact {
 		return name, true, nil
 	}
+	// Case first, then file identity alone: a hard link has the same identity under a name
+	// that has nothing to do with this one.
+	for _, n := range names {
+		if other, err := os.Lstat(filepath.Join(dir, n)); strings.EqualFold(n, name) && err == nil && os.SameFile(fi, other) {
+			return n, true, nil
+		}
+	}
 	for _, n := range names {
 		if other, err := os.Lstat(filepath.Join(dir, n)); err == nil && os.SameFile(fi, other) {
 			return n, true, nil
@@ -123,11 +131,13 @@ func (c folders) storedPath(root, p string) (stored string, found bool, err erro
 // from the wanted one only in letter case. Files written into Dir while the index says dir
 // would look deleted and untracked. It must be the first change: a folder that is in use
 // cannot be renamed on Windows, and then the folders already renamed are put back and
-// nothing has changed. Call it only where the file system ignores case.
-func respellFolders(root string, write []string) error {
+// nothing has changed. Call it only where the file system ignores case. undo puts the folders
+// back, for a caller that fails before its next change; it returns the error it is given,
+// with any failure of its own added.
+func respellFolders(root string, write []string) (undo func(error) error, err error) {
 	type move struct{ from, to string }
 	var done []move
-	undo := func(err error) error {
+	undo = func(err error) error {
 		for _, m := range slices.Backward(done) {
 			if uerr := retry(func() error { return os.Rename(m.to, m.from) }); uerr != nil {
 				err = fmt.Errorf("%w; also, a folder was left renamed: %w", err, uerr)
@@ -145,7 +155,7 @@ func respellFolders(root string, write []string) error {
 				seen[path] = true
 				stored, found, err := cache.spelling(dir, part)
 				if err != nil {
-					return undo(err)
+					return nil, undo(err)
 				}
 				if !found {
 					break // nothing deeper exists either
@@ -156,7 +166,7 @@ func respellFolders(root string, write []string) error {
 						break // a file that is about to go
 					}
 					if err := retry(func() error { return os.Rename(old, path) }); err != nil {
-						return undo(fmt.Errorf("rename folder %s to %s (is it open in another program?): %w", textsafe.Quote(stored), textsafe.Quote(part), err))
+						return nil, undo(fmt.Errorf("rename folder %s to %s (is it open in another program?): %w", textsafe.Quote(stored), textsafe.Quote(part), err))
 					}
 					done = append(done, move{old, path})
 					delete(cache, dir)
@@ -165,5 +175,52 @@ func respellFolders(root string, write []string) error {
 			dir = path
 		}
 	}
+	return undo, nil
+}
+
+// prepare makes the first changes of an operation: the folder names, where the file system
+// ignores case, then before (if not nil). If before fails, the folders are put back.
+func prepare(root string, write []string, ignoresCase bool, before func() error) error {
+	undo := func(err error) error { return err }
+	if ignoresCase {
+		var err error
+		if undo, err = respellFolders(root, write); err != nil {
+			return err
+		}
+	}
+	if before != nil {
+		if err := before(); err != nil {
+			return undo(err)
+		}
+	}
 	return nil
+}
+
+// foldFolders is the key under which two paths are equal if their last parts are the same and
+// the folders above differ at most in letter case.
+func foldFolders(p string) string {
+	i := strings.LastIndexByte(p, '/') + 1
+	return index.Fold(p[:i]) + p[i:]
+}
+
+// FindBranch returns the commit of an existing branch. The name must be spelled as it is
+// stored: where case is ignored, the branch file would be found under any spelling.
+func FindBranch(repoDir, branch string) (string, error) {
+	id, found, err := refs.Branch(repoDir, branch)
+	if err != nil {
+		return "", err
+	}
+	if !found {
+		return "", fmt.Errorf("%w: %s (see: joat branch)", ErrNoSuchBranch, textsafe.Quote(branch))
+	}
+	stored, err := refs.Spelling(repoDir, branch)
+	switch {
+	case err != nil:
+		return "", err
+	case stored == "": // found under a Windows short name, or another Unicode form
+		return "", fmt.Errorf("%w: %s (see: joat branch)", ErrNoSuchBranch, textsafe.Quote(branch))
+	case stored != branch:
+		return "", fmt.Errorf("%w: %s (it is spelled %s)", ErrNoSuchBranch, textsafe.Quote(branch), textsafe.Quote(stored))
+	}
+	return id, nil
 }

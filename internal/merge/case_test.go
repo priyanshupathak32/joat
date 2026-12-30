@@ -195,3 +195,14 @@ func TestAbortUndoesACaseOnlyRename(t *testing.T) {
 	}
 	clean(t, dir)
 }
+
+func TestMergeNeedsTheStoredSpellingOfABranch(t *testing.T) {
+	dir := ahead(t)
+	before := snapshot(t, dir)
+	if _, err := Merge(dir, "FEATURE", opts("")); !errors.Is(err, checkout.ErrNoSuchBranch) {
+		t.Errorf("%v, want ErrNoSuchBranch", err)
+	}
+	if snapshot(t, dir) != before {
+		t.Error("a refused merge changed something")
+	}
+}
