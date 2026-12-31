@@ -46,6 +46,45 @@ Comparing two texts in memory, the inner part of `joat diff`:
 - **`status` and `fsck`: no slowdown shown.** `fsck` allocates 4% more.
 - **`checkout`: no slowdown shown, but most of its new checks did not run.** They run only on Windows, or where the disk ignores letter case. What they cost there is not known.
 
+## Packs (2026-12-31)
+
+`joat repack` puts all objects into one file ([ADR 0038](../decisions/0038-packs.md)). What does that save, and what does it cost?
+
+**Size.** Every commit of this repository up to `1c4efe2` was committed again with JoAT and with Git: 224 commits, 2,150 objects.
+
+| | Files | Size | In disk blocks of 4 KiB |
+|---|---|---|---|
+| JoAT, one file for each object | 2,150 | 3,794 KiB | 10,200 KiB |
+| Git, one file for each object | 2,150 | 4,057 KiB | 10,556 KiB |
+| **JoAT, packed** | 1 | **786 KiB** | 788 KiB |
+| Git, packed | 3 | 686 KiB | 692 KiB |
+
+A pack takes about a fifth of the space, and a thirteenth on disk, where each small file fills whole blocks. Git's pack is 13% smaller. `joat repack` took 0.6 and 1.1 seconds in two runs.
+
+```powershell
+docker run --rm --tmpfs /tmp:exec -v "${PWD}:/src:ro" -v "${PWD}:/repo:ro" -e REV=1c4efe2 golang:1.27 sh /src/scripts/pack-size.sh
+```
+
+**Speed.** A made-up project with 1,000 files of about 2 KB and 100 commits that change ten files each. Milliseconds: median, then the lowest and highest of 8 rounds. "Whole" is a pack without deltas; it exists only for this comparison.
+
+| Work | Loose | Packed, whole | Packed, with deltas |
+|---|---|---|---|
+| `status`, nothing changed | 12.5 (10.9-19.3) | 12.5 (12.1-14.8) | 13.9 (13.0-15.0) |
+| `log`, 100 commits | 3.8 (3.0-6.6) | 5.2 (4.6-5.7) | 5.0 (4.6-5.7) |
+| `add .`, everything staged already | 14.6 (13.0-19.1) | **49 (46-67)** | **51 (47-56)** |
+| `fsck` | 95 (83-128) | 83 (79-117) | 98 (89-115) |
+| `checkout`, 100 files differ | 28 (24-37) | 29 (27-36) | **57 (50-128)** |
+| Control: read and hash every file | 5.7 (5.0-10.7) | 5.5 (5.2-6.9) | 6.1 (5.2-12.7) |
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/bench.ps1 -Bench Stored -Rounds 8 -Time 200ms
+```
+
+- **Packs save space, not time.** Nothing here got clearly faster. In memory, opening many small files costs almost nothing; on a real disk that may be different, and it was not measured.
+- **`add` takes over three times as long.** For a loose object it is enough that the file exists. A packed copy is read and checked each time, so that adding a file again repairs a damaged one (ADR 0038).
+- **`checkout` takes twice as long with deltas,** because each old version is put together from several pieces.
+- **`log` was ten times slower at first:** 35 ms, because commits were deltas too. Now they are stored whole. That made the pack of this repository less than 1% larger (780 to 786 KiB).
+
 ## Method
 
 - Standard Go benchmarks in `internal/bench`, called as functions: starting the process and printing are not included.

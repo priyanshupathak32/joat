@@ -24,8 +24,23 @@ func All(t testing.TB, repoDir string, damaged ...string) string {
 	return Some(t, repoDir, list.IDs, damaged...)
 }
 
+// Whole is All without deltas.
+func Whole(t testing.TB, repoDir string) string {
+	t.Helper()
+	list, err := store.List(repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return write(t, repoDir, list.IDs, true)
+}
+
 // Some is All for a choice of objects.
 func Some(t testing.TB, repoDir string, ids []string, damaged ...string) string {
+	t.Helper()
+	return write(t, repoDir, ids, false, damaged...)
+}
+
+func write(t testing.TB, repoDir string, ids []string, whole bool, damaged ...string) string {
 	t.Helper()
 	dir := filepath.Join(repoDir, store.PacksDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -39,6 +54,7 @@ func Some(t testing.TB, repoDir string, ids []string, damaged ...string) string 
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.Whole = whole
 	for _, id := range ids {
 		kind, err := store.KindOf(repoDir, id)
 		if err != nil {
