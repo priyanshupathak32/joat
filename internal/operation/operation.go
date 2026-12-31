@@ -72,7 +72,7 @@ func NewToken() string {
 // Read returns the record of the repository at repoDir, or nil if there is none.
 func Read(repoDir string) (*Record, error) {
 	var data []byte
-	err := retry(func() (err error) { // status reads without the lock, perhaps during a rename
+	err := Retry(func() (err error) { // status reads without the lock, perhaps during a rename
 		data, err = os.ReadFile(Path(repoDir))
 		return err
 	})
@@ -137,21 +137,21 @@ func (r *Record) Write(repoDir string) error {
 	cerr := tmp.Close()
 	err = errors.Join(werr, merr, serr, cerr)
 	if err == nil {
-		err = retry(func() error { return os.Rename(name, Path(repoDir)) })
+		err = Retry(func() error { return os.Rename(name, Path(repoDir)) })
 	}
 	if err != nil {
 		os.Remove(name)
 		return fmt.Errorf("record the command: %w", err)
 	}
-	if err := syncFolder(repoDir); err != nil {
+	if err := SyncFolder(repoDir); err != nil {
 		return fmt.Errorf("record the command: %w", errors.Join(err, Remove(repoDir)))
 	}
 	return nil
 }
 
-// syncFolder makes the new name of the record survive a power failure. Go has no portable way
+// SyncFolder makes a new name in dir survive a power failure. Go has no portable way
 // to do that on Windows (a known gap in ADR 0036).
-func syncFolder(dir string) error {
+func SyncFolder(dir string) error {
 	if runtime.GOOS == "windows" {
 		return nil
 	}
@@ -168,15 +168,15 @@ func syncFolder(dir string) error {
 
 // Remove deletes the record. No record is not an error.
 func Remove(repoDir string) error {
-	if err := retry(func() error { return os.Remove(Path(repoDir)) }); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := Retry(func() error { return os.Remove(Path(repoDir)) }); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("delete the record of a command: %w", err)
 	}
 	return nil
 }
 
-// retry runs f a few times, 10 ms apart: on Windows a file that another program has open for
+// Retry runs f a few times, 10 ms apart: on Windows a file that another program has open for
 // a moment (a virus scanner) cannot be opened, replaced or deleted.
-func retry(f func() error) error {
+func Retry(f func() error) error {
 	var err error
 	for attempt := 0; attempt < 10; attempt++ {
 		if err = f(); err == nil || errors.Is(err, os.ErrNotExist) {

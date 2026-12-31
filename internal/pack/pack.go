@@ -227,6 +227,9 @@ func (p *Pack) bytes(off, n int64) ([]byte, error) {
 // Count returns the number of objects.
 func (p *Pack) Count() int64 { return p.count }
 
+// Size returns the size of the file.
+func (p *Pack) Size() int64 { return p.size }
+
 func (p *Pack) idAt(i int64) (rawID, error) {
 	b, err := p.bytes(p.index+fanoutSize+i*idSize, idSize)
 	if err != nil {
