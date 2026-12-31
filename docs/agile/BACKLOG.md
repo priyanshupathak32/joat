@@ -54,15 +54,15 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-H1 | Hardening leftovers: name rules (Windows reserved names, Unicode forms, case-only duplicates), `fsck` (leaf blobs, child kinds, orphans), `Walk` context | M | Split: H1a, H1b (done), H1c (journal), H1d to H1h (done, sprint 7). Left here: Unicode forms (needs a normaliser, not in the standard library) and a `Walk` context (when a server needs it) |
 | M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
 | M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Done (merged #22, ADR 0021); learner defend pending |
-| M001-Z | Close M001: check it against the depth bar of ADR 0012 (demo from a clean checkout, three levels of tests, measured result, failure list, security review) and fill the holes | M | Sprint 9 |
-| M001-H2 | A repository from someone else: links in `.joat` are refused, `merge --abort` keeps a copy of what it discards (ADR 0039) | S | Sprint 9 |
-| M002-P1 | Design of packs: file format, index, order of writes, limits (ADR 0038) | S | In review (#51) |
-| M002-P2 | Pack writer and reader in Go, without deltas | M | In review (#51) |
-| M002-P3 | Every command also reads objects from packs | M | In review (#52) |
-| M002-P4 | `joat repack`: put every object into one pack, then delete the loose copies; nothing is lost if it is killed at any point (ADR 0038) | M | In review (#53) |
-| M002-P5 | Delta compression in Go, the baseline for ADR 0009 | M | In review (#54) |
-| M002-P6 | `fsck` checks packs; damaged and hostile packs cannot use up memory or time | M | In review (#55) |
-| M002-P7 | Benchmarks: size on disk and speed, loose against packed, with and without deltas | S | Sprint 9 |
+| M001-Z | Close M001: check it against the depth bar of ADR 0012 (demo from a clean checkout, three levels of tests, measured result, failure list, security review) and fill the holes | M | Done (merged #56); learner defend pending |
+| M001-H2 | A repository from someone else: links in `.joat` are refused, `merge --abort` keeps a copy of what it discards (ADR 0039) | S | Done (merged #57); learner defend pending |
+| M002-P1 | Design of packs: file format, index, order of writes, limits (ADR 0038) | S | Done (merged #51); learner defend pending |
+| M002-P2 | Pack writer and reader in Go, without deltas | M | Done (merged #51); learner defend pending |
+| M002-P3 | Every command also reads objects from packs | M | Done (merged #52); learner defend pending |
+| M002-P4 | `joat repack`: put every object into one pack, then delete the loose copies; nothing is lost if it is killed at any point (ADR 0038) | M | Done (merged #53); learner defend pending |
+| M002-P5 | Delta compression in Go, the baseline for ADR 0009 | M | Done (merged #54); learner defend pending |
+| M002-P6 | `fsck` checks packs; damaged and hostile packs cannot use up memory or time | M | Done (merged #55); learner defend pending |
+| M002-P7 | Benchmarks: size on disk and speed, loose against packed, with and without deltas | S | Built, not reviewed (#59) |
 | M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff), using the numbers of M002-P7; write its ADR; one `rust-toolchain.toml` | S | Sprint 9; building it is sprint 10 |
 | M003 | Hub: HTTP hosting, push/pull, tokens, Postgres metadata, rate limiting and ref cache (ADR 0012) | L | Icebox, after M001/M002 |
 | M004 | Code review: pull requests, reviews, required checks, branch protection, CODEOWNERS (ADR 0012) | L | Icebox |
