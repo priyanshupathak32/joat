@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/priyanshupathak32/joat/internal/crashtest"
 	"github.com/priyanshupathak32/joat/internal/pack"
@@ -337,6 +338,58 @@ func TestManyFilesInManyVersions(t *testing.T) {
 	// The trees are full of new IDs, some 2 KB in each version, and cannot get much smaller.
 	if one, ten := size(1), size(10); ten > 2*one {
 		t.Errorf("10 versions take %d bytes, one takes %d", ten, one)
+	}
+}
+
+// Large trees are read one after the other and not kept, nor are the IDs they name.
+func TestOrderKeepsNoTrees(t *testing.T) {
+	dir := t.TempDir()
+	const trees, lines = 60, 5_000 // 25 MB
+	some, err := store.WriteObject(dir, store.KindBlob, []byte("some"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{some}
+	for v := range trees {
+		var body strings.Builder
+		for i := range lines {
+			id := fmt.Sprintf("%064d", v*lines+i) // not in the repository
+			if i == v {
+				id = some
+			}
+			fmt.Fprintf(&body, "%s %s file%06d\n", tree.ModeFile, id, i)
+		}
+		id, err := store.WriteObject(dir, store.KindTree, []byte(body.String()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	live := func() uint64 {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		return m.HeapAlloc
+	}
+	before := live()
+	stop, most := make(chan bool), make(chan uint64)
+	go func() {
+		highest := uint64(0)
+		for {
+			select {
+			case <-stop:
+				most <- highest
+				return
+			case <-time.After(5 * time.Millisecond):
+				highest = max(highest, live())
+			}
+		}
+	}()
+	order(dir, ids)
+	close(stop)
+	if used := int64(<-most) - int64(before); used > 8<<20 {
+		t.Errorf("%d MB in use for 25 MB of trees", used>>20)
 	}
 }
 
