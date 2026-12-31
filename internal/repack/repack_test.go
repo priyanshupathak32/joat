@@ -2,6 +2,8 @@ package repack
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -16,6 +18,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/pack"
 	"github.com/priyanshupathak32/joat/internal/packtest"
 	"github.com/priyanshupathak32/joat/internal/store"
+	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
 // objects maps the ID of each object of a test repository to its content.
@@ -111,13 +114,15 @@ var states = map[string]func(t *testing.T, dir string, o objects){
 		o.add(t, dir, "a", "b")
 		packtest.All(t, dir)
 		o.add(t, dir, "c", "d")
-		packtest.All(t, dir)
+		ids := o.add(t, t.TempDir(), "a")
+		runPack(t, dir)
+		packtest.Some(t, dir, ids)
 		copyLoose(t, dir, "c", "d")
 	},
 	// The same objects as in a pack that is damaged by now, and a repaired loose copy.
 	"the new pack exists and is damaged": func(t *testing.T, dir string, o objects) {
 		o.add(t, dir, "a", "b", strings.Repeat("c", 100))
-		path := packtest.All(t, dir)
+		path := runPack(t, dir)
 		overwrite(t, path, func(b []byte) []byte { b[17] ^= 0xff; return b }) // in the first entry
 		for _, text := range o {
 			o.add(t, dir, text)
@@ -126,12 +131,62 @@ var states = map[string]func(t *testing.T, dir string, o objects){
 			t.Fatalf("one object is damaged, but %d were stored again", len(loose))
 		}
 	},
+	"one pack of the older format": func(t *testing.T, dir string, o objects) {
+		o.add(t, dir, "a", "b")
+		oldFormat(t, packtest.All(t, dir))
+	},
+	"versions of a file": func(t *testing.T, dir string, o objects) {
+		o.add(t, dir, versions(5)...)
+		packtest.All(t, dir)
+		o.add(t, dir, versions(8)[5:]...)
+	},
 	"a damaged loose copy of a packed object": func(t *testing.T, dir string, o objects) {
 		id := o.add(t, dir, "a", "b")[0]
 		packtest.All(t, dir)
 		copyLoose(t, dir, "a")
 		overwrite(t, loosePath(dir, id), junk)
 	},
+}
+
+// runPack is Run, and returns the path of the pack.
+func runPack(t *testing.T, dir string) string {
+	t.Helper()
+	res, err := Run(dir)
+	if err != nil || res.Pack == "" {
+		t.Fatalf("%+v, %v", res, err)
+	}
+	return filepath.Join(dir, store.PacksDir, res.Pack)
+}
+
+// oldFormat gives a pack without deltas version 1 of the format, and its new name.
+func oldFormat(t *testing.T, path string) {
+	t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b[11] = 1 // after the magic: a number of 4 bytes
+	sum := sha256.Sum256(b[:len(b)-32])
+	copy(b[len(b)-32:], sum[:])
+	name := filepath.Join(filepath.Dir(path), store.PackName(hex.EncodeToString(sum[:])))
+	if err := errors.Join(os.Chmod(path, 0o644), os.Remove(path), os.WriteFile(name, b, 0o444)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// versions returns n texts of 100 lines that differ in one line each.
+func versions(n int) (out []string) {
+	for i := range n {
+		var sb strings.Builder
+		for line := range 100 {
+			if line == i {
+				line = 1000
+			}
+			fmt.Fprintf(&sb, "%x\n", sha256.Sum256(fmt.Appendf(nil, "%d", line)))
+		}
+		out = append(out, sb.String())
+	}
+	return out
 }
 
 // copyLoose makes loose files of objects that are packed already.
@@ -203,6 +258,70 @@ func TestRunThatEndsAnywhere(t *testing.T) {
 			}
 			tidy(t, dir, fmt.Sprintf("%s, ended before change %d, next run", name, n), o)
 		}
+	}
+}
+
+// Versions of a file are neighbours although other files have the same size, because the trees
+// know their name.
+func TestOrder(t *testing.T) {
+	dir := t.TempDir()
+	put := func(kind string, body []byte) string {
+		id, err := store.WriteObject(dir, kind, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	var want, all []string
+	files := map[string][]string{}
+	for v := range 3 {
+		var entries []tree.Entry
+		for _, name := range []string{"a", "b", "c"} {
+			// All names have the same sizes; a later version is shorter.
+			id := put(store.KindBlob, []byte(name+strings.Repeat("!", 3-v)))
+			files[name] = append(files[name], id)
+			entries = append(entries, tree.Entry{Mode: "100644", ID: id, Name: name})
+		}
+		id, err := tree.Write(dir, entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all = append(all, id)
+	}
+	for _, name := range []string{"a", "b", "c"} {
+		want = append(want, files[name]...)
+	}
+	all = append(all, want...)
+	bad := put(store.KindBlob, []byte("bad"))
+	overwrite(t, loosePath(dir, bad), junk)
+	all = append(all, bad, put(store.KindTree, []byte("no tree")))
+	slices.Sort(all)
+	got := order(dir, all)
+	if len(got) != len(all) || got[0] != bad || !slices.Equal(got[1:10], want) {
+		t.Fatalf("order %v\nwant %v", got, want)
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, all) {
+		t.Errorf("not the same IDs: %v", got)
+	}
+}
+
+func TestVersionsTakeLittleSpace(t *testing.T) {
+	one, many := t.TempDir(), t.TempDir()
+	objects{}.add(t, one, versions(1)...)
+	o := objects{}
+	o.add(t, many, versions(50)...)
+	var sizes []int64
+	for _, dir := range []string{one, many} {
+		fi, err := os.Stat(runPack(t, dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sizes = append(sizes, fi.Size())
+	}
+	tidy(t, many, "versions", o)
+	if sizes[1] > 5*sizes[0] {
+		t.Errorf("50 versions take %d bytes, one takes %d", sizes[1], sizes[0])
 	}
 }
 

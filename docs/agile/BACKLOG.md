@@ -59,7 +59,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M002-P2 | Pack writer and reader in Go, without deltas | M | In review (#51) |
 | M002-P3 | Every command also reads objects from packs | M | In review (#52) |
 | M002-P4 | `joat repack`: put every object into one pack, then delete the loose copies; nothing is lost if it is killed at any point (ADR 0038) | M | In review (#53) |
-| M002-P5 | Delta compression in Go, the baseline for ADR 0009 | M | Sprint 9 |
+| M002-P5 | Delta compression in Go, the baseline for ADR 0009 | M | In review |
 | M002-P6 | `fsck` checks packs; damaged and hostile packs cannot use up memory or time | M | Sprint 9 |
 | M002-P7 | Benchmarks: size on disk and speed, loose against packed, with and without deltas | S | Sprint 9 |
 | M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff), using the numbers of M002-P7; write its ADR; one `rust-toolchain.toml` | S | Sprint 9; building it is sprint 10 |

@@ -4,6 +4,8 @@
 //
 //	header   "JOATPACK", version uint32
 //	entries  type byte, uvarint body size, uvarint compressed size, zlib data
+//	         a delta (type + 16) has two more numbers before the data: the distance back to the
+//	         entry of its base, and the size of its instructions (delta.go)
 //	index    256 x uint32 (IDs whose first byte is <= i), count x ID, count x uint64 position
 //	trailer  count uint32, sha256 of everything before the hash
 //
@@ -30,7 +32,9 @@ import (
 
 const (
 	magic   = "JOATPACK"
-	version = 1
+	version = 2 // 1 had no deltas; it can still be read
+
+	deltaBit = 16 // added to the type of a delta
 
 	idSize      = sha256.Size
 	headerSize  = int64(len(magic) + 4)
@@ -38,7 +42,7 @@ const (
 	trailerSize = int64(4 + sha256.Size)
 	perObject   = int64(idSize + 8) // in the index
 	minEntry    = int64(3 + 8)      // type, two sizes, and the shortest zlib stream
-	maxEntryLen = 1 + 2*binary.MaxVarintLen64
+	maxEntryLen = 1 + 4*binary.MaxVarintLen64
 )
 
 // MaxObjects is the largest number of objects in one pack. fsck keeps something for each, and an
@@ -84,7 +88,34 @@ type Writer struct {
 	index map[rawID]int64
 	zw    *zlib.Writer // used again for each object: a new one allocates some 800 KB
 	err   error        // the first failure; the file is useless after it
+
+	// Whole makes Add store every object whole, without deltas.
+	Whole  bool
+	recent []candidate
 }
+
+// candidate is a recent object that can be the base of the next ones.
+type candidate struct {
+	kind  byte
+	pos   int64
+	body  []byte
+	index *deltaIndex // made when it is first needed
+	chain chain
+}
+
+// chain is what reading an object costs.
+type chain struct {
+	deltas int
+	bytes  int64 // all results and instructions
+}
+
+// ok reports whether a reader accepts it.
+func (c chain) ok() bool { return c.deltas <= maxChain && (c.deltas == 0 || c.bytes <= maxChainBytes) }
+
+const (
+	windowObjects = 10
+	windowBytes   = 64 << 20 // of bodies in memory
+)
 
 // NewWriter starts a pack on w.
 func NewWriter(w io.Writer) (*Writer, error) {
@@ -103,8 +134,11 @@ func (p *Writer) write(b []byte) {
 	p.err = err
 }
 
-// Add appends one object. The caller vouches that id belongs to kind and body. Adding an ID
-// twice is an error.
+// Add appends one object. The caller vouches that id belongs to kind and body, and does not
+// change body afterwards. Adding an ID twice is an error.
+//
+// The object becomes a delta if one of the last few objects of its kind is similar enough to
+// save space. So the order matters: versions of one file should come one after the other.
 func (p *Writer) Add(id, kind string, body []byte) error {
 	if p.err != nil {
 		return p.err
@@ -123,19 +157,87 @@ func (p *Writer) Add(id, kind string, body []byte) error {
 	if len(p.index) == MaxObjects {
 		return errors.New("too many objects for one pack")
 	}
-	var data bytes.Buffer
-	p.zw.Reset(&data)
-	if _, err := p.zw.Write(body); err != nil {
+	head := binary.AppendUvarint([]byte{t}, uint64(len(body)))
+	data, err := p.deflate(body)
+	if err != nil {
 		return err
 	}
-	if err := p.zw.Close(); err != nil {
-		return err
+	cost := chain{0, int64(len(body))}
+	if base, delta := p.findBase(t, body); base != nil {
+		small, err := p.deflate(delta)
+		if err != nil {
+			return err
+		}
+		// Up to 8 bytes more for the two numbers. If it is close, whole is better: it is faster
+		// to read.
+		if len(small)+8 < len(data) {
+			head[0] |= deltaBit
+			cost = base.chain.add(len(body), len(delta))
+			data = small
+			head = binary.AppendUvarint(head, uint64(len(data)))
+			head = binary.AppendUvarint(head, uint64(p.pos-base.pos))
+			head = binary.AppendUvarint(head, uint64(len(delta)))
+		}
+	}
+	if cost.deltas == 0 {
+		head = binary.AppendUvarint(head, uint64(len(data)))
 	}
 	p.index[raw] = p.pos
-	head := binary.AppendUvarint([]byte{t}, uint64(len(body)))
-	p.write(binary.AppendUvarint(head, uint64(data.Len())))
-	p.write(data.Bytes())
+	p.remember(candidate{kind: t, pos: p.pos, body: body, chain: cost})
+	p.write(head)
+	p.write(data)
 	return p.err
+}
+
+func (p *Writer) deflate(b []byte) ([]byte, error) {
+	var data bytes.Buffer
+	p.zw.Reset(&data)
+	if _, err := p.zw.Write(b); err != nil {
+		return nil, err
+	}
+	err := p.zw.Close()
+	return data.Bytes(), err
+}
+
+func (c chain) add(body, delta int) chain {
+	return chain{c.deltas + 1, c.bytes + int64(body) + int64(delta)}
+}
+
+// findBase returns the recent object from which body has the shortest delta, and the delta.
+// Both are nil if none is worth it.
+func (p *Writer) findBase(kind byte, body []byte) (best *candidate, delta []byte) {
+	if p.Whole || len(body) > maxDeltaBody {
+		return nil, nil
+	}
+	limit := len(body) // instructions as long as the body are useless, and readers refuse them
+	for i := len(p.recent) - 1; i >= 0; i-- {
+		c := &p.recent[i]
+		if c.kind != kind || !c.chain.add(len(body), 0).ok() {
+			continue
+		}
+		if c.index == nil {
+			c.index = indexBase(c.body)
+		}
+		if d := makeDelta(c.body, c.index, body, limit); d != nil && c.chain.add(len(body), len(d)).ok() {
+			best, delta, limit = c, d, len(d)
+		}
+	}
+	return best, delta
+}
+
+func (p *Writer) remember(c candidate) {
+	if p.Whole || len(c.body) < blockSize || len(c.body) > maxDeltaBody {
+		return
+	}
+	p.recent = append(p.recent, c)
+	total := 0
+	for _, c := range p.recent {
+		total += len(c.body)
+	}
+	for len(p.recent) > windowObjects || total > windowBytes {
+		total -= len(p.recent[0].body)
+		p.recent = slices.Delete(p.recent, 0, 1) // it also clears the last place, so the body can go
+	}
 }
 
 // Close writes the index and the trailer and returns the checksum as hex. It does not close
@@ -176,6 +278,7 @@ func (p *Writer) Close() (string, error) {
 type Pack struct {
 	r     io.ReaderAt
 	size  int64
+	old   bool // version 1
 	count int64
 	index int64 // where the entries end and the index starts
 }
@@ -194,9 +297,11 @@ func Open(r io.ReaderAt, size int64) (*Pack, error) {
 	if string(head[:len(magic)]) != magic {
 		return nil, corrupt("not a pack file")
 	}
-	if v := binary.BigEndian.Uint32(head[len(magic):]); v != version {
+	v := binary.BigEndian.Uint32(head[len(magic):])
+	if v != 1 && v != version {
 		return nil, fmt.Errorf("pack version %d is not supported", v)
 	}
+	p.old = v == 1
 	tail, err := p.bytes(size-trailerSize, 4)
 	if err != nil {
 		return nil, err
@@ -226,6 +331,9 @@ func (p *Pack) bytes(off, n int64) ([]byte, error) {
 
 // Count returns the number of objects.
 func (p *Pack) Count() int64 { return p.count }
+
+// Old reports whether the pack has an older format than Writer writes.
+func (p *Pack) Old() bool { return p.old }
 
 // Size returns the size of the file.
 func (p *Pack) Size() int64 { return p.size }
@@ -260,6 +368,8 @@ type Entry struct {
 	Size int64 // of the body, as the file declares it
 
 	data, packed int64 // where the compressed data starts, and its size
+	base         int64 // position of the entry of the base, or 0 if this is no delta
+	delta        int64 // size of the instructions
 }
 
 // Find looks up an object. found is false if the pack does not have it.
@@ -317,7 +427,12 @@ func (p *Pack) entry(pos int64) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	kind, ok := kinds[b[0]]
+	isDelta := b[0]&deltaBit != 0 && !p.old
+	t := b[0]
+	if isDelta {
+		t -= deltaBit
+	}
+	kind, ok := kinds[t]
 	if !ok {
 		return Entry{}, corrupt("unknown entry type %d", b[0])
 	}
@@ -326,7 +441,25 @@ func (p *Pack) entry(pos int64) (Entry, error) {
 	if !ok || !ok2 {
 		return Entry{}, corrupt("bad size of an entry")
 	}
-	e := Entry{Kind: kind, Size: size, data: pos + int64(1+n+m), packed: packed}
+	e := Entry{Kind: kind, Size: size, packed: packed}
+	head := 1 + n + m
+	if isDelta {
+		back, n, ok := number(b[head:])
+		delta, m, ok2 := number(b[head+n:])
+		if !ok || !ok2 {
+			return Entry{}, corrupt("bad size of an entry")
+		}
+		head += n + m
+		// The base comes before its deltas, so a chain cannot go round in a circle.
+		if back == 0 || back > pos-headerSize {
+			return Entry{}, corrupt("the base of a delta is not before it")
+		}
+		if size > maxDeltaBody || delta >= size {
+			return Entry{}, corrupt("a delta of %d bytes for a body of %d", delta, size)
+		}
+		e.base, e.delta = pos-back, delta
+	}
+	e.data = pos + int64(head)
 	if packed > p.index-e.data {
 		return Entry{}, corrupt("an entry runs into the index")
 	}
@@ -342,11 +475,63 @@ func number(b []byte) (v int64, n int, ok bool) {
 	return int64(u), n, true
 }
 
+// baseOf returns the entry of the base of a delta.
+func (p *Pack) baseOf(e Entry) (Entry, error) {
+	b, err := p.entry(e.base)
+	if err != nil {
+		return Entry{}, err
+	}
+	if b.Kind != e.Kind {
+		return Entry{}, corrupt("a %s is a delta of a %s", e.Kind, b.Kind)
+	}
+	if b.Size > maxDeltaBody {
+		return Entry{}, corrupt("the base of a delta has %d bytes", b.Size)
+	}
+	return b, nil
+}
+
+var errChain = corrupt("a chain of deltas is too long")
+
 // Read returns the body of an entry. The caller must have checked e.Size against its own
-// limit: at most e.Size bytes, and one more, are unpacked. It does not check the object's ID.
+// limit: at most e.Size bytes, and one more, are unpacked, and for a delta at most
+// maxChainBytes on the way to it. It does not check the object's ID.
 func (p *Pack) Read(e Entry) ([]byte, error) {
+	// From the object to the whole body, looking only at sizes; then back, unpacking.
+	var deltas []Entry
+	cost := chain{}
+	for e.base != 0 {
+		cost = cost.add(int(e.Size), int(e.delta))
+		if !cost.ok() {
+			return nil, errChain
+		}
+		deltas = append(deltas, e)
+		b, err := p.baseOf(e)
+		if err != nil {
+			return nil, err
+		}
+		e = b
+	}
+	cost.bytes += e.Size
+	if !cost.ok() {
+		return nil, errChain
+	}
+	body, err := p.unfold(e, e.Size)
+	for i := len(deltas) - 1; i >= 0 && err == nil; i-- {
+		var delta []byte
+		if delta, err = p.unfold(deltas[i], deltas[i].delta); err == nil {
+			body, err = applyDelta(body, delta, deltas[i].Size)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// unfold unpacks the data of an entry, which must have size bytes then.
+func (p *Pack) unfold(e Entry, size int64) ([]byte, error) {
 	src := &source{r: io.NewSectionReader(p.r, e.data, e.packed)}
-	body, err := unpack(src, e.Size)
+	body, err := unpack(src, size)
 	if src.err != nil {
 		return nil, src.err // the disk failed; that says nothing about the pack
 	}
@@ -410,7 +595,8 @@ func (p *Pack) IDs() ([]string, error) {
 }
 
 // Verify checks the frame completely: the checksum, the order of the index, and that the
-// entries fill the file without gaps. It returns the checksum. It does not unpack objects.
+// entries fill the file without gaps, and that every delta has a base and a chain that Read
+// accepts. It returns the checksum. It does not unpack objects.
 func (p *Pack) Verify() (string, error) {
 	sum := sha256.New()
 	if n, err := io.Copy(sum, io.NewSectionReader(p.r, 0, p.size-sha256.Size)); err != nil {
@@ -450,7 +636,8 @@ func (p *Pack) Verify() (string, error) {
 	}
 	slices.Sort(positions)
 	next := headerSize
-	for _, pos := range positions {
+	chains := make([]chain, p.count) // in the order of positions
+	for i, pos := range positions {
 		if pos != next {
 			return "", corrupt("the entries overlap or leave a gap")
 		}
@@ -459,6 +646,20 @@ func (p *Pack) Verify() (string, error) {
 			return "", err
 		}
 		next = e.data + e.packed
+		chains[i] = chain{0, e.Size}
+		if e.base == 0 {
+			continue
+		}
+		k, found := slices.BinarySearch(positions, e.base)
+		if !found {
+			return "", corrupt("the base of a delta is not an entry")
+		}
+		if _, err := p.baseOf(e); err != nil {
+			return "", err
+		}
+		if chains[i] = chains[k].add(int(e.Size), int(e.delta)); !chains[i].ok() {
+			return "", errChain
+		}
 	}
 	if next != p.index {
 		return "", corrupt("unused bytes before the index")
