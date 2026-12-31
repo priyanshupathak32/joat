@@ -14,8 +14,8 @@ Every session starts with an empty context. Continuity lives in files, not in ch
 4. Update `README.md` (status table, setup, requirements) whenever what a visitor sees changes. It is public: no private plan text, no secrets, no claims beyond what is verified.
 5. Commit on a branch per story with a message naming the story ID.
 
-## Sprint end: study guide (ADR 0010)
-At the end of every sprint (and after a significant milestone) write `notes/study-guides/sprint-N.md`: the single source of truth for the project as of that sprint, for a reader who knows nothing. It must stand alone (short recap of earlier sprints, then the new material) and cover: project state, architecture, tech stack and why, a code tour per package, every decision with the alternatives not chosen, weaknesses and deferred work, a cumulative glossary, self-check questions with answers and exercises, commands to verify claims, and what comes next. Check facts against the code and the last eval; name the commit described; mark anything unverified. The sprint is not done until the learner has read it.
+## Sprint end: short study guide (ADR 0010, ADR 0037)
+At the end of every sprint write `notes/study-guides/sprint-N.md` and its PDF (`python notes/study-guides/make-pdf.py <file>`): at most 3 pages, about 900 words, only what is worth knowing. Goal and state (name the commit), what changed and why, the key ideas, main trade-offs, measured results, what is still weak, what went wrong, a few questions with answers, what comes next. No code tour and no cumulative glossary; link to ADRs for detail. Check facts against the code and the last eval; mark anything unverified. The sprint is not done until the learner has read it.
 
 ## Rules
 - Free-only tools. Go backend/CLI (the default), TypeScript frontend, Rust only where it is the best tool and justified by its own ADR (ADR 0009). No paid APIs.
@@ -25,7 +25,7 @@ At the end of every sprint (and after a significant milestone) write `notes/stud
 
 ## Agile
 - Sprint = 1 week (matches the 5-10 h/week budget). The backlog is in `docs/agile/`; sprint files (`notes/sprints/`) and learning notes (`notes/learning/`) are private and git-ignored (ADR 0007).
-- Work is a small story with acceptance criteria written first. One sprint goal, 1-3 stories.
+- Sprints are wide (ADR 0037): one large goal, about 6-10 stories. Each story stays small, with acceptance criteria written first and its own critic and eval. Go on to the next story without waiting for a new sprint.
 - Definition of Done: acceptance criteria met, tests written and passing, eval gate green, critic findings resolved or consciously deferred, learner can explain it (the "defend" step), progress register updated.
 - End of sprint: short review + retro appended to the sprint file; next sprint planned from the backlog.
 
