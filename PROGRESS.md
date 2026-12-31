@@ -3,7 +3,7 @@
 Single source of truth for "where are we". A new session reads this first. Update it at the end of every session. Private sprint logs and learning notes live in `notes/` (git-ignored, ADR 0007).
 
 ## Now
-- **Sprint 8 (started 2026-12-31): M001-P1 benchmarks (ADR 0035) in review** on `story/M001-P1-benchmarks`. Result: Sprint 7 made `add` 10 to 15% slower (about 2 microseconds a file); no slowdown shown for `status`, `fsck`, `checkout`; `diff` is unchanged code and served as control. Sprint file `notes/sprints/sprint-8.md`.
+- **Sprint 8 (started 2026-12-31): M001-P1 benchmarks (ADR 0035) in review** on `story/M001-P1-benchmarks`. Result (20 rounds, Linux container): Sprint 7 made `add` with 10,000 staged files about 10% slower, smaller cases probably too; no slowdown shown for `status` and `fsck`; most new `checkout` checks run only on Windows and were not measured. Sprint file `notes/sprints/sprint-8.md`.
 - **Sprint 7 (2026-12-30 to 2026-12-31, widened at the learner's request): all five stories merged, `main` `0f656a6`; the learner has not read the guide yet, so the sprint is not done (ADR 0010).** Nothing defended. Sprint file `notes/sprints/sprint-7.md`.
   - M001-H1d names that differ only in case (ADR 0030, #38), M001-H1e Windows reserved names (ADR 0031, #39) and M001-H1f size limits on objects (ADR 0032, #40): merged by the learner 2026-12-31 (`main` `4a6b6e1`); CI 4 of 4 on each PR before the merge; last critic round of each free of blocker and major.
   - M001-H1h memory budget for walks and `fsck` (ADR 0033, #41) and M001-H1g characters that Windows forbids (ADR 0034, #42): merged by the learner 2026-12-31; CI 4 of 4 on each PR before the merge; critic 2 rounds each, the last one free of blocker and major.
@@ -57,6 +57,9 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - ARCH-1 (microservice boundaries, icebox): decide only after the local VCS works (modular monolith first).
 
 ## Session log (newest first, 5 lines max each)
+### 2026-12-31 (session 13)
+- The learner merged #43 and started Sprint 8 with the benchmarks. Built M001-P1 (ADR 0035): `internal/bench`, `scripts/bench.ps1`, `docs/benchmarks/README.md`.
+- Critic round 1 found the first conclusions too strong; the benchmarks got a control without JoAT code and check their own work, and everything was measured again. Nothing defended.
 ### 2026-12-31 (session 12)
 - Finished the review of M001-H1f (#40): critic rounds 2 and 3, no blocker or major. Added tests that `diff` and `merge` refuse a large stored file after its header; an over-large folder is now named in the error; limits added to the README.
 - The learner merged #38 to #40 and asked to widen the sprint. Built M001-H1h (#41) and M001-H1g (#42), ADRs 0033 and 0034. Peak heap on hostile 9 MB repositories: walk 1384 to 412 MB, `fsck` 1574 to 99 MB.

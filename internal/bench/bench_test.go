@@ -5,7 +5,10 @@
 package bench
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,74 +89,121 @@ func project(tb testing.TB, files int) (dir, repoDir string) {
 	return dir, repoDir
 }
 
-func switchTo(tb testing.TB, dir, branch string) checkout.Result {
-	res, err := checkout.Switch(dir, branch)
-	if err != nil {
+func switchTo(tb testing.TB, dir, branch string) {
+	if _, err := checkout.Switch(dir, branch); err != nil {
 		tb.Fatal(err)
 	}
-	return res
 }
 
-// perSize runs f for each size. b.Loop, unlike b.N, runs the setup before it only once.
-func perSize(b *testing.B, f func(b *testing.B, dir, repoDir string)) {
+// op is one command that is measured. run does it once on a clean project and returns an error if
+// it did not do the expected work. The benchmark and the test below both call it, so what is
+// tested is what is measured.
+type op struct {
+	name string
+	run  func(dir, repoDir string, files int) error
+}
+
+func ops() []op {
+	branches := [2]string{"other", "main"}
+	switches := 0 // the function below keeps this variable from call to call
+	return []op{
+		{"Status", func(dir, _ string, _ int) error { // nothing has changed, the most common case
+			st, err := status.Compute(dir)
+			if err == nil && (!st.HasCommits || len(st.Added)+len(st.Changed)+len(st.Removed)+len(st.Modified)+len(st.Deleted)+len(st.Untracked) != 0) {
+				err = errors.New("the project is not clean")
+			}
+			return err
+		}},
+		{"Fsck", func(_, repoDir string, files int) error { // every object of both commits
+			r, err := fsck.Check(repoDir)
+			if err == nil && (len(r.Problems) != 0 || r.Blobs != files+changed || r.Commits != 2 || r.Unreachable != 0) {
+				err = fmt.Errorf("unexpected report: %+v", r)
+			}
+			return err
+		}},
+		{"AddUnchanged", func(dir, _ string, files int) error { // "joat add ." with everything staged
+			res, err := stage.Add(dir, []string{"."})
+			if err == nil && (res != stage.Result{Unchanged: files}) {
+				err = fmt.Errorf("unexpected result: %+v", res)
+			}
+			return err
+		}},
+		// "joat add ." with nothing staged. The contents are in the store already, so this is
+		// about the names and the index, not about writing objects.
+		{"AddNewNames", func(dir, repoDir string, files int) error {
+			if err := os.Remove(filepath.Join(repoDir, "index")); err != nil {
+				return err
+			}
+			res, err := stage.Add(dir, []string{"."})
+			if err == nil && (res != stage.Result{New: files}) {
+				err = fmt.Errorf("unexpected result: %+v", res)
+			}
+			return err
+		}},
+		{"Checkout", func(dir, _ string, _ int) error { // one switch; ten files differ
+			res, err := checkout.Switch(dir, branches[switches%2])
+			switches++
+			if err == nil && (res.Already || res.Written != changed || res.Removed != 0) {
+				err = fmt.Errorf("unexpected result: %+v", res)
+			}
+			return err
+		}},
+		{"Control", readAndHash},
+	}
+}
+
+// readAndHash finds, reads and hashes every file of the project without any JoAT code. It is
+// therefore the same in every version: a difference between two versions here is noise.
+func readAndHash(dir, repoDir string, files int) error {
+	n := 0
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if p == repoDir {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		content, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		sha256.Sum256(content)
+		n++
+		return nil
+	})
+	if err == nil && n != files {
+		err = fmt.Errorf("%d files, want %d", n, files)
+	}
+	return err
+}
+
+// BenchmarkCommand makes one project for each size and measures every command on it. b.Loop,
+// unlike b.N, runs what stands before it only once.
+func BenchmarkCommand(b *testing.B) {
 	for _, n := range sizes {
 		b.Run(fmt.Sprintf("files=%d", n), func(b *testing.B) {
 			dir, repoDir := project(b, n)
-			b.ReportAllocs()
-			f(b, dir, repoDir)
+			for _, o := range ops() {
+				b.Run(o.name, func(b *testing.B) {
+					b.ReportAllocs()
+					for b.Loop() {
+						if err := o.run(dir, repoDir, n); err != nil {
+							b.Fatal(err)
+						}
+					}
+				})
+			}
 		})
 	}
-}
-
-// BenchmarkStatus: nothing has changed, the most common case.
-func BenchmarkStatus(b *testing.B) {
-	perSize(b, func(b *testing.B, dir, _ string) {
-		for b.Loop() {
-			if _, err := status.Compute(dir); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-}
-
-// BenchmarkFsck checks every object of both commits.
-func BenchmarkFsck(b *testing.B) {
-	perSize(b, func(b *testing.B, _, repoDir string) {
-		for b.Loop() {
-			if r, err := fsck.Check(repoDir); err != nil || len(r.Problems) > 0 {
-				b.Fatal(r.Problems, err)
-			}
-		}
-	})
-}
-
-// BenchmarkAddUnchanged is "joat add ." when everything is staged already.
-func BenchmarkAddUnchanged(b *testing.B) {
-	perSize(b, func(b *testing.B, dir, _ string) {
-		for b.Loop() {
-			if _, err := stage.Add(dir, []string{"."}); err != nil {
-				b.Fatal(err)
-			}
-		}
-	})
-}
-
-// BenchmarkCheckout is one switch to a branch on which ten files differ.
-func BenchmarkCheckout(b *testing.B) {
-	perSize(b, func(b *testing.B, dir, _ string) {
-		branches := [2]string{"other", "main"}
-		i := 0
-		for b.Loop() {
-			switchTo(b, dir, branches[i%2])
-			i++
-		}
-	})
 }
 
 type diffCase struct {
 	name     string
 	old, new string
-	changes  int // deleted and inserted lines together
+	changes  int // deleted plus inserted lines, so an edited line counts twice
 }
 
 func diffCases() []diffCase {
@@ -184,7 +234,9 @@ func spread(lines []string) string {
 	return strings.Join(out, "")
 }
 
-func BenchmarkDiff(b *testing.B) {
+// BenchmarkDiffLines compares two texts in memory. The command "joat diff" does more: it first
+// does the work of status, and reads the files.
+func BenchmarkDiffLines(b *testing.B) {
 	for _, c := range diffCases() {
 		b.Run(c.name, func(b *testing.B) {
 			b.ReportAllocs()
@@ -202,20 +254,11 @@ func BenchmarkDiff(b *testing.B) {
 func TestTheBenchmarksDoTheirWork(t *testing.T) {
 	const files = 200
 	dir, repoDir := project(t, files)
-	st, err := status.Compute(dir)
-	if err != nil || !st.HasCommits || len(st.Added)+len(st.Changed)+len(st.Removed)+len(st.Modified)+len(st.Deleted)+len(st.Untracked) != 0 {
-		t.Errorf("status = %+v, %v; want a clean tree", st, err)
-	}
-	r, err := fsck.Check(repoDir)
-	if err != nil || len(r.Problems) != 0 || r.Blobs != files+changed || r.Commits != 2 || r.Unreachable != 0 {
-		t.Errorf("fsck = %+v, %v; want %d reachable blobs in 2 commits", r, err, files+changed)
-	}
-	if res, err := stage.Add(dir, []string{"."}); err != nil || res.Unchanged != files || res.New+res.Modified != 0 {
-		t.Errorf("add = %+v, %v; want %d unchanged", res, err, files)
-	}
-	for _, branch := range []string{"other", "main"} {
-		if res := switchTo(t, dir, branch); res.Already || res.Written != changed || res.Removed != 0 {
-			t.Errorf("checkout %s = %+v, want %d files written", branch, res, changed)
+	for _, o := range ops() {
+		for range 3 { // as in the benchmark, one run must leave the project ready for the next
+			if err := o.run(dir, repoDir, files); err != nil {
+				t.Errorf("%s: %v", o.name, err)
+			}
 		}
 	}
 	for _, c := range diffCases() {

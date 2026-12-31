@@ -21,24 +21,26 @@ function Test-Daemon {
     return $ok
 }
 $startedDocker = $false
-if (-not (Test-Daemon)) {
-    Write-Host 'Starting Docker Desktop...' -ForegroundColor Cyan
-    Start-Process (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\Docker Desktop.exe')
-    $startedDocker = $true
-    for ($i = 0; $i -lt 90 -and -not (Test-Daemon); $i++) { Start-Sleep 2 }
-    if (-not (Test-Daemon)) { throw 'Docker did not start' }
-}
-
 $work = Join-Path ([IO.Path]::GetTempPath()) ('joat-bench-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory $work | Out-Null
+$container = Split-Path $work -Leaf
 try {
+    if (-not (Test-Daemon)) {
+        Write-Host 'Starting Docker Desktop...' -ForegroundColor Cyan
+        Start-Process (Join-Path $env:LOCALAPPDATA 'Programs\DockerDesktop\Docker Desktop.exe')
+        $startedDocker = $true
+        for ($i = 0; $i -lt 90 -and -not (Test-Daemon); $i++) { Start-Sleep 2 }
+        if (-not (Test-Daemon)) { throw 'Docker did not start' }
+    }
+
+    New-Item -ItemType Directory $work | Out-Null
     $versions = @('new')
     if ($Against) {
         $versions = @('old', 'new')
         New-Item -ItemType Directory "$work\old" | Out-Null
         git archive -o "$work\old.tar" $Against go.mod cmd internal
         if ($LASTEXITCODE -ne 0) { throw "cannot read commit $Against" }
-        tar -xf "$work\old.tar" -C "$work\old"
+        # Windows' own tar: the one of Git Bash takes C: for the name of another computer.
+        & "$env:SystemRoot\System32\tar.exe" -xf "$work\old.tar" -C "$work\old"
         if ($LASTEXITCODE -ne 0) { throw 'cannot unpack the old version' }
         # The same benchmarks for both versions.
         New-Item -ItemType Directory -Force "$work\old\internal\bench" | Out-Null
@@ -67,18 +69,19 @@ done
 '@
     [IO.File]::WriteAllText("$work\run.sh", $sh.Replace("`r`n", "`n"))
     $ErrorActionPreference = 'Continue' # progress on stderr is not a failure; the exit code is
-    $out = docker run --rm --tmpfs /tmp:exec -v "${repo}:/src:ro" -v "${work}:/work:ro" -v joat-gocache:/root/.cache `
+    $out = docker run --rm --init --name $container --tmpfs /tmp:exec -v "${repo}:/src:ro" -v "${work}:/work:ro" -v joat-gocache:/root/.cache `
         -e "VERSIONS=$versions" -e "ROUNDS=$Rounds" -e "BENCH=$Bench" -e "TIME=$Time" golang:1.27 sh /work/run.sh
     $code = $LASTEXITCODE
     $ErrorActionPreference = 'Stop'
     if ($code -ne 0) { $out | Write-Host; throw "the benchmarks failed (exit $code)" }
 }
 finally {
-    Remove-Item -Recurse -Force $work
-    if ($startedDocker) {
-        $ErrorActionPreference = 'Continue'
-        docker desktop stop 2>$null | Out-Null
-    }
+    # Nothing here may stop the rest, or hide the error that brought us here.
+    $ErrorActionPreference = 'Continue'
+    docker rm -f $container 2>$null | Out-Null # still there only after Ctrl+C
+    if ($startedDocker) { docker desktop stop 2>$null | Out-Null }
+    if (Test-Path $work) { Remove-Item -Recurse -Force $work }
+    $ErrorActionPreference = 'Stop'
 }
 
 $version = ''
@@ -111,6 +114,8 @@ $results.GetEnumerator() | ForEach-Object {
     $row['ms now'] = Format-Range $r.new
     if ($Against) {
         $row['change'] = '{0:+0.0;-0.0}%' -f (((Get-Median $r.new) / (Get-Median $r.old) - 1) * 100)
+        $slower = @(0..($r.new.Count - 1) | Where-Object { $r.new[$_] -gt $r.old[$_] }).Count
+        $row['slower in'] = "$slower of $($r.new.Count)"
         $row["MB at $Against"] = '{0:N1}' -f (Get-Median $r.oldmem)
     }
     $row['MB now'] = '{0:N1}' -f (Get-Median $r.newmem)
