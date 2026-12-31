@@ -953,6 +953,9 @@ func diffEscape(line string) string {
 // against the earlier Lstat (as status does), then read through a limit.
 func workingFile(p string) func() (string, bool, error) {
 	return func() (string, bool, error) {
+		if checkout.CannotExist(p) {
+			return "", false, nil
+		}
 		parts := strings.Split(p, "/")
 		for i := 1; i < len(parts); i++ {
 			fi, err := os.Lstat(strings.Join(parts[:i], "/"))

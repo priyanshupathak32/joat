@@ -19,7 +19,7 @@ import (
 )
 
 // This file deals with names that a file system takes for the same one (ADR 0030) or cannot
-// store (ADR 0031).
+// store (ADR 0031, ADR 0034).
 
 // ErrCaseClash is returned when a commit holds names that differ only in letter case and the
 // file system cannot store both.
@@ -46,12 +46,20 @@ var ErrReserved = errors.New("this Windows version takes a file name for a devic
 // that Windows does not allow.
 var ErrForbidden = errors.New("Windows does not allow a character in a file name")
 
+// CannotExist reports whether no file can have slash path p on this system: on Windows, a name
+// with a forbidden character. Such a file is simply absent, but Windows answers a question
+// about it with "invalid name", which Go does not count as fs.ErrNotExist, so callers ask here
+// first. It is a variable so that tests can replace it.
+var CannotExist = func(p string) bool {
+	return runtime.GOOS == "windows" && index.ForbiddenOnWindows(p) != ""
+}
+
 // CanStore reports whether this system can store slash path p. On Windows that means no
 // forbidden character (ADR 0034), and no name that it takes for a device (ADR 0031). IsLocal asks Windows about names with an extension, such as aux.c, which only older
 // versions take for one; it always refuses the bare names. On other systems every valid path
 // passes. It is a variable so that tests can replace it.
 var CanStore = func(p string) bool {
-	if runtime.GOOS == "windows" && index.ForbiddenOnWindows(p) != "" {
+	if CannotExist(p) {
 		return false // without this, Windows would refuse too, but with some files already changed
 	}
 	return filepath.IsLocal(filepath.FromSlash(p))
@@ -118,6 +126,9 @@ func (c folders) names(dir string) ([]string, error) {
 // is name itself unless the file system takes two names for one (case, Unicode form, a
 // Windows short name). found is false if there is no such entry.
 func (c folders) spelling(dir, name string) (stored string, found bool, err error) {
+	if CannotExist(name) {
+		return "", false, nil
+	}
 	fi, err := os.Lstat(filepath.Join(dir, name))
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return "", false, nil

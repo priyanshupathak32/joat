@@ -8,9 +8,10 @@
   - **`branch <name>` and `checkout -b`** refuse such a name.
   - **On Windows, `checkout` and `merge`** refuse, before any file changes, if they would have to write such a file. On other systems it works.
   - The backslash, the colon, NUL and line breaks stay forbidden for every use (ADR 0006), and so does a dot or space at the end of a name.
-- **Consequences:** a file such as `what?.txt` cannot be added on Linux either, and there is no override. In a repository copied to Windows whose last commit holds such a name, the file shows as deleted; `joat rm` and a commit repair it, also on Windows.
+- **Consequences:** a file such as `what?.txt` cannot be added on Linux either, and there is no override. In a repository copied to Windows whose last commit holds such a name, the file shows as deleted; `joat rm` and a commit repair it, also on Windows. If a merge was stopped or interrupted elsewhere, `merge --abort` on Windows restores such a file in the index only, so it shows as deleted afterwards; refusing would have left no way out of the merge.
 - **Known gaps:**
   - The check depends on the system, not on the disk: on Linux, a USB stick formatted for Windows can still stop a checkout halfway.
   - `merge` on Linux or macOS accepts such a name if the other branch already holds it, and `fsck` does not report it, as in ADR 0031.
-  - `merge --abort` does not check names. It only brings back files that were in the working folder before the merge.
+  - Windows must repair the branch that holds the name: `rm` and commit on that branch. A person who repairs it on a new branch instead cannot go back to the old one on that computer, because its file would have to be written.
+  - If `HEAD` names a branch that itself has such a character, most commands fail on Windows until `.joat/HEAD` is edited by hand or the branch is renamed elsewhere. Only branches made before this rule can have such a name.
 - **Revisit if:** Git import is built (ADR 0003), or someone needs such a name on Linux.

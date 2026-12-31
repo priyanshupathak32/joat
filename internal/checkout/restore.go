@@ -25,7 +25,9 @@ import (
 // writing through a link. A file whose name or folder is spelled on disk as in none of
 // paths, only in case for example, belongs to the person and is refused too (ADR 0030). before (if not nil)
 // runs after every check and before the first change to a file; only folders may have been
-// renamed in case by then. Restore can be run again after an interruption.
+// renamed in case by then. Restore can be run again after an interruption. A path that cannot
+// exist on this system (a repository copied to Windows) is restored in the index only, and
+// then shows as deleted: refusing would leave no way to undo the merge there (ADR 0034).
 func Restore(project string, paths []string, want map[string]string, before func() error) (written, removed int, dropped []string, err error) {
 	repoDir, err := repo.Check(project)
 	if err != nil {
@@ -69,7 +71,12 @@ func Restore(project string, paths []string, want map[string]string, before func
 	// What is on disk at each path and above it.
 	// A folder may be spelled differently: an interrupted merge or abort may have renamed it.
 	touched := spellingsOf(paths)
+	write = slices.DeleteFunc(write, CannotExist)
+	remove = slices.DeleteFunc(remove, CannotExist)
 	for _, p := range paths {
+		if CannotExist(p) {
+			continue
+		}
 		stored, found, err := disk.storedPath(root, p)
 		if err != nil {
 			return 0, 0, nil, fmt.Errorf("check %s: %w", textsafe.Quote(p), err)

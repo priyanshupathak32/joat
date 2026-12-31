@@ -1662,7 +1662,7 @@ func TestACommittedNameThatCannotExistCanBeRemoved(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const name = "new/what?.txt"
+	const name = "what?.txt" // at the top, so that the name itself is looked up
 	if err := errors.Join(ix.Set(index.Entry{Path: name, Mode: index.ModeFile, ID: helloID}), ix.Write(repo.DirName)); err != nil {
 		t.Fatal(err)
 	}
@@ -1670,7 +1670,9 @@ func TestACommittedNameThatCannotExistCanBeRemoved(t *testing.T) {
 	if got := runOK(t, "status"); !strings.Contains(got, name) {
 		t.Errorf("status does not name the missing file:\n%s", got)
 	}
-	runOK(t, "diff")
+	if got := runOK(t, "diff"); !strings.Contains(got, "+++ /dev/null\n") {
+		t.Errorf("diff does not show the file as deleted:\n%s", got)
+	}
 	runOK(t, "rm", name)
 	runOK(t, "commit", "-m", "removed")
 	if got := runOK(t, "ls-files"); strings.Contains(got, "what") {
