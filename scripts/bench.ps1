@@ -3,6 +3,7 @@
 #   powershell -ExecutionPolicy Bypass -File scripts/bench.ps1 -Against ddec96b
 # With -Against, an older commit is measured too: the rounds of both alternate in one container,
 # so that whatever else the computer is doing disturbs both alike. Close other programs first.
+# -Bench picks benchmarks level by level, for example 'Command/files=10000/Add' or 'DiffLines'.
 param(
     [string]$Against = '',
     [int]$Rounds = 6,
