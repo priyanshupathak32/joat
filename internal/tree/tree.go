@@ -269,10 +269,10 @@ func flatten(repo, id, prefix string, files map[string]string, loaded, pathBytes
 		return fmt.Errorf("%w: more than %d entries", ErrCorrupt, maxFlatEntries)
 	}
 	for _, e := range entries {
-		*pathBytes += len(prefix) + len(e.Name)
-	}
-	if *pathBytes > maxFlatBytes {
-		return fmt.Errorf("%w: paths add up to more than %d bytes", ErrCorrupt, maxFlatBytes)
+		// Checked each time: for one hostile folder the sum could come close to what 32 bits hold.
+		if *pathBytes += len(prefix) + len(e.Name); *pathBytes > maxFlatBytes {
+			return fmt.Errorf("%w: paths add up to more than %d bytes", ErrCorrupt, maxFlatBytes)
+		}
 	}
 	for _, e := range entries {
 		p := prefix + e.Name

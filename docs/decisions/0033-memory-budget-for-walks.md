@@ -19,9 +19,9 @@
   | `fsck`, 12 folders of 300,000 names, all files missing | 1574 MB | 99 MB |
   | `fsck`, the same, all files present | 552 MB | 134 MB |
 
-- **Consequences:** a commit whose folder paths alone take it over 256 MiB is now refused. When many entries are missing, `fsck` no longer names all of them.
+- **Consequences:** a commit whose file and folder paths together pass 256 MiB is now refused; before, only the paths of files counted. When many entries are missing, `fsck` no longer names all of them.
 - **Known gaps:**
   - One walk can still take some 400 MB. A merge does several walks and keeps their results. A server needs lower limits (M003).
-  - `fsck` keeps about 100 bytes for every stored object, so its memory still grows with the number of files in `objects/`.
+  - `fsck` keeps some 150 to 200 bytes for every stored object (estimated, not measured), so its memory still grows with the number of files in `objects/`.
   - The index is still read without a limit (ADR 0032).
 - **Revisit if:** objects arrive over a network (M003), or a real project reaches one of the limits.
