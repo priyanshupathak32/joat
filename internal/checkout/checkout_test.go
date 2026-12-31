@@ -303,9 +303,17 @@ func TestUnknownAndInvalidBranchesAndOutsideARepository(t *testing.T) {
 // everything else, or a loose file that does not exist. The advice is only "joat add", and it
 // works.
 func TestAdviceForADamagedPackedCopy(t *testing.T) {
+	t.Run("content", func(t *testing.T) {
+		adviceForADamagedPackedCopy(t, func(dir, id string) { packtest.All(t, rd(dir), id) })
+	})
+	t.Run("size", func(t *testing.T) {
+		adviceForADamagedPackedCopy(t, func(dir, id string) { packtest.FalseSize(t, rd(dir), id) })
+	})
+}
+
+func adviceForADamagedPackedCopy(t *testing.T, damage func(dir, id string)) {
 	dir := twoBranches(t)
-	id := blobID(t, dir, "main", "a.txt")
-	packtest.All(t, rd(dir), id)
+	damage(dir, blobID(t, dir, "main", "a.txt"))
 	before := snapshot(t, dir)
 	_, err := Switch(dir, "dev")
 	if !errors.Is(err, ErrLastCopy) || !strings.Contains(err.Error(), `run joat add on "a.txt"`) || strings.Contains(err.Error(), "delete") {

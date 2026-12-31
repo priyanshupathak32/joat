@@ -3,6 +3,7 @@
 // A repository is a directory named DirName inside the project directory:
 //
 //	<project>/.joat/objects/   content-addressed objects (see package store)
+//	<project>/.joat/packs/     files with many objects each, once there are any (package pack)
 //	<project>/.joat/refs/      branch pointers: refs/heads/<name> holds a commit ID (package refs)
 //	<project>/.joat/HEAD       which branch is current: "ref: refs/heads/main"
 package repo

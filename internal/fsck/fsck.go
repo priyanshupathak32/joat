@@ -40,8 +40,9 @@ func (r Report) Found() int { return len(r.Problems) + r.Hidden }
 
 // maxEntryProblems bounds how many problems about the entries of trees are kept as text. One
 // small compressed tree can hold hundreds of thousands of entries that all point at nothing.
-// Every other problem costs a file or a line on disk, so those need no bound. It is a variable
-// so that a test can lower it.
+// Every other problem costs a file or a line on disk, so those need no bound; that is not true
+// for objects in a pack, which get a bound of their own in M002-P6. It is a variable so that a
+// test can lower it.
 var maxEntryProblems = 1000
 
 // Check inspects the repository at repoDir (the .joat folder). It returns an error only

@@ -164,7 +164,7 @@ func TestAnUnreadablePack(t *testing.T) {
 	if got, err := store.ReadBlob(dir, packed); err != nil || string(got) != "packed" {
 		t.Errorf("an object in the good pack: %q, %v", got, err)
 	}
-	if _, err := store.ReadBlob(dir, absent); !errors.Is(err, store.ErrCorrupt) || errors.Is(err, store.ErrNotFound) || !strings.Contains(err.Error(), "packs/pack-0000") {
+	if _, err := store.ReadBlob(dir, absent); !errors.Is(err, store.ErrCorrupt) || errors.Is(err, store.ErrNotFound) || !strings.Contains(err.Error(), "packs/pack-0000") || !strings.Contains(err.Error(), absent) {
 		t.Errorf("an object in neither: %v", err)
 	}
 	if ok, err := store.Exists(dir, absent); ok || err == nil {
@@ -176,6 +176,34 @@ func TestAnUnreadablePack(t *testing.T) {
 	l, err := store.List(dir)
 	if err != nil || len(l.IDs) != 2 || len(l.Packs) != 1 || !strings.Contains(l.Packs[0].Error(), "pack-0000") {
 		t.Errorf("List = %+v, %v", l, err)
+	}
+}
+
+// A reader that wants only small files gets "too large" for a big one, whatever else is damaged:
+// "joat diff" and "joat merge" have a way to go on after that answer, and none after "corrupt".
+func TestTooLargeForTheReaderIsAnAnswer(t *testing.T) {
+	for _, damage := range []string{"an unreadable pack", "a damaged loose copy", "none, loose"} {
+		dir := t.TempDir()
+		id := write(t, dir, store.KindBlob, "longer than ten bytes")
+		switch damage {
+		case "an unreadable pack":
+			packtest.All(t, dir)
+			bad := filepath.Join(dir, store.PacksDir, store.PackName(strings.Repeat("0", 64)))
+			if err := os.WriteFile(bad, []byte("junk"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		case "a damaged loose copy":
+			packtest.All(t, dir)
+			if err := os.WriteFile(loose(dir, id), []byte("junk"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := store.ReadBlobUpTo(dir, id, 10); !errors.Is(err, store.ErrTooLarge) || errors.Is(err, store.ErrCorrupt) {
+			t.Errorf("%s: %v", damage, err)
+		}
+		if _, err := store.ReadBlobUpTo(dir, id, 100); err != nil {
+			t.Errorf("%s, within the limit: %v", damage, err)
+		}
 	}
 }
 
@@ -213,6 +241,13 @@ func TestPacksThatChangeDuringALookup(t *testing.T) {
 		"Exists": func(dir, id string) error {
 			ok, err := store.Exists(dir, id)
 			if err == nil && !ok {
+				err = store.ErrNotFound
+			}
+			return err
+		},
+		"List": func(dir, id string) error {
+			l, err := store.List(dir)
+			if err == nil && (!slices.Contains(l.IDs, id) || len(l.Packs) > 0) {
 				err = store.ErrNotFound
 			}
 			return err

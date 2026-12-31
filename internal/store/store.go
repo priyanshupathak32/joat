@@ -238,13 +238,12 @@ func WriteObject(repo, kind string, body []byte) (string, error) {
 	id := hashBytes(raw)
 	path := objectPath(repo, id)
 
-	if _, err := os.Stat(path); err == nil {
+	_, err := os.Stat(path)
+	if err == nil || packedGood(repo, id) {
 		return id, nil // same content, same ID: already stored
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return "", err
 	}
-	if packedGood(repo, id) {
-		return id, nil
+	if !errors.Is(err, os.ErrNotExist) {
+		return "", err
 	}
 
 	var buf bytes.Buffer
@@ -370,8 +369,8 @@ func readLoose(repo, id string, limit func(kind string) int64) (kind string, bod
 	if err != nil {
 		return "", nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
 	}
-	if err := checkSize(kind, size, limit(kind)); err != nil {
-		return "", nil, fmt.Errorf("%s: %w", id, err)
+	if err := checkSizes(id, kind, size, limit); err != nil {
+		return "", nil, err
 	}
 	// One byte more than declared, to notice a longer body, and because zlib verifies its
 	// checksum only when the end is read. ReadAll grows its buffer as data arrives, so a small

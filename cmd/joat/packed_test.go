@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/priyanshupathak32/joat/internal/checkout"
 	"github.com/priyanshupathak32/joat/internal/crashtest"
 	"github.com/priyanshupathak32/joat/internal/packtest"
 	"github.com/priyanshupathak32/joat/internal/refs"
@@ -131,5 +132,71 @@ func TestCommandsWithPackedObjects(t *testing.T) {
 	}
 	if got := runOK(t, "fsck"); !strings.Contains(got, "no problems found") {
 		t.Errorf("fsck after the merge: %s", got)
+	}
+}
+
+// The commands that need more than one step, with everything packed again before each step.
+func TestMergeAndAbortWithPackedObjects(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	step := func(args ...string) string {
+		t.Helper()
+		packtest.All(t, repo.DirName)
+		return runOK(t, args...)
+	}
+	runOK(t, "init")
+	putFile(t, "a.txt", "one\ntwo\nthree\n")
+	runOK(t, "add", ".")
+	runOK(t, "commit", "-m", "base")
+	step("checkout", "-b", "dev")
+	putFile(t, "a.txt", "one\nDEV\nthree\n")
+	step("add", ".")
+	step("commit", "-m", "dev")
+	step("checkout", "main")
+	step("branch", "spare")
+	putFile(t, "a.txt", "one\nMAIN\nthree\n")
+	step("add", ".")
+	step("commit", "-m", "main")
+	dir, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := crashtest.State(t, dir)
+
+	conflict := func() {
+		t.Helper()
+		packtest.All(t, repo.DirName)
+		if err := run([]string{"merge", "dev"}, &bytes.Buffer{}); err == nil {
+			t.Fatal("no conflict")
+		}
+		if b, _ := os.ReadFile("a.txt"); !strings.Contains(string(b), "MAIN\n") || !strings.Contains(string(b), "DEV\n") || !strings.Contains(string(b), "<<<<<<<") {
+			t.Fatalf("a.txt = %q", b)
+		}
+	}
+	conflict()
+	step("merge", "--abort")
+	if got := crashtest.State(t, dir); got != before {
+		t.Errorf("after merge --abort: got\n%s\nwant\n%s", got, before)
+	}
+	conflict()
+	packtest.All(t, repo.DirName)
+	if err := run([]string{"commit", "-m", "too early"}, &bytes.Buffer{}); err == nil {
+		t.Error("a file with conflict markers was committed")
+	}
+	putFile(t, "a.txt", "one\nBOTH\nthree\n")
+	step("add", "a.txt")
+	step("commit")
+	before = crashtest.State(t, dir)
+
+	crashed, err := crashtest.At(&checkout.BeforeChange, 3, func() error { return run([]string{"checkout", "dev"}, &bytes.Buffer{}) })
+	if !crashed {
+		t.Fatalf("the checkout was not interrupted: %v", err)
+	}
+	step("checkout", "--abort")
+	if got := crashtest.State(t, dir); got != before {
+		t.Errorf("after checkout --abort: got\n%s\nwant\n%s", got, before)
+	}
+	if got := step("fsck"); !strings.Contains(got, "no problems found") {
+		t.Errorf("fsck: %s", got)
 	}
 }

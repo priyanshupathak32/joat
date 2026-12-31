@@ -2,6 +2,8 @@
 package packtest
 
 import (
+	"encoding/binary"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,4 +74,22 @@ func Some(t testing.TB, repoDir string, ids []string, damaged ...string) string 
 		}
 	}
 	return path
+}
+
+// FalseSize makes a pack whose only object, id, says that it has a terabyte, and deletes the
+// loose file.
+func FalseSize(t testing.TB, repoDir, id string) {
+	t.Helper()
+	path := Some(t, repoDir, []string{id}, id)
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The entry starts after the 12 bytes of the header: the type, then the size.
+	_, n := binary.Uvarint(b[13:])
+	huge := binary.AppendUvarint(nil, 1<<40)
+	b = slices.Concat(b[:13], huge, b[13+n:])
+	if err := errors.Join(os.Remove(path), os.WriteFile(path, b, 0o644)); err != nil {
+		t.Fatal(err)
+	}
 }

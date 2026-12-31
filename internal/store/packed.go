@@ -31,14 +31,19 @@ func PackName(checksum string) string { return "pack-" + checksum + ".pack" }
 // Packs returns the names of the pack files, sorted. Only regular files count: a broken link
 // would be listed for ever and never be there. No folder means no packs.
 func Packs(repo string) ([]string, error) {
+	names, _, err := listPacks(repo)
+	return names, err
+}
+
+// listPacks is Packs, and says whether the folder exists.
+func listPacks(repo string) (names []string, exists bool, err error) {
 	entries, err := os.ReadDir(filepath.Join(repo, PacksDir))
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
+		return nil, false, nil
 	}
 	if err != nil {
-		return nil, err
+		return nil, true, err
 	}
-	var names []string
 	for _, e := range entries { // sorted by ReadDir
 		sum, ok := strings.CutPrefix(e.Name(), "pack-")
 		sum, ok2 := strings.CutSuffix(sum, ".pack")
@@ -46,12 +51,18 @@ func Packs(repo string) ([]string, error) {
 			names = append(names, e.Name())
 		}
 	}
-	return names, nil
+	return names, true, nil
 }
 
 // withPack opens the pack called name for the time of f. An error says which pack it is about.
 func withPack(repo, name string, f func(*pack.Pack) error) error {
 	file, err := os.Open(filepath.Join(repo, PacksDir, name))
+	// Windows says "access denied" for a file that is about to be deleted, as long as another
+	// program has it open. Soon it is gone.
+	for try := 1; errors.Is(err, os.ErrPermission) && try < 4; try++ {
+		time.Sleep(10 * time.Millisecond)
+		file, err = os.Open(filepath.Join(repo, PacksDir, name))
+	}
 	if err != nil {
 		return err // it has the path already
 	}
@@ -75,8 +86,26 @@ func withPack(repo, name string, f func(*pack.Pack) error) error {
 // errAbsent says that one place does not have the object. It does not leave this package.
 var errAbsent = errors.New("not here")
 
+// overLimit marks an object that is larger than its reader wants, but not than its kind may
+// be. That is an answer, not damage, so no other copy is tried.
+type overLimit struct{ error }
+
+func (e overLimit) Unwrap() error { return e.error }
+
+// checkSizes compares the declared size of an object with the limit of its kind and with the
+// limit of the reader.
+func checkSizes(id, kind string, size int64, limit func(kind string) int64) error {
+	if err := checkSize(kind, size, maxSize(kind)); err != nil {
+		return fmt.Errorf("%s: %w", id, err)
+	}
+	if err := checkSize(kind, size, limit(kind)); err != nil {
+		return overLimit{fmt.Errorf("%s: %w", id, err)}
+	}
+	return nil
+}
+
 // readPacked reads an object from one pack and verifies it like a loose one. limit gives the
-// largest size for a kind.
+// largest size for a kind that the caller wants.
 func readPacked(p *pack.Pack, id string, limit func(kind string) int64) (kind string, body []byte, err error) {
 	e, found, err := p.Find(id)
 	if err != nil {
@@ -85,8 +114,8 @@ func readPacked(p *pack.Pack, id string, limit func(kind string) int64) (kind st
 	if !found {
 		return "", nil, errAbsent
 	}
-	if err := checkSize(e.Kind, e.Size, limit(e.Kind)); err != nil {
-		return "", nil, fmt.Errorf("%s: %w", id, err)
+	if err := checkSizes(id, e.Kind, e.Size, limit); err != nil {
+		return "", nil, err
 	}
 	if body, err = p.Read(e); err != nil {
 		return "", nil, fmt.Errorf("%s: %w", id, err)
@@ -146,13 +175,14 @@ func fromCopies(repo, id string, loose func() error, packed func(*pack.Pack) err
 			}
 		}
 		err := loose()
-		if err == nil {
-			return nil
+		var over overLimit
+		if err == nil || errors.As(err, &over) {
+			return err
 		}
 		if !errors.Is(err, errAbsent) {
 			note(looseError{err})
 		}
-		names, err := Packs(repo)
+		names, exists, err := listPacks(repo)
 		if err != nil {
 			note(err)
 		}
@@ -163,13 +193,16 @@ func fromCopies(repo, id string, loose func() error, packed func(*pack.Pack) err
 			if err == nil {
 				return nil
 			}
+			if errors.As(err, &over) {
+				return over.error
+			}
 			if errors.Is(err, os.ErrNotExist) {
 				changed = true
 				continue
 			}
 			note(err)
 		}
-		if len(names) > 0 || first != nil { // without any pack there was nothing to miss
+		if exists { // without the folder there never was a pack to miss
 			beforeSecondListing()
 			again, err := Packs(repo)
 			if err != nil {
@@ -183,6 +216,9 @@ func fromCopies(repo, id string, loose func() error, packed func(*pack.Pack) err
 		if first == nil {
 			return fmt.Errorf("%w: %s", ErrNotFound, id)
 		}
+		if !strings.Contains(first.Error(), id) { // about a whole pack
+			return fmt.Errorf("%s: not found elsewhere, and a pack cannot be searched: %w", id, first)
+		}
 		return first
 	}
 	return fmt.Errorf("%w (looking for %s)", ErrPacksChanging, id)
@@ -195,6 +231,7 @@ func packedIDs(repo string) (ids []string, problems []error, err error) {
 		if err != nil {
 			return nil, nil, err
 		}
+		afterListing()
 		ids, problems = nil, nil
 		gone := false
 		for _, name := range names {

@@ -382,7 +382,7 @@ func lastCopyError(lost []lostCopy) error {
 	for _, l := range lost {
 		paths = append(paths, l.path)
 		switch {
-		case errors.Is(l.err, store.ErrNotFound), errors.Is(l.err, store.ErrCorrupt) && !store.LooseDamaged(l.err):
+		case !store.LooseDamaged(l.err) && !errors.Is(l.err, store.ErrPacksChanging): // or damaged in a pack
 			missing = append(missing, l.path)
 		case errors.Is(l.err, store.ErrCorrupt):
 			damaged = append(damaged, l.path)
