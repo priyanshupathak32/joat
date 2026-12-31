@@ -1651,6 +1651,40 @@ func TestFsckCommand(t *testing.T) {
 	}
 }
 
+// A repository copied to Windows can have a last commit with a name that cannot exist there.
+// Such a file is simply missing, and can be removed and committed, on every system.
+func TestACommittedNameThatCannotExistCanBeRemoved(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	ix, err := index.Read(repo.DirName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "what?.txt" // at the top, so that the name itself is looked up
+	if err := errors.Join(ix.Set(index.Entry{Path: name, Mode: index.ModeFile, ID: helloID}), ix.Write(repo.DirName)); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "commit", "-m", "from Linux")
+	if got := runOK(t, "status"); !strings.Contains(got, name) {
+		t.Errorf("status does not name the missing file:\n%s", got)
+	}
+	if got := runOK(t, "diff"); !strings.Contains(got, "+++ /dev/null\n") {
+		t.Errorf("diff does not show the file as deleted:\n%s", got)
+	}
+	runOK(t, "rm", name)
+	runOK(t, "commit", "-m", "removed")
+	if got := runOK(t, "ls-files"); strings.Contains(got, "what") {
+		t.Errorf("still staged:\n%s", got)
+	}
+	runOK(t, "checkout", "-b", "next") // needs a readable, consistent state
+	var out bytes.Buffer
+	if err := run([]string{"branch", "what?"}, &out); err == nil || !strings.Contains(err.Error(), "Windows does not allow") {
+		t.Errorf("branch what?: %v, want a refusal", err)
+	}
+}
+
 // Problems that are only counted still make the command fail, and are in the total.
 func TestFsckCountsProblemsItDoesNotShow(t *testing.T) {
 	inTempDir(t)

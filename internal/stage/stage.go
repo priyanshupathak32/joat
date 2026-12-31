@@ -155,6 +155,9 @@ func checkCase(prior []string, seen map[string]candidate) error {
 // ErrReserved is returned for a new path with a part that Windows takes for a device (ADR 0031).
 var ErrReserved = errors.New("name is reserved for a device on Windows")
 
+// ErrForbidden is returned for a new path with a character that Windows does not allow (ADR 0034).
+var ErrForbidden = errors.New("name has a character that Windows does not allow")
+
 // checkReserved refuses a new path that Windows could not store. Like checkCase it lets a
 // path pass that is already staged.
 func checkReserved(ix *index.Index, paths []string) error {
@@ -164,6 +167,9 @@ func checkReserved(ix *index.Index, paths []string) error {
 		}
 		if part := index.ReservedOnWindows(rel); part != "" {
 			return fmt.Errorf("%w: %s in %s; rename it", ErrReserved, q(part), q(rel))
+		}
+		if part := index.ForbiddenOnWindows(rel); part != "" {
+			return fmt.Errorf("%w: %s in %s; rename it", ErrForbidden, q(part), q(rel))
 		}
 	}
 	return nil

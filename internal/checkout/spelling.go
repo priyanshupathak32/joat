@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -18,7 +19,7 @@ import (
 )
 
 // This file deals with names that a file system takes for the same one (ADR 0030) or cannot
-// store (ADR 0031).
+// store (ADR 0031, ADR 0034).
 
 // ErrCaseClash is returned when a commit holds names that differ only in letter case and the
 // file system cannot store both.
@@ -41,19 +42,38 @@ func checkCase(to map[string]string, label string) error {
 // version takes for a device.
 var ErrReserved = errors.New("this Windows version takes a file name for a device")
 
-// CanStore reports whether slash path p is free of names that this system takes for a
-// device. IsLocal asks Windows about names with an extension, such as aux.c, which only older
-// versions take for one; it always refuses the bare names. On other systems it accepts every
-// valid path. It does not look for characters that Windows forbids, such as "?" (ADR 0031).
-// It is a variable so that tests can replace it.
-var CanStore = func(p string) bool { return filepath.IsLocal(filepath.FromSlash(p)) }
+// ErrForbidden is returned when a file would have to be written under a name with a character
+// that Windows does not allow.
+var ErrForbidden = errors.New("Windows does not allow a character in a file name")
 
-// checkReserved refuses to write a path that Windows takes for a device (ADR 0031). A file
-// that stays as it is needs no check: the working folder is clean, so it is stored properly.
+// CannotExist reports whether no file can have slash path p on this system: on Windows, a name
+// with a forbidden character. Such a file is simply absent, but Windows answers a question
+// about it with "invalid name", which Go does not count as fs.ErrNotExist, so callers ask here
+// first. It is a variable so that tests can replace it.
+var CannotExist = func(p string) bool {
+	return runtime.GOOS == "windows" && index.ForbiddenOnWindows(p) != ""
+}
+
+// CanStore reports whether this system can store slash path p. On Windows that means no
+// forbidden character (ADR 0034), and no name that it takes for a device (ADR 0031). IsLocal asks Windows about names with an extension, such as aux.c, which only older
+// versions take for one; it always refuses the bare names. On other systems every valid path
+// passes. It is a variable so that tests can replace it.
+var CanStore = func(p string) bool {
+	if CannotExist(p) {
+		return false // without this, Windows would refuse too, but with some files already changed
+	}
+	return filepath.IsLocal(filepath.FromSlash(p))
+}
+
+// checkReserved refuses to write a path that this system cannot store. A file that stays as it is needs no check: the working folder is clean, so it is stored properly.
 func checkReserved(write []string, label string) error {
 	for _, p := range write {
 		if !CanStore(p) {
-			return fmt.Errorf("%w: %s has %s; rename it on another system (Linux, macOS)", ErrReserved, label, textsafe.Quote(p))
+			cause := ErrReserved
+			if index.ForbiddenOnWindows(p) != "" {
+				cause = ErrForbidden
+			}
+			return fmt.Errorf("%w: %s has %s; rename it on another system (Linux, macOS)", cause, label, textsafe.Quote(p))
 		}
 	}
 	return nil
@@ -106,6 +126,9 @@ func (c folders) names(dir string) ([]string, error) {
 // is name itself unless the file system takes two names for one (case, Unicode form, a
 // Windows short name). found is false if there is no such entry.
 func (c folders) spelling(dir, name string) (stored string, found bool, err error) {
+	if CannotExist(name) {
+		return "", false, nil
+	}
 	fi, err := os.Lstat(filepath.Join(dir, name))
 	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) {
 		return "", false, nil

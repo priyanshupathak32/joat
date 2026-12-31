@@ -1015,3 +1015,48 @@ func TestSwitchAwayFromAnOldDeviceNameAndBack(t *testing.T) {
 		t.Errorf("aux.c = %q", got)
 	}
 }
+
+// The advice depends on why the name cannot be stored.
+func TestTheRefusalOfAForbiddenCharacterSaysSo(t *testing.T) {
+	cannotStore(t, "new/what?.txt")
+	err := checkReserved([]string{"a.txt", "new/what?.txt"}, "branch b")
+	if !errors.Is(err, ErrForbidden) || errors.Is(err, ErrReserved) || !strings.Contains(err.Error(), `"new/what?.txt"`) {
+		t.Errorf("%v, want ErrForbidden naming the file", err)
+	}
+}
+
+// A merge stopped on Linux and copied to Windows must not be impossible to abort. On Windows
+// this runs with the real rule; elsewhere the same rule is put in its place.
+func TestRestoreOfNamesThatCannotExist(t *testing.T) {
+	was := CannotExist
+	CannotExist = func(p string) bool { return index.ForbiddenOnWindows(p) != "" }
+	t.Cleanup(func() { CannotExist = was })
+	dir := project(t)
+	put(t, dir, "a.txt", "a")
+	put(t, dir, "new/keep.txt", "keep") // new exists, so the names below it are really looked up
+	save(t, dir, "base", "a.txt", "new/keep.txt")
+	id, err := store.WriteBlob(rd(dir), []byte("a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "a.txt", "half merged")
+	want := map[string]string{"a.txt": id, "what?.txt": id, "new/what?.txt": id, "gone?/x": id}
+	paths := []string{"a.txt", "gone?/x", "new/what?.txt", "old?.txt", "what?.txt"}
+	asked := false
+	written, _, _, err := Restore(dir, paths, want, func() error { asked = true; return nil })
+	if err != nil || !asked || written != 1 || read(t, dir, "a.txt") != "a" {
+		t.Fatalf("written %d, %v; want only a.txt", written, err)
+	}
+	ix, err := index.Read(rd(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for p := range want {
+		if e, ok := ix.Get(p); !ok || e.ID != id {
+			t.Errorf("%s is not restored in the index", p)
+		}
+	}
+	if _, _, _, err := Restore(dir, paths, want, nil); err != nil { // and again
+		t.Error(err)
+	}
+}

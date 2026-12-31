@@ -23,3 +23,4 @@
   - Paths differing only in case are still not detected (ADR 0017, 0024). *Closed 2026-12-30 by [ADR 0030](0030-names-that-differ-only-in-case.md), also for `--abort`.*
 - **Revisit if:** `rm` arrives (deletion as a resolution), more commands change the working folder, or an operation lock is added (M001-H1).
 - **Update (2026-12-28):** joat commands that write now exclude each other ([ADR 0029](0029-operation-lock.md)); two writing commands can no longer overlap. A reading command such as `status` can still see a half-written merge.
+- **Update (2026-12-31):** on Windows, a touched path that cannot exist there is put back in the index only ([ADR 0034](0034-characters-windows-forbids.md)).

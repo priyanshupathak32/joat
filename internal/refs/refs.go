@@ -259,6 +259,9 @@ func Create(repoDir, name string) (string, error) {
 	if index.ReservedOnWindows(name) != "" {
 		return "", fmt.Errorf("invalid branch name %q: it is reserved for a device on Windows", name)
 	}
+	if index.ForbiddenOnWindows(name) != "" {
+		return "", fmt.Errorf("invalid branch name %q: it has a character that Windows does not allow", name)
+	}
 	cur, err := Head(repoDir)
 	if err != nil {
 		return "", err

@@ -254,9 +254,19 @@ func TestMergeABranchThatDiffersFromTheCurrentOneOnlyInCase(t *testing.T) {
 	}
 }
 
-// AC3 of M001-H1e with the real rule of the system the test runs on: NUL is a device on every
-// Windows version and an ordinary name elsewhere (ADR 0031).
+// AC3 of M001-H1e and H1g with the real rule of the system the test runs on: NUL is a device on
+// every Windows version, "?" is not allowed there, and both are ordinary elsewhere (ADR 0031, 0034).
 func TestFastForwardToADeviceName(t *testing.T) {
+	fastForwardTo(t, "NUL", checkout.ErrReserved)
+}
+
+// The folder new does not exist yet: Windows would find out only after a.txt was replaced.
+func TestFastForwardToAForbiddenCharacter(t *testing.T) {
+	fastForwardTo(t, "new/what?.txt", checkout.ErrForbidden)
+}
+
+func fastForwardTo(t *testing.T, name string, onWindows error) {
+	t.Helper()
 	dir := project(t)
 	put(t, dir, "a.txt", "a")
 	save(t, dir, "base", "a.txt")
@@ -273,8 +283,10 @@ func TestFastForwardToADeviceName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := ix.Set(index.Entry{Path: "NUL", Mode: index.ModeFile, ID: id}); err != nil {
-		t.Fatal(err)
+	for _, p := range []string{"a.txt", name} { // a.txt changes too, and is written first
+		if err := ix.Set(index.Entry{Path: p, Mode: index.ModeFile, ID: id}); err != nil {
+			t.Fatal(err)
+		}
 	}
 	_, cerr := refs.Create(rd(dir), "old")
 	if err := errors.Join(cerr, refs.SetHead(rd(dir), "old"), ix.Write(rd(dir))); err != nil {
@@ -286,10 +298,10 @@ func TestFastForwardToADeviceName(t *testing.T) {
 	}
 	_, err = Merge(dir, "old", opts(""))
 	if runtime.GOOS == "windows" {
-		if !errors.Is(err, checkout.ErrReserved) || tip(t, dir, "main") != base {
-			t.Errorf("%v, want ErrReserved and main unchanged", err)
+		if !errors.Is(err, onWindows) || tip(t, dir, "main") != base || read(t, dir, "a.txt") != "a" {
+			t.Errorf("%v, want %v and nothing changed", err, onWindows)
 		}
-	} else if err != nil || read(t, dir, "NUL") != "code" {
+	} else if err != nil || read(t, dir, name) != "code" {
 		t.Errorf("%v", err)
 	}
 	clean(t, dir)
