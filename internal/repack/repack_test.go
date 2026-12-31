@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"math/rand"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -303,6 +304,39 @@ func TestOrder(t *testing.T) {
 	slices.Sort(got)
 	if !slices.Equal(got, all) {
 		t.Errorf("not the same IDs: %v", got)
+	}
+}
+
+// Several files change in every version, so by ID the versions of one file are far apart. Only
+// the order by name brings them together.
+func TestManyFilesInManyVersions(t *testing.T) {
+	size := func(versions int) int64 {
+		dir := t.TempDir()
+		for v := range versions {
+			var entries []tree.Entry
+			for file := range 30 {
+				noise := make([]byte, 2000)
+				rand.New(rand.NewSource(int64(file))).Read(noise)
+				noise[v] ^= 0xff
+				id, err := store.WriteObject(dir, store.KindBlob, noise)
+				if err != nil {
+					t.Fatal(err)
+				}
+				entries = append(entries, tree.Entry{Mode: tree.ModeFile, ID: id, Name: fmt.Sprintf("f%02d", file)})
+			}
+			if _, err := tree.Write(dir, entries); err != nil {
+				t.Fatal(err)
+			}
+		}
+		fi, err := os.Stat(runPack(t, dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fi.Size()
+	}
+	// The trees are full of new IDs, some 2 KB in each version, and cannot get much smaller.
+	if one, ten := size(1), size(10); ten > 2*one {
+		t.Errorf("10 versions take %d bytes, one takes %d", ten, one)
 	}
 }
 

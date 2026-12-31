@@ -3,6 +3,7 @@ package repack
 import (
 	"cmp"
 	"slices"
+	"strings"
 
 	"github.com/priyanshupathak32/joat/internal/store"
 	"github.com/priyanshupathak32/joat/internal/tree"
@@ -36,7 +37,9 @@ func order(repoDir string, ids []string) []string {
 		}
 		for _, e := range entries {
 			if _, known := names[e.ID]; !known {
-				names[e.ID] = e.Name
+				// Copies: both are parts of one string that holds the whole tree, which would stay
+				// in memory with them.
+				names[strings.Clone(e.ID)] = strings.Clone(e.Name)
 			}
 		}
 	}
