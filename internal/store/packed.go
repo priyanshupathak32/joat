@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,7 +60,7 @@ func withPack(repo, name string, f func(*pack.Pack) error) error {
 	file, err := os.Open(filepath.Join(repo, PacksDir, name))
 	// Windows says "access denied" for a file that is about to be deleted, as long as another
 	// program has it open. Soon it is gone.
-	for try := 1; errors.Is(err, os.ErrPermission) && try < 4; try++ {
+	for try := 1; runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission) && try < 4; try++ {
 		time.Sleep(10 * time.Millisecond)
 		file, err = os.Open(filepath.Join(repo, PacksDir, name))
 	}
@@ -87,7 +88,8 @@ func withPack(repo, name string, f func(*pack.Pack) error) error {
 var errAbsent = errors.New("not here")
 
 // overLimit marks an object that is larger than its reader wants, but not than its kind may
-// be. That is an answer, not damage, so no other copy is tried.
+// be. If no copy can be read, that answer comes before any damage of another copy. It is not
+// final at once, because the size may itself be damaged.
 type overLimit struct{ error }
 
 func (e overLimit) Unwrap() error { return e.error }
@@ -168,16 +170,18 @@ func fromCopies(repo, id string, loose func() error, packed func(*pack.Pack) err
 		if try > 0 {
 			time.Sleep(10 * time.Millisecond)
 		}
-		var first error
+		var first, tooLarge error
 		note := func(err error) {
-			if first == nil && !errors.Is(err, errAbsent) {
+			var over overLimit
+			if errors.As(err, &over) {
+				tooLarge = over.error
+			} else if first == nil && !errors.Is(err, errAbsent) {
 				first = err
 			}
 		}
 		err := loose()
-		var over overLimit
-		if err == nil || errors.As(err, &over) {
-			return err
+		if err == nil {
+			return nil
 		}
 		if !errors.Is(err, errAbsent) {
 			note(looseError{err})
@@ -192,9 +196,6 @@ func fromCopies(repo, id string, loose func() error, packed func(*pack.Pack) err
 			err := withPack(repo, name, packed)
 			if err == nil {
 				return nil
-			}
-			if errors.As(err, &over) {
-				return over.error
 			}
 			if errors.Is(err, os.ErrNotExist) {
 				changed = true
@@ -213,10 +214,13 @@ func fromCopies(repo, id string, loose func() error, packed func(*pack.Pack) err
 		if changed {
 			continue
 		}
+		if tooLarge != nil {
+			return tooLarge
+		}
 		if first == nil {
 			return fmt.Errorf("%w: %s", ErrNotFound, id)
 		}
-		if !strings.Contains(first.Error(), id) { // about a whole pack
+		if !LooseDamaged(first) && !strings.Contains(first.Error(), id) { // about a whole pack
 			return fmt.Errorf("%s: not found elsewhere, and a pack cannot be searched: %w", id, first)
 		}
 		return first

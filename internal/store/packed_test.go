@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"bytes"
+	"compress/zlib"
 	"errors"
 	"os"
 	"path/filepath"
@@ -204,6 +205,38 @@ func TestTooLargeForTheReaderIsAnAnswer(t *testing.T) {
 		if _, err := store.ReadBlobUpTo(dir, id, 100); err != nil {
 			t.Errorf("%s, within the limit: %v", damage, err)
 		}
+	}
+}
+
+// A size is only a claim until the object was read: a small file whose loose copy says that it
+// is large is still found in a pack.
+func TestAFalseSizeDoesNotHideAGoodCopy(t *testing.T) {
+	dir := t.TempDir()
+	id := write(t, dir, store.KindBlob, "small")
+	packtest.All(t, dir)
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	zw.Write([]byte("blob 5000\x00small"))
+	zw.Close()
+	if err := os.WriteFile(loose(dir, id), buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := store.ReadBlobUpTo(dir, id, 10); err != nil || string(b) != "small" {
+		t.Errorf("%q, %v", b, err)
+	}
+}
+
+// Without packs, a loose file that cannot be opened is not blamed on a pack.
+func TestAnUnreadableLooseFile(t *testing.T) {
+	dir := t.TempDir()
+	id := write(t, dir, store.KindBlob, "x")
+	os.Remove(loose(dir, id))
+	if err := os.Mkdir(loose(dir, id), 0o755); err != nil { // a folder: it opens, or does not, but is no object
+		t.Fatal(err)
+	}
+	_, err := store.ReadBlob(dir, id)
+	if err == nil || strings.Contains(err.Error(), "a pack cannot") || !store.LooseDamaged(err) {
+		t.Errorf("err = %v", err)
 	}
 }
 
