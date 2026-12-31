@@ -410,18 +410,22 @@ var ErrNoMerge = errors.New("there is no merge to abort")
 
 // Abort undoes a merge that stopped on conflicts: every path the merge changed goes back to
 // the current commit's version, in the working folder and the index, and the record is
-// removed. Edits made to those paths since the merge are discarded; other files and other
+// removed. Edits made to those paths since the merge are discarded, but a copy of them stays in
+// the repository; other files and other
 // staged changes are kept. It refuses, before changing anything, if something is in the way.
 //
 // It also undoes a merge without conflicts that was interrupted (ADR 0036). There, edits are
 // not expected, so it refuses instead of discarding them (checkout.Abort).
-func Abort(project string) (Result, error) {
-	return abort(project, func() error { return nil })
+//
+// stored is called before the first change, for each file about to be discarded whose content was
+// not in the repository until then (ADR 0039).
+func Abort(project string, stored func(checkout.Copy)) (Result, error) {
+	return abort(project, stored, func() error { return nil })
 }
 
 // abort is Abort with a hook that runs after the files are restored and before the record is
 // deleted, so that a test can stop there the way a crash would.
-func abort(project string, beforeRemove func() error) (Result, error) {
+func abort(project string, stored func(checkout.Copy), beforeRemove func() error) (Result, error) {
 	var res Result
 	repoDir, err := repo.Check(project)
 	if err != nil {
@@ -459,7 +463,7 @@ func abort(project string, beforeRemove func() error) (Result, error) {
 	if err != nil {
 		return res, fmt.Errorf("branch %s: %w", tip.Branch, err)
 	}
-	res.Written, res.Removed, res.Unstaged, err = checkout.Restore(project, st.Touched, head, func() error {
+	done, err := checkout.Restore(project, st.Touched, head, stored, func() error {
 		// From here until the record is gone, the files are a mix that must never be
 		// committed: restored files would otherwise look like resolved ones.
 		st.Ready = false
@@ -468,6 +472,7 @@ func abort(project string, beforeRemove func() error) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	res.Written, res.Removed, res.Unstaged = done.Written, done.Removed, done.Dropped
 	if err := beforeRemove(); err != nil {
 		return res, err
 	}

@@ -117,8 +117,12 @@ func Read(repoDir string) (*State, error) {
 	if len(s.Conflicts) == 0 {
 		return nil, bad("no conflicted file")
 	}
+	touched := make(map[string]bool, len(s.Touched))
+	for _, p := range s.Touched {
+		touched[p] = true
+	}
 	for p := range s.Conflicts {
-		if !slices.Contains(s.Touched, p) {
+		if !touched[p] {
 			return nil, bad("a conflicted file is not among the touched ones")
 		}
 	}
