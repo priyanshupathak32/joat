@@ -118,7 +118,7 @@ func Restore(project string, paths []string, want map[string]string, before func
 		pruneEmptyParents(root, path)
 	}
 	for _, p := range write {
-		if err := writeFile(repoDir, root, p, want[p], true); err != nil {
+		if err := writeFile(repoDir, root, p, want[p], true, ""); err != nil {
 			return 0, 0, nil, err
 		}
 		written++
