@@ -17,7 +17,8 @@ import (
 	"github.com/priyanshupathak32/joat/internal/textsafe"
 )
 
-// This file deals with names that a file system takes for the same one (ADR 0030).
+// This file deals with names that a file system takes for the same one (ADR 0030) or cannot
+// store (ADR 0031).
 
 // ErrCaseClash is returned when a commit holds names that differ only in letter case and the
 // file system cannot store both.
@@ -31,6 +32,28 @@ func checkCase(to map[string]string, label string) error {
 		if part, clash := names.Add(p); clash != "" {
 			return fmt.Errorf("%w: %s has both %s and %s; remove or rename one of them on a system that can (Linux)",
 				ErrCaseClash, label, textsafe.Quote(clash), textsafe.Quote(part))
+		}
+	}
+	return nil
+}
+
+// ErrReserved is returned when a file would have to be written under a name that this Windows
+// version takes for a device.
+var ErrReserved = errors.New("this Windows version takes a file name for a device")
+
+// CanStore reports whether slash path p is free of names that this system takes for a
+// device. IsLocal asks Windows about names with an extension, such as aux.c, which only older
+// versions take for one; it always refuses the bare names. On other systems it accepts every
+// valid path. It does not look for characters that Windows forbids, such as "?" (ADR 0031).
+// It is a variable so that tests can replace it.
+var CanStore = func(p string) bool { return filepath.IsLocal(filepath.FromSlash(p)) }
+
+// checkReserved refuses to write a path that Windows takes for a device (ADR 0031). A file
+// that stays as it is needs no check: the working folder is clean, so it is stored properly.
+func checkReserved(write []string, label string) error {
+	for _, p := range write {
+		if !CanStore(p) {
+			return fmt.Errorf("%w: %s has %s; rename it on another system (Linux, macOS)", ErrReserved, label, textsafe.Quote(p))
 		}
 	}
 	return nil

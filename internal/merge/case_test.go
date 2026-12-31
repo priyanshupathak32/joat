@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -250,5 +251,74 @@ func TestMergeABranchThatDiffersFromTheCurrentOneOnlyInCase(t *testing.T) {
 	}
 	if got := tip(t, dir, "main"); got != want {
 		t.Errorf("main is at %s, want %s", got, want)
+	}
+}
+
+// AC3 of M001-H1e with the real rule of the system the test runs on: NUL is a device on every
+// Windows version and an ordinary name elsewhere (ADR 0031).
+func TestFastForwardToADeviceName(t *testing.T) {
+	dir := project(t)
+	put(t, dir, "a.txt", "a")
+	save(t, dir, "base", "a.txt")
+	base := tip(t, dir, "main")
+	old, err := index.Read(rd(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix, err := index.Read(rd(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := store.WriteBlob(rd(dir), []byte("code"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ix.Set(index.Entry{Path: "NUL", Mode: index.ModeFile, ID: id}); err != nil {
+		t.Fatal(err)
+	}
+	_, cerr := refs.Create(rd(dir), "old")
+	if err := errors.Join(cerr, refs.SetHead(rd(dir), "old"), ix.Write(rd(dir))); err != nil {
+		t.Fatal(err)
+	}
+	commitIndex(t, dir, "old")
+	if err := errors.Join(refs.SetHead(rd(dir), "main"), old.Write(rd(dir))); err != nil {
+		t.Fatal(err)
+	}
+	_, err = Merge(dir, "old", opts(""))
+	if runtime.GOOS == "windows" {
+		if !errors.Is(err, checkout.ErrReserved) || tip(t, dir, "main") != base {
+			t.Errorf("%v, want ErrReserved and main unchanged", err)
+		}
+	} else if err != nil || read(t, dir, "NUL") != "code" {
+		t.Errorf("%v", err)
+	}
+	clean(t, dir)
+}
+
+// The same refusal in every kind of merge, on every system: dev.c stands in for the device.
+func TestMergeOfANameThatCannotBeStored(t *testing.T) {
+	was := checkout.CanStore
+	defer func() { checkout.CanStore = was }()
+	for _, c := range []struct {
+		name               string
+		base, ours, theirs files
+		want               error // nil: the file is not written, so the merge works
+	}{
+		{"three-way, new", files{"a": "1"}, files{"b": "2"}, files{"dev.c": "x"}, checkout.ErrReserved},
+		{"three-way, edited", files{"a": "1", "dev.c": "x"}, files{"b": "2"}, files{"dev.c": "y"}, checkout.ErrReserved},
+		{"with a conflict", files{"f": lines}, files{"f": "ours"}, files{"f": "theirs", "dev.c": "x"}, checkout.ErrReserved},
+		{"unchanged", files{"a": "1", "dev.c": "x"}, files{"b": "2"}, files{"a": "3"}, nil},
+	} {
+		checkout.CanStore = was
+		dir := fork(t, c.base, c.ours, c.theirs)
+		before, main := snapshot(t, dir), tip(t, dir, "main")
+		checkout.CanStore = func(p string) bool { return p != "dev.c" }
+		_, err := Merge(dir, "feature", opts(""))
+		if !errors.Is(err, c.want) {
+			t.Errorf("%s: %v, want %v", c.name, err, c.want)
+		}
+		if c.want != nil && (snapshot(t, dir) != before || tip(t, dir, "main") != main || pending(t, dir) != nil) {
+			t.Errorf("%s: a refused merge changed something", c.name)
+		}
 	}
 }

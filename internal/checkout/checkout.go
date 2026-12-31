@@ -200,6 +200,9 @@ func MoveToAfter(project string, from, to map[string]string, label string, befor
 	}
 	slices.Sort(remove)
 	slices.Sort(write)
+	if err := checkReserved(write, label); err != nil {
+		return 0, 0, err
+	}
 
 	// Every blob to be written must be intact before anything changes.
 	for _, p := range write {

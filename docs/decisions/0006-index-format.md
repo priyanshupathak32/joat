@@ -18,3 +18,4 @@
 - **Consequences:** the index is human-readable and trivially testable; `status` is slower on big trees; supporting executable files and symlinks needs a later, backward-compatible change (version line makes that possible).
 - **Revisit if:** `status` is too slow on a real tree, paths with newlines are needed, or we add Git interoperability (ADR 0003).
 - **Update (2026-12-30):** the known gap about case-only duplicates is handled by [ADR 0030](0030-names-that-differ-only-in-case.md).
+- **Update (2026-12-30):** the known gap about Windows reserved names is handled by [ADR 0031](0031-windows-reserved-names.md).

@@ -256,6 +256,9 @@ func Create(repoDir, name string) (string, error) {
 	if strings.HasSuffix(strings.ToLower(name), ".lock") {
 		return "", fmt.Errorf("invalid branch name %q: it ends in .lock", name)
 	}
+	if index.ReservedOnWindows(name) != "" {
+		return "", fmt.Errorf("invalid branch name %q: it is reserved for a device on Windows", name)
+	}
 	cur, err := Head(repoDir)
 	if err != nil {
 		return "", err

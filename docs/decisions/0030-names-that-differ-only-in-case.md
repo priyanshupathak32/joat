@@ -24,5 +24,6 @@
   - Each file system has its own folding table, and it can differ from `EqualFold` in both directions. Where JoAT is stricter, a name is refused needlessly.
   - Where the file system is stricter, for example with accented letters in two Unicode forms (NFC and NFD) on macOS, the clash is found only at the second write. `checkout` then stops with an error in the middle: no file is lost, but the folder holds a mix of both commits. Go's standard library has no normaliser to find it earlier.
   - A file that becomes a folder whose name differs only in case, or a folder that becomes such a file, is still refused where case is ignored, with the misleading message that untracked files are in the way.
+  - If an untracked file kept a folder `DOCS` alive, a merge renamed it to `docs`, and the person renames it back, `merge --abort` takes the merged files in it for the person's and refuses. Renaming the folder to `docs` again should clear it (not tried).
   - In an old repository that holds both `Zed` and `zed` as branches, `branch -d zed` is refused while `Zed` is current. Switch to another branch first.
 - **Revisit if:** Git import is built (ADR 0003), or someone needs such names on Linux.

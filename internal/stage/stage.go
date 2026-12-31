@@ -89,6 +89,9 @@ func Add(project string, args []string) (Result, error) {
 	if err := checkCase(prior, seen); err != nil {
 		return res, err
 	}
+	if err := checkReserved(ix, slices.Sorted(maps.Keys(seen))); err != nil {
+		return res, err
+	}
 	changed := false
 	for _, rel := range slices.Sorted(maps.Keys(seen)) {
 		content, err := readChecked(seen[rel])
@@ -139,6 +142,23 @@ func checkCase(prior []string, seen map[string]candidate) error {
 		if part, clash := names.Add(rel); clash != "" {
 			return fmt.Errorf("%w: %s and %s; rename one, or if %s was renamed, run joat rm on the old name first",
 				ErrCaseClash, q(part), q(clash), q(clash))
+		}
+	}
+	return nil
+}
+
+// ErrReserved is returned for a new path with a part that Windows takes for a device (ADR 0031).
+var ErrReserved = errors.New("name is reserved for a device on Windows")
+
+// checkReserved refuses a new path that Windows could not store. Like checkCase it lets a
+// path pass that is already staged.
+func checkReserved(ix *index.Index, paths []string) error {
+	for _, rel := range paths {
+		if _, had := ix.Get(rel); had {
+			continue
+		}
+		if part := index.ReservedOnWindows(rel); part != "" {
+			return fmt.Errorf("%w: %s in %s; rename it", ErrReserved, q(part), q(rel))
 		}
 	}
 	return nil

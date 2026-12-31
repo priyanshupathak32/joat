@@ -941,3 +941,77 @@ func TestSwitchBetweenBranchesThatDifferOnlyInCase(t *testing.T) {
 		t.Errorf("ZED: %v, want ErrNoSuchBranch", err)
 	}
 }
+
+// cannotStore makes the system refuse one name, as Windows refuses NUL (ADR 0031). An
+// ordinary name stands in for it, so that the test runs everywhere.
+func cannotStore(t *testing.T, name string) {
+	t.Helper()
+	was := CanStore
+	CanStore = func(p string) bool { return p != name }
+	t.Cleanup(func() { CanStore = was })
+}
+
+func TestSwitchToACommitWithANameThatCannotBeStored(t *testing.T) {
+	dir := project(t)
+	put(t, dir, "a.txt", "a")
+	save(t, dir, "base", "a.txt")
+	saveOn(t, dir, "one", map[string]string{"a.txt": "1", "src/dev.c": "code"})
+	saveOn(t, dir, "two", map[string]string{"a.txt": "2", "src/dev.c": "code"})
+	saveOn(t, dir, "edited", map[string]string{"a.txt": "3", "src/dev.c": "new code"})
+	refused := func(branch, head, a string) {
+		t.Helper()
+		if _, err := Switch(dir, branch); !errors.Is(err, ErrReserved) || !strings.Contains(err.Error(), `"src/dev.c"`) {
+			t.Errorf("%s: %v, want ErrReserved naming the file", branch, err)
+		}
+		if got, err := refs.Head(rd(dir)); err != nil || got != head || read(t, dir, "a.txt") != a {
+			t.Errorf("%s: something changed: HEAD = %s, %v", branch, got, err)
+		}
+		mustBeClean(t, dir)
+	}
+	t.Run("refused", func(t *testing.T) {
+		cannotStore(t, "src/dev.c")
+		refused("one", "main", "a")
+	})
+	if _, err := Switch(dir, "one"); err != nil {
+		t.Fatal(err)
+	}
+	cannotStore(t, "src/dev.c")
+	for _, b := range []string{"two", "one"} { // a file that stays as it is is not written
+		if _, err := Switch(dir, b); err != nil {
+			t.Errorf("%s: %v", b, err)
+		}
+	}
+	refused("edited", "one", "1")
+}
+
+// storesAuxC tries it, so that the test below does not depend on the function it is about.
+func storesAuxC(t *testing.T) bool {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "aux.c"), []byte("code"), 0o644); err != nil {
+		return false
+	}
+	entries, err := os.ReadDir(dir) // a device leaves no file behind
+	return err == nil && len(entries) == 1 && entries[0].Name() == "aux.c"
+}
+
+// Where aux.c is an ordinary file (every system but older Windows versions), a person must be
+// able to leave a branch that holds it and come back, although "joat add" refuses new ones.
+func TestSwitchAwayFromAnOldDeviceNameAndBack(t *testing.T) {
+	if !storesAuxC(t) {
+		t.Skip("aux.c is a device here")
+	}
+	dir := project(t)
+	put(t, dir, "a.txt", "a")
+	save(t, dir, "base", "a.txt")
+	saveOn(t, dir, "old", map[string]string{"a.txt": "a", "aux.c": "code"})
+	for _, b := range []string{"old", "main", "old"} {
+		if _, err := Switch(dir, b); err != nil {
+			t.Fatalf("%s: %v", b, err)
+		}
+		mustBeClean(t, dir)
+	}
+	if got := read(t, dir, "aux.c"); got != "code" {
+		t.Errorf("aux.c = %q", got)
+	}
+}
