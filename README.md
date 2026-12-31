@@ -36,7 +36,7 @@ Local version control first, then a hosting service, pull requests, CI with a se
 Go 1.27+. Docker Desktop is optional (only for running tests on locked-down Windows machines).
 
 ## Limits
-One file may have at most 512 MiB, and the list of names in one folder at most 32 MiB (some 300,000 files). `joat diff` and the line-level merge work on files up to 1 MiB. See [ADR 0032](docs/decisions/0032-object-size-limits.md).
+One file may have at most 512 MiB, and the list of names in one folder at most 32 MiB (some 300,000 files). `joat diff` and the line-level merge work on files of at most 1 MiB, and less when very many lines changed. See [ADR 0032](docs/decisions/0032-object-size-limits.md).
 
 ## License
 [MIT](LICENSE).

@@ -6,13 +6,13 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - **Sprint 7 (started 2026-12-30):** the rest of M001-H1. Sprint file `notes/sprints/sprint-7.md`.
   - M001-H1d names that differ only in case (ADR 0030): PR #38. Critic 4 rounds (the learner approved the 4th), the last one free of blocker and major; eval green (Linux container); CI 4 of 4 on `0d4eaf8`. Ready for the learner to merge.
   - M001-H1e Windows reserved names (ADR 0031): built on `story/M001-H1e-reserved-names`, stacked on H1d, PR #39. Critic 3 rounds, the last one free of blocker and major; its 4 minors fixed or recorded; eval green (Linux container); CI 4 of 4 on `020ae4c`. Ready to merge after #38, once its base is `main`.
-  - M001-H1f size limits on objects (ADR 0032): built on `story/M001-H1f-object-size-limit`, stacked on H1e, PR #40. Critic round 1: 1 major and 6 minors, all fixed in `bf6373d`; round 2 not finished. Eval green on `bf6373d` (Linux container); CI: Linux, Windows and Rust pass, macOS was still waiting for a runner. Not ready to merge.
+  - M001-H1f size limits on objects (ADR 0032): built on `story/M001-H1f-object-size-limit`, stacked on H1e, PR #40. Critic 3 rounds, the last two free of blocker and major; round 2: 4 minors, fixed in `c972029`; round 3: 2 wording minors, fixed in the docs, not re-reviewed. Eval green on the code of `c972029` (Linux container). CI: see the checks on the last commit of #40. Ready to merge after #39 once they are green and its base is `main`.
 - **Sprint 6 (2026-12-28 to 2026-12-30): done:** merged, and the learner said they have read the guide (2026-12-30). Nothing defended. Sprint file `notes/sprints/sprint-6.md`.
   - M001-R1 `joat rm` (ADR 0027): merged (#33, `main` `d07f907`), CI 4 of 4 on the PR.
   - M001-B3 `checkout -b`, `branch -d` (ADR 0028): merged by the learner 2026-12-30 (#34, `main` `30c9d66`); CI 4 of 4 on the PR after a re-run of the macOS job.
   - M001-H1b operation lock (ADR 0029): merged by the learner 2026-12-30 (#35, `main` `364a9b1`); CI 4 of 4 on `bbd636a`, so the lock is tested on Linux, Windows and macOS.
   - CI-1 `actions/checkout@v7` and `actions/setup-go@v7` (Node 24): merged by the learner 2026-12-30 (#36, `main` `ddec96b`); CI 4 of 4.
-- **Next action:** finish the review of #40 (M001-H1f): critic round 2 on `bf6373d` had not reported when the session closed, so run it again, fix what it finds, and check CI. The learner merges #38 into `main`; then switch the base of #39 to `main`, merge it, and do the same with #40. After that: Sprint 7 guide, review and retro.
+- **Next action:** the learner merges #38 into `main`; then switch the base of #39 to `main` and merge it, and do the same with #40. After that: Sprint 7 guide (it describes the merged code), review and retro.
 - **Sprint 5 (merged 2026-12-23):** line-level merge (M001-M4a, ADR 0025) and conflicts with `joat merge --abort` (M001-M4b, ADR 0026); PRs #29, #30, #31 merged by the learner. The learner said "do it all": scope, design and code are Claude's. The learner said they have read the Sprint 4 guide; nothing is defended.
 - **After that:** the Sprint 7 guide at sprint end; the journal (M001-H1c, to be split first).
 - **Defend debt:** no story is defended. The learner has read the Sprint 5 guide (2026-12-28) and asked Claude to answer the merge questions, so those answers do not count. Open: B1/B2, then Sprint 6 (why `rm` deletes files before writing the index; why `checkout -b` allows uncommitted changes; why `.joat/lock` is never deleted).
@@ -23,7 +23,7 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - **Study guides:** `notes/study-guides/sprint-1.md`, `sprint-2.md`, `sprint-3.md` (+ PDFs) are written (ADR 0010). The learner says they have read Sprint 3; the Sprint 1 and 2 guides are not confirmed read. `sprint-4.md` is written (describes `main` `e4fb525`, code identical to `8cea977`) (+ `sprint-4.pdf`), and `sprint-5.md` (+ PDF); the learner says they have read both. `sprint-6.md` is written (describes `main` `ddec96b`) with `sprint-6.pdf` (pages checked), a demo script and its output; the learner says they have read it.
 - **What works:** `init`, `add`, `ls-files [-s]`, `status`, `write-tree`, `commit -m`, `log [--oneline] [-n N]` (follows all parents), `branch [name]`, `checkout <branch>`, `merge [-m msg] <branch>` (up to date, fast-forward, three-way; line-level merge of text with conflict markers; refuses other conflicts, dirty state, no or ambiguous merge base), `merge --abort`, `merge-base <a> <b>`, `diff [--staged]`, `fsck`, `viz [--objects] [-n N]`, `hash-object [-w]`, `cat-file`; plus `rust/hello` (toolchain proof only). Since Sprint 6: `rm [--cached] [-r]`, `checkout -b`, `branch -d`, and one writing command at a time. No rename detection, detached HEAD, or diff between commits.
 - **Visualization:** `joat viz` prints Mermaid. On 2026-12-23 all diagrams in `docs/architecture.md` and real `viz --objects` output rendered with mermaid-cli (one parse error fixed); not looked at on GitHub itself. Web UI is M006.
-- **Next stories (to plan with the learner):** rest of hardening M001-H1 (characters that Windows forbids, M001-H1g; journal for `checkout` and `merge`, M001-H1c; read caps in `viz`); one `rust-toolchain.toml`; benchmarks for `diff`/`fsck`; M002-R1 (Rust Book, the learner) then M002-R3.
+- **Next stories (to plan with the learner):** rest of hardening M001-H1 (characters that Windows forbids, M001-H1g; a memory budget for tree walks and `fsck`, M001-H1h, before M003; journal for `checkout` and `merge`, M001-H1c; read caps in `viz`); one `rust-toolchain.toml`; benchmarks for `diff`/`fsck`; M002-R1 (Rust Book, the learner) then M002-R3.
 
 ## Done (verified only)
 - Repo, public GitHub repo, MIT license, README, CI, critic/fix/eval harness, Docker-on-demand eval.
@@ -55,6 +55,10 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - ARCH-1 (microservice boundaries, icebox): decide only after the local VCS works (modular monolith first).
 
 ## Session log (newest first, 5 lines max each)
+### 2026-12-31 (session 12)
+- Finished the review of M001-H1f (#40): critic rounds 2 and 3, no blocker or major. Added tests that `diff` and `merge` refuse a large stored file after its header; an over-large folder is now named in the error; limits added to the README.
+- Measured: 30 nested folders near the limit, 9 MB on disk, need about 1.4 GB of heap to walk. Recorded in ADR 0032, new story M001-H1h.
+- The macOS job of #40 had been cancelled; it passed when run again. Eval green; 3 of 3 mutations caught (one had to be redone because it did not compile). Nothing merged or defended.
 ### 2026-12-30 (session 11)
 - Re-ran the macOS job of #34 (it passed); the learner merged #34. Pushed H1b as #35: the lock works on Linux, Windows and macOS.
 - H1b critic round 2: 4 minors; fixed (index rename retry on Windows, no unlocked run after a failed check, wider AC5 test), except a tiny `joat init` window documented in ADR 0029.

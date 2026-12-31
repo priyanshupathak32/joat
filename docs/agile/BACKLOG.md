@@ -36,7 +36,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-H1b | Operation lock: only one writing command at a time (part of M001-H1) | M | Done (merged #35, ADR 0029); learner defend pending |
 | M001-H1d | Names that differ only in letter case: refuse new ones, never overwrite one with the other, allow case-only renames | M | Reviewed, CI green, PR #38 waits for the merge (ADR 0030) |
 | M001-H1e | Windows reserved names (`CON`, `NUL`, ...) in `add`, `branch` and, on Windows, `checkout` and `merge` | S | Reviewed, CI green, PR #39 waits for #38 (ADR 0031) |
-| M001-H1f | Size limit when reading and writing objects | S | In review, PR #40 (sprint 7, ADR 0032) |
+| M001-H1f | Size limit when reading and writing objects | S | Reviewed, PR #40 waits for #39 (ADR 0032) |
 | M001-H1g | Characters that Windows forbids in names (`?`, `*`, ...): refuse new ones, never stop a checkout halfway (ADR 0031 known gap) | S | Todo |
 | CI-1 | Move CI to action versions that use a supported Node version (`actions/checkout`, `actions/setup-go`) | S | Done (merged #36) |
 | M001-H1h | A total memory budget for walking trees and for `fsck`: many nested objects just under the size limit can still use up memory (ADR 0032 known gap) | S | Todo; before M003 |
