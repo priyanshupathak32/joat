@@ -38,3 +38,16 @@ func isDevice(name string) bool {
 	}
 	return false
 }
+
+// ForbiddenOnWindows returns the first part of slash path p with a character that Windows does
+// not allow in a file name, or "" if there is none (ADR 0034). ValidatePath already refuses
+// the others (backslash, colon, NUL, line breaks) for every use; these are, like the reserved
+// names, refused only for new paths.
+func ForbiddenOnWindows(p string) string {
+	for part := range strings.SplitSeq(p, "/") {
+		if strings.ContainsFunc(part, func(r rune) bool { return r < ' ' || strings.ContainsRune(`<>"|?*`, r) }) {
+			return part
+		}
+	}
+	return ""
+}

@@ -27,3 +27,20 @@ func TestReservedNamesStayReadable(t *testing.T) {
 		}
 	}
 }
+
+func TestForbiddenOnWindows(t *testing.T) {
+	for p, want := range map[string]string{
+		"what?.txt": "what?.txt", "*": "*", "a<b": "a<b", "a>b": "a>b", "a|b": "a|b", `say "hi"`: `say "hi"`,
+		"tab\there": "tab\there", "\x01": "\x01", "\x1f": "\x1f", "new/what?/x": "what?", "a*/b?": "a*",
+
+		"": "", "plain.txt": "", "a b": "", "it's (1) [x] {y} #&%$!@^~`+=,;": "", "\x7f": "", // Windows allows DEL
+		"na\u00efve": "", "\uff1f": "", // a full-width question mark
+	} {
+		if got := ForbiddenOnWindows(p); got != want {
+			t.Errorf("%q: %q, want %q", p, got, want)
+		}
+		if err := ValidatePath(p); p != "" && err != nil { // old repositories stay readable
+			t.Error(err)
+		}
+	}
+}

@@ -972,6 +972,40 @@ func TestReservedNamesAlreadyStagedCanBeUpdated(t *testing.T) {
 	}
 }
 
+func TestAddRefusesCharactersThatWindowsForbids(t *testing.T) {
+	const staged = "old?.txt"
+	ix := index.New()
+	if err := ix.Set(index.Entry{Path: staged, Mode: index.ModeFile, ID: strings.Repeat("a", 64)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkReserved(ix, []string{staged, "b"}); err != nil { // it can still be updated
+		t.Error(err)
+	}
+	if err := checkReserved(ix, []string{staged, "new?/x"}); !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), `"new?/x"`) {
+		t.Errorf("%v, want ErrForbidden naming the path", err)
+	}
+	if runtime.GOOS == "windows" {
+		return // such files cannot exist here
+	}
+	project, repoDir := newProject(t)
+	write(t, project, "a.txt", "not stored if anything is refused")
+	write(t, project, "new/what?.txt", "x")
+	before := countFiles(t, filepath.Join(repoDir, "objects"))
+	if _, err := Add(project, []string{"."}); !errors.Is(err, ErrForbidden) {
+		t.Errorf("%v, want ErrForbidden", err)
+	}
+	if indexExists(repoDir) || countFiles(t, filepath.Join(repoDir, "objects")) != before {
+		t.Error("something was stored")
+	}
+	if err := ix.Write(repoDir); err != nil {
+		t.Fatal(err)
+	}
+	write(t, project, staged, "edited")
+	if res, err := Add(project, []string{staged}); err != nil || res.Modified != 1 {
+		t.Errorf("Add = %+v, %v; want one modified file", res, err)
+	}
+}
+
 // The file has a size but no content on disk, so a test that read it would be slow, not wrong:
 // what matters is that nothing is stored.
 func TestAddRefusesAFileOverTheLimit(t *testing.T) {

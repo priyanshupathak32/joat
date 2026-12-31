@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -41,19 +42,30 @@ func checkCase(to map[string]string, label string) error {
 // version takes for a device.
 var ErrReserved = errors.New("this Windows version takes a file name for a device")
 
-// CanStore reports whether slash path p is free of names that this system takes for a
-// device. IsLocal asks Windows about names with an extension, such as aux.c, which only older
-// versions take for one; it always refuses the bare names. On other systems it accepts every
-// valid path. It does not look for characters that Windows forbids, such as "?" (ADR 0031).
-// It is a variable so that tests can replace it.
-var CanStore = func(p string) bool { return filepath.IsLocal(filepath.FromSlash(p)) }
+// ErrForbidden is returned when a file would have to be written under a name with a character
+// that Windows does not allow.
+var ErrForbidden = errors.New("Windows does not allow a character in a file name")
 
-// checkReserved refuses to write a path that Windows takes for a device (ADR 0031). A file
-// that stays as it is needs no check: the working folder is clean, so it is stored properly.
+// CanStore reports whether this system can store slash path p. On Windows that means no
+// forbidden character (ADR 0034), and no name that it takes for a device (ADR 0031). IsLocal asks Windows about names with an extension, such as aux.c, which only older
+// versions take for one; it always refuses the bare names. On other systems every valid path
+// passes. It is a variable so that tests can replace it.
+var CanStore = func(p string) bool {
+	if runtime.GOOS == "windows" && index.ForbiddenOnWindows(p) != "" {
+		return false // without this, Windows would refuse too, but with some files already changed
+	}
+	return filepath.IsLocal(filepath.FromSlash(p))
+}
+
+// checkReserved refuses to write a path that this system cannot store. A file that stays as it is needs no check: the working folder is clean, so it is stored properly.
 func checkReserved(write []string, label string) error {
 	for _, p := range write {
 		if !CanStore(p) {
-			return fmt.Errorf("%w: %s has %s; rename it on another system (Linux, macOS)", ErrReserved, label, textsafe.Quote(p))
+			cause := ErrReserved
+			if index.ForbiddenOnWindows(p) != "" {
+				cause = ErrForbidden
+			}
+			return fmt.Errorf("%w: %s has %s; rename it on another system (Linux, macOS)", cause, label, textsafe.Quote(p))
 		}
 	}
 	return nil

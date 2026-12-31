@@ -21,3 +21,4 @@
   - `fsck` does not report these names.
   - `merge --abort` does not check them. It only brings back files that were in the working folder before the merge, and refusing would block the undo.
 - **Revisit if:** Git import is built (ADR 0003), or someone needs such a name on Linux.
+- **Update (2026-12-31):** the known gap about forbidden characters is handled by [ADR 0034](0034-characters-windows-forbids.md).

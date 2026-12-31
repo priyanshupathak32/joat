@@ -1015,3 +1015,12 @@ func TestSwitchAwayFromAnOldDeviceNameAndBack(t *testing.T) {
 		t.Errorf("aux.c = %q", got)
 	}
 }
+
+// The advice depends on why the name cannot be stored.
+func TestTheRefusalOfAForbiddenCharacterSaysSo(t *testing.T) {
+	cannotStore(t, "new/what?.txt")
+	err := checkReserved([]string{"a.txt", "new/what?.txt"}, "branch b")
+	if !errors.Is(err, ErrForbidden) || errors.Is(err, ErrReserved) || !strings.Contains(err.Error(), `"new/what?.txt"`) {
+		t.Errorf("%v, want ErrForbidden naming the file", err)
+	}
+}
