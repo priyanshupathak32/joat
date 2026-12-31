@@ -55,11 +55,12 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
 | M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Done (merged #22, ADR 0021); learner defend pending |
 | M001-Z | Close M001: check it against the depth bar of ADR 0012 (demo from a clean checkout, three levels of tests, measured result, failure list, security review) and fill the holes | M | Sprint 9 |
+| M001-H2 | A repository from someone else: links in `.joat` are refused, `merge --abort` keeps a copy of what it discards (ADR 0039) | S | Sprint 9 |
 | M002-P1 | Design of packs: file format, index, order of writes, limits (ADR 0038) | S | In review (#51) |
 | M002-P2 | Pack writer and reader in Go, without deltas | M | In review (#51) |
 | M002-P3 | Every command also reads objects from packs | M | In review (#52) |
 | M002-P4 | `joat repack`: put every object into one pack, then delete the loose copies; nothing is lost if it is killed at any point (ADR 0038) | M | In review (#53) |
-| M002-P5 | Delta compression in Go, the baseline for ADR 0009 | M | Sprint 9 |
+| M002-P5 | Delta compression in Go, the baseline for ADR 0009 | M | In review |
 | M002-P6 | `fsck` checks packs; damaged and hostile packs cannot use up memory or time | M | Sprint 9 |
 | M002-P7 | Benchmarks: size on disk and speed, loose against packed, with and without deltas | S | Sprint 9 |
 | M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff), using the numbers of M002-P7; write its ADR; one `rust-toolchain.toml` | S | Sprint 9; building it is sprint 10 |

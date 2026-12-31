@@ -735,6 +735,9 @@ func mergeCmd(args []string, stdout io.Writer) error {
 		for _, p := range res.Unstaged {
 			fmt.Fprintf(stdout, "unstaged %s (it clashed with a restored file and no longer exists)\n", display(p))
 		}
+		for _, c := range res.Kept {
+			fmt.Fprintf(stdout, "discarded your version of %s; to see it: joat cat-file %s\n", display(c.Path), c.ID)
+		}
 		return nil
 	}
 	message := ""

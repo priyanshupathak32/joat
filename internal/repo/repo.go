@@ -68,17 +68,56 @@ func Init(project string) (string, error) {
 	return root, nil
 }
 
+// ErrUnsafe is returned by Check for a repository with a link, or something else unexpected, where
+// joat keeps its own files.
+var ErrUnsafe = errors.New("the repository folder is not safe to use")
+
+// folders and files are what joat keeps at fixed places in a repository.
+var (
+	folders = []string{"objects", "packs", "refs", "refs/heads"}
+	files   = []string{"HEAD", "index", "lock", "MERGE_STATE", "OPERATION"}
+)
+
 // Check returns the repository directory of project, or ErrNotRepo if there is none.
+//
+// It refuses (ErrUnsafe) a repository folder that is a link, or that has a link in the place of
+// one of joat's own folders or files. A repository can come from someone else, and joat deletes
+// and replaces files in these places: through a link, that would be another project's files (ADR
+// 0039). Anything else that is no plain folder or file is refused too; reading a pipe, for
+// example, would never end.
 func Check(project string) (string, error) {
 	root := filepath.Join(project, DirName)
-	fi, err := os.Stat(root)
-	if errors.Is(err, os.ErrNotExist) || (err == nil && !fi.IsDir()) {
+	fi, err := os.Lstat(root)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && fi.Mode().IsRegular()) {
 		return "", ErrNotRepo
 	}
 	if err != nil {
 		return "", err
 	}
+	if fi.Mode().Type() != fs.ModeDir {
+		return "", unsafe(root, "folder")
+	}
+	for _, name := range folders {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if fi, err := os.Lstat(p); err == nil && fi.Mode().Type() != fs.ModeDir {
+			return "", unsafe(p, "folder")
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+	for _, name := range files {
+		p := filepath.Join(root, name)
+		if fi, err := os.Lstat(p); err == nil && !fi.Mode().IsRegular() {
+			return "", unsafe(p, "file")
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
 	return root, nil
+}
+
+func unsafe(path, want string) error {
+	return fmt.Errorf("%w: %s is not a plain %s; joat follows no links there, because they can lead to files of another project", ErrUnsafe, textsafe.Quote(path), want)
 }
 
 // ResolveRoot returns the real folder to scan for an absolute project path. Go's directory

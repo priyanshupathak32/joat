@@ -543,3 +543,21 @@ func TestReadRefusesAnythingAfterAValidObject(t *testing.T) {
 		t.Errorf("%q, %v", got, err)
 	}
 }
+
+// Someone else's repository can have a link in the place of one of the 256 folders (ADR 0039).
+func TestWriteDoesNotFollowALink(t *testing.T) {
+	repo, outside := t.TempDir(), t.TempDir()
+	id := HashBlob([]byte("x"))
+	if err := os.Mkdir(filepath.Join(repo, "objects"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(repo, "objects", id[:2])); err != nil {
+		t.Skip("cannot make a symlink here:", err)
+	}
+	if _, err := WriteBlob(repo, []byte("x")); err == nil {
+		t.Error("stored through a link")
+	}
+	if e, err := os.ReadDir(outside); err != nil || len(e) != 0 {
+		t.Errorf("%v, %v", e, err)
+	}
+}

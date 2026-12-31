@@ -36,12 +36,36 @@ Two levels of checking:
 - **A normal read** checks what it touches: bounds of every position and size, and at the end the object's own ID. It does not read the whole file for the checksum. If the index is damaged, a lookup can miss an object that is there; the answer is then "not found" and not "damaged".
 - **The full check** (`fsck`, `repack`) also checks the checksum and that it is the one in the name, the order of the index, and that the entries fill the space between header and index with no gap and no overlap. So no two IDs can share an entry.
 
+## Format, version 2: deltas (M002-P5)
+
+New packs have version 2. Version 1 can still be read, and a repository whose only pack has version 1 is packed again by the next `joat repack`. An entry may now also be a delta: its type is 16 more than the kind (17 blob, 18 tree, 19 commit), and two numbers follow the two sizes:
+
+```
+delta     type byte, uvarint size of the body, uvarint size of the compressed data
+          uvarint  distance back to the start of the entry of the base
+          uvarint  size of the instructions
+          zlib data: the instructions
+instruction   uvarint n; the length is n / 2, never 0
+          n odd    copy that many bytes of the base, from the position in the uvarint that follows
+          n even   insert the bytes that follow
+```
+
+**Limits, checked from the sizes before anything is unpacked.** A delta and its base have at most 16 MiB each, because applying one needs both in memory; larger objects are stored whole. The instructions are shorter than the body. At most 32 deltas follow each other. All bodies and instructions of one chain together have at most 64 MiB. The full check also requires that every base is an entry of the pack and has the same kind.
+
+**Finding a base.** The writer keeps the last 10 objects (at most 64 MiB) in memory and takes the one that gives the shortest instructions, if the result is smaller than the whole object compressed. So the order decides. `repack` sorts by kind, then by the name in the first folder that lists the object, then by size, largest first. Versions of one file become neighbours. Git does much the same. The alternative, finding similar content by fingerprints, needs no names, but is harder to explain and to test. Price: `repack` reads every object twice, once for the order.
+
+**How copies are found.** Every 16th position of the base goes into a table of hashes; the new body is searched at every position, and a hit is made longer in both directions. Copies shorter than 16 bytes are never found, those from 31 bytes on always, unless another block has the same place in the table.
+
+**What it costs in safety.** A damaged byte in a base damages every object that builds on it, up to a whole chain and its branches. The limits per object do not limit a whole pack: many tiny entries can each cost 64 MiB of work. M002-P6 has to limit that for `fsck`.
+
+The numbers 10, 16, 32 and 64 are choices, not measurements; M002-P7 looks at them.
+
 ## Order of `joat repack`
 
 Under the operation lock (ADR 0029), and like every command that takes it refused while an interrupted checkout or merge is recorded. A merge that stopped on conflicts does not matter: nothing is thrown away.
 
 1. Create `packs/` if needed and sync `.joat`. Delete temp files of earlier runs in `packs/`.
-2. If there is no loose object and at most one pack, stop: nothing to do. (Whether that pack is good is a question for `fsck`. P5 decides when a pack of an older version is written again.)
+2. If there is no loose object and at most one pack, stop: nothing to do, unless that pack has an older version of the format. (Whether it is good is a question for `fsck`.)
 3. List the loose objects and the IDs of the old packs. Read each object from any good copy and write it to `packs/tmp-*`. One without a good copy is left where it is, and reported. If not one object could be read, nothing is written.
 4. Sync and close the temp file. **Open it again, do the full check, and read every object from it, with its hash.**
 5. Give it its final name and sync the folder. **If a file of that name exists already**, there are three cases. (Only a regular file counts. A link or a folder of that name stops the run: readers ignore it, so it cannot hold the copy that stays.) Its checksum is right and is its name, and every object in it reads back: keep it and drop the temp file. Its checksum is right but is not its name: somebody renamed another pack, which may hold objects that are nowhere else; stop and report it. Anything else is a damaged copy of the same pack: replace it (on Windows after taking away its read-only mark). If any of this fails, stop here. Then list the packs as a reader does: if the final name is not in the list (for example because the disk ignores letter case and the file there is spelled differently), stop too. *Safe* are the objects that were read, in step 4 or here, from the file that now has the final name.

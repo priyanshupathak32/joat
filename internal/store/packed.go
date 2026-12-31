@@ -281,6 +281,15 @@ func CheckPack(repo, name string, objects bool) (info PackInfo, err error) {
 	return info, err
 }
 
+// OldPack reports whether a pack can be opened and has an older format than new ones.
+func OldPack(repo, name string) (old bool) {
+	err := withPack(repo, name, func(p *pack.Pack) error {
+		old = p.Old()
+		return nil
+	})
+	return err == nil && old
+}
+
 // PackIDs returns what the index of one pack lists, without checking the pack. If the pack is
 // damaged, the list may be wrong.
 func PackIDs(repo, name string) (ids []string, err error) {

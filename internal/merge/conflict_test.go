@@ -550,3 +550,67 @@ func TestLargeFilesAreRefusedWithoutReadingThem(t *testing.T) {
 		t.Errorf("%v, want ErrConflicts with the reason", err)
 	}
 }
+
+// What abort discards can be read from the repository afterwards (ADR 0039).
+func TestAbortKeepsACopyOfWhatItDiscards(t *testing.T) {
+	dir := stopped(t)
+	put(t, dir, "f", "half resolved")
+	put(t, dir, "new.txt", "edited")
+	res, err := Abort(dir)
+	if err != nil || len(res.Kept) != 2 {
+		t.Fatalf("%+v, %v; want two copies", res, err)
+	}
+	want := map[string]string{"f": "half resolved", "new.txt": "edited"}
+	for _, c := range res.Kept {
+		if b, err := store.ReadBlob(rd(dir), c.ID); err != nil || string(b) != want[c.Path] {
+			t.Errorf("%s: %q, %v", c.Path, b, err)
+		}
+	}
+	// What the merge itself wrote is stored already and not worth a word.
+	dir = stopped(t)
+	if res, err := Abort(dir); err != nil || len(res.Kept) != 0 {
+		t.Errorf("without edits: %+v, %v", res, err)
+	}
+}
+
+// A record made by someone else can name a file that the merge never touched.
+func TestAbortOfAForgedRecordLosesNothing(t *testing.T) {
+	dir := stopped(t)
+	st := pending(t, dir)
+	st.Touched = append(st.Touched, "notes.txt")
+	if err := st.Write(rd(dir)); err != nil {
+		t.Fatal(err)
+	}
+	put(t, dir, "notes.txt", "my notes")
+	res, err := Abort(dir)
+	if err != nil || len(res.Kept) != 1 || res.Kept[0].Path != "notes.txt" {
+		t.Fatalf("%+v, %v; want a copy of notes.txt", res, err)
+	}
+	if b, err := store.ReadBlob(rd(dir), res.Kept[0].ID); err != nil || string(b) != "my notes" {
+		t.Errorf("%q, %v", b, err)
+	}
+}
+
+// The file is the only good copy: its stored one is damaged and cannot be replaced.
+func TestAbortWithADamagedCopyChangesNothing(t *testing.T) {
+	dir := stopped(t)
+	id := store.HashBlob([]byte("new"))
+	p := filepath.Join(rd(dir), "objects", id[:2], id[2:])
+	if err := errors.Join(os.Chmod(p, 0o644), os.WriteFile(p, []byte("damaged"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	marked := read(t, dir, "f")
+	if _, err := Abort(dir); !errors.Is(err, store.ErrCorrupt) {
+		t.Fatalf("err = %v, want ErrCorrupt", err)
+	}
+	if read(t, dir, "new.txt") != "new" || read(t, dir, "f") != marked || pending(t, dir) == nil {
+		t.Error("something changed")
+	}
+	// The advice: move it away.
+	if err := os.Rename(filepath.Join(dir, "new.txt"), filepath.Join(dir, "moved.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Abort(dir); err != nil || read(t, dir, "moved.txt") != "new" {
+		t.Error(err)
+	}
+}
