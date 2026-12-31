@@ -345,12 +345,12 @@ func TestManyFilesInManyVersions(t *testing.T) {
 func TestOrderKeepsNoTrees(t *testing.T) {
 	dir := t.TempDir()
 	const trees, lines = 60, 5_000 // 25 MB
-	some, err := store.WriteObject(dir, store.KindBlob, []byte("some"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ids := []string{some}
+	var ids []string
 	for v := range trees {
+		some, err := store.WriteObject(dir, store.KindBlob, fmt.Appendf(nil, "blob %d", v))
+		if err != nil {
+			t.Fatal(err)
+		}
 		var body strings.Builder
 		for i := range lines {
 			id := fmt.Sprintf("%064d", v*lines+i) // not in the repository
@@ -363,7 +363,7 @@ func TestOrderKeepsNoTrees(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		ids = append(ids, id)
+		ids = append(ids, some, id)
 	}
 	slices.Sort(ids)
 	live := func() uint64 {
