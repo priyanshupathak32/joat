@@ -1155,7 +1155,7 @@ func fsckCmd(args []string, stdout io.Writer) error {
 		fmt.Fprintln(w, "problem:", display(p))
 	}
 	if rep.Hidden > 0 {
-		fmt.Fprintf(w, "problem: %d more about folder entries, not shown\n", rep.Hidden)
+		fmt.Fprintf(w, "problem: %d more about folder entries or packed objects, not shown\n", rep.Hidden)
 	}
 	for _, n := range rep.Notes {
 		fmt.Fprintln(w, "note:", display(n))

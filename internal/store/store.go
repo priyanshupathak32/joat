@@ -423,6 +423,7 @@ type Listing struct {
 	IDs    []string // every stored object once, loose or packed, sorted
 	Strays []string // what else is in the objects folder, relative to it, with slashes
 	Packs  []error  // packs whose list of objects cannot be read
+	Loose  []string // those of IDs that are files of their own, sorted
 }
 
 // List returns the IDs of every stored object, and everything in the objects folder that is not
@@ -439,12 +440,13 @@ func List(repo string) (Listing, error) {
 	if err != nil {
 		return Listing{}, err
 	}
+	loose := ids
 	if len(packed) > 0 {
-		ids = append(ids, packed...)
+		ids = slices.Concat(loose, packed)
 		slices.Sort(ids)
 		ids = slices.Compact(ids)
 	}
-	return Listing{ids, strays, problems}, nil
+	return Listing{ids, strays, problems, loose}, nil
 }
 
 // Loose lists the objects that are files of their own, and everything else in their folders.

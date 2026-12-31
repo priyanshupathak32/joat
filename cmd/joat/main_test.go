@@ -1718,7 +1718,7 @@ func TestFsckCountsProblemsItDoesNotShow(t *testing.T) {
 	if !errors.Is(err, fsck.ErrInconsistent) || !strings.Contains(err.Error(), "1002 found") {
 		t.Errorf("err = %v, want 1002 found", err)
 	}
-	if n := strings.Count(out.String(), "problem: "); n != 1001 || !strings.Contains(out.String(), "problem: 2 more about folder entries, not shown\n") {
+	if n := strings.Count(out.String(), "problem: "); n != 1001 || !strings.Contains(out.String(), "problem: 2 more about folder entries or packed objects, not shown\n") {
 		t.Errorf("%d problem lines, want 1000 and the rest as a number", n)
 	}
 }

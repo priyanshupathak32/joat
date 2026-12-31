@@ -5,7 +5,7 @@ Single source of truth for "where are we". A new session reads this first. Updat
 ## Now
 - **Sprint 9 (started 2026-12-31, wide, scope accepted by the learner): in progress.** Sprint file `notes/sprints/sprint-9.md`.
   - Merged by the learner 2026-12-31: design and format of packs (ADR 0038, #51), reading from packs (#52), `joat repack` (#53), deltas (#54), `fsck` for packs (#55), a repository from someone else (M001-H2, ADR 0039, #57), closing M001 (M001-Z, #56); `main` `52fbb4b`. CI 4 of 4 on each PR before the merge.
-  - Built, not reviewed: M002-P7 benchmarks, branch `story/M002-P7-pack-benchmarks`. Not started: M002-R3.
+  - Built, not reviewed: M002-P7 benchmarks, #59 (draft). Not started: M002-R3.
 - **Sprint 8 (2026-12-31): done, all stories merged:** M001-P1 benchmarks (ADR 0035, #44), M001-H1c design (ADR 0036, #45), H1c1 to H1c4 (#46 to #49, `main` `0025beb`): an interrupted `checkout` or merge is undone with `--abort`, and one that fails while running undoes itself. CI 4 of 4 on each PR. New sprint rules (ADR 0037, #50) merged too. The learner said they have read the short guide (2026-12-31): sprint closed. Nothing defended.
 - **Sprint 7 (2026-12-30 to 2026-12-31, widened at the learner's request): done:** all five stories merged, `main` `0f656a6`, and the learner said they have read the Sprint 7 PDF (2026-12-31). Nothing defended. Sprint file `notes/sprints/sprint-7.md`.
   - M001-H1d names that differ only in case (ADR 0030, #38), M001-H1e Windows reserved names (ADR 0031, #39) and M001-H1f size limits on objects (ADR 0032, #40): merged by the learner 2026-12-31 (`main` `4a6b6e1`); CI 4 of 4 on each PR before the merge; last critic round of each free of blocker and major.

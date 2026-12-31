@@ -62,7 +62,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M002-P4 | `joat repack`: put every object into one pack, then delete the loose copies; nothing is lost if it is killed at any point (ADR 0038) | M | Done (merged #53); learner defend pending |
 | M002-P5 | Delta compression in Go, the baseline for ADR 0009 | M | Done (merged #54); learner defend pending |
 | M002-P6 | `fsck` checks packs; damaged and hostile packs cannot use up memory or time | M | Done (merged #55); learner defend pending |
-| M002-P7 | Benchmarks: size on disk and speed, loose against packed, with and without deltas | S | Built, not reviewed |
+| M002-P7 | Benchmarks: size on disk and speed, loose against packed, with and without deltas | S | Built, not reviewed (#59) |
 | M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff), using the numbers of M002-P7; write its ADR; one `rust-toolchain.toml` | S | Sprint 9; building it is sprint 10 |
 | M003 | Hub: HTTP hosting, push/pull, tokens, Postgres metadata, rate limiting and ref cache (ADR 0012) | L | Icebox, after M001/M002 |
 | M004 | Code review: pull requests, reviews, required checks, branch protection, CODEOWNERS (ADR 0012) | L | Icebox |
