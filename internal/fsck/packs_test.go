@@ -219,7 +219,11 @@ func TestCheckNextToOtherCommands(t *testing.T) {
 	})
 	t.Run("a damaged object while others move", func(t *testing.T) {
 		_, rd := healthy(t)
-		bad := firstOf(t, rd, store.KindBlob)
+		// Large, so that its kind can be read although its end is damaged.
+		bad, err := store.WriteObject(rd, store.KindBlob, []byte(strings.Repeat("some text ", 10_000)))
+		if err != nil {
+			t.Fatal(err)
+		}
 		list, err := store.List(rd)
 		if err != nil {
 			t.Fatal(err)
@@ -240,6 +244,21 @@ func TestCheckNextToOtherCommands(t *testing.T) {
 			if strings.Contains(p, "another copy") {
 				t.Error(p)
 			}
+		}
+	})
+	t.Run("a pack without any trace is told", func(t *testing.T) {
+		_, rd := healthy(t)
+		n := check(t, rd).Objects()
+		path := packtest.All(t, rd)
+		during(t, "listed", func() {
+			if err := errors.Join(os.Chmod(path, 0o644), os.Remove(path)); err != nil {
+				t.Fatal(err)
+			}
+		})
+		r := check(t, rd)
+		wantProblem(t, r, "object not found")
+		if r.Damaged != n {
+			t.Errorf("%+v, want %d damaged", r, n)
 		}
 	})
 	t.Run("an object without any trace is told", func(t *testing.T) {
