@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/zlib"
 	"context"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/priyanshupathak32/joat/internal/checkout"
 	"github.com/priyanshupathak32/joat/internal/commit"
+	"github.com/priyanshupathak32/joat/internal/crashtest"
 	"github.com/priyanshupathak32/joat/internal/fsck"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/merge"
@@ -685,6 +688,16 @@ func TestMain(m *testing.M) {
 			if !opened {
 				fmt.Fprintln(os.Stderr, "joat test child: the start gate never opened")
 				os.Exit(3)
+			}
+		}
+		if stop, _ := strconv.Atoi(os.Getenv("JOAT_TEST_STOP_AT")); stop > 0 {
+			// Before this change to the disk, tell the parent and wait to be killed.
+			checkout.BeforeChange = func() {
+				if stop--; stop == 0 {
+					fmt.Println("stopped")
+					time.Sleep(time.Minute)
+					os.Exit(4) // nobody killed it
+				}
 			}
 		}
 		if err := run(os.Args[1:], os.Stdout); err != nil {
@@ -2298,5 +2311,96 @@ func TestCommandsAfterAnInterruptedCheckout(t *testing.T) {
 		if err := run(args, &bytes.Buffer{}); !errors.Is(err, operation.ErrCorrupt) || !strings.Contains(err.Error(), "deleting") {
 			t.Errorf("run(%q) = %v, want ErrCorrupt with the way out", args, err)
 		}
+	}
+}
+
+// A real joat process is killed before each of its changes to the disk, and another real
+// process undoes what it did (ADR 0036). The other tests only simulate the end of a process.
+func TestAbortAfterAKilledProcess(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	write := func(p, content string) {
+		t.Helper()
+		if err := errors.Join(os.MkdirAll(filepath.Dir(p), 0o755), os.WriteFile(p, []byte(content), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runOK(t, "init")
+	write("gone/x", "x")
+	runOK(t, "add", ".")
+	runOK(t, "commit", "-m", "base")
+	runOK(t, "checkout", "-b", "dev")
+	write("hello.txt", "on dev")
+	write("new/deep/n", "n")
+	runOK(t, "rm", "gone/x")
+	runOK(t, "add", ".")
+	runOK(t, "commit", "-m", "on dev")
+	runOK(t, "checkout", "main")
+	base, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := crashtest.State(t, base)
+
+	joat := func(dir string, stopAt int, args ...string) *exec.Cmd {
+		cmd := exec.Command(os.Args[0], args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "JOAT_TEST_AS_CLI=1", fmt.Sprintf("JOAT_TEST_STOP_AT=%d", stopAt))
+		return cmd
+	}
+	for _, command := range []string{"checkout", "merge"} { // the merge is a fast-forward
+		t.Run(command, func(t *testing.T) {
+			killed, undone := 0, 0
+			for n := 1; ; n++ {
+				dir := crashtest.Clone(t, base)
+				cmd := joat(dir, n, command, "dev")
+				var stderr bytes.Buffer
+				cmd.Stderr = &stderr
+				stdout, err := cmd.StdoutPipe()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := cmd.Start(); err != nil {
+					t.Fatal(err)
+				}
+				line, _ := bufio.NewReader(stdout).ReadString('\n')
+				if line != "stopped\n" { // it had fewer changes to make, and is done
+					if err := cmd.Wait(); err != nil {
+						t.Fatalf("change %d: %v, %s", n, err, stderr.String())
+					}
+					break
+				}
+				if err := cmd.Process.Kill(); err != nil {
+					t.Fatal(err)
+				}
+				cmd.Wait() // reports the kill
+				killed++
+
+				rec, complete, err := checkout.Unfinished(filepath.Join(dir, repo.DirName))
+				if err != nil {
+					t.Fatal(err)
+				}
+				out, err := joat(dir, 0, command, "--abort").CombinedOutput()
+				if rec == nil || complete { // before its first change, or after its last but one
+					if err == nil || !strings.Contains(string(out), "nothing for this command to undo") && !strings.Contains(string(out), "no merge to abort") {
+						t.Errorf("change %d: there was nothing to undo, but: %v: %s", n, err, out)
+					}
+					if got := crashtest.State(t, dir); (got == before) != (rec == nil) {
+						t.Errorf("change %d: record %v, but the project is\n%s", n, rec, got)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("change %d: %v: %s", n, err, out)
+				}
+				if got := crashtest.State(t, dir); got != before {
+					t.Errorf("change %d: after the undo\n%s\nwant\n%s", n, got, before)
+				}
+				undone++
+			}
+			if undone < 5 || killed != undone+2 {
+				t.Errorf("killed %d processes, undid %d", killed, undone)
+			}
+		})
 	}
 }

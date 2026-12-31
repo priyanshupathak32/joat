@@ -123,16 +123,26 @@ func Switch(project, branch string) (Result, error) {
 	return res, nil
 }
 
-// partWay adds to err how to go back, if the command had already begun to change something.
-func partWay(repoDir string, err error) error {
+// putBack undoes at once what command, which failed with err, had already changed (ADR 0036),
+// and adds to err what became of the project. If that fails too, the record stays for --abort.
+func putBack(project, repoDir, command string, err error) error {
 	rec, complete, rerr := Unfinished(repoDir)
-	if errors.Is(rerr, ErrUnclear) { // HEAD or the branch was moved by something that ignores the lock
-		return fmt.Errorf("%w; %w", err, rerr)
+	switch {
+	case errors.Is(rerr, ErrUnclear): // something that ignores the lock moved HEAD or the branch
+		return fmt.Errorf("the %s stopped part way, and nothing was put back: %w; %w", command, err, rerr)
+	case rerr != nil:
+		return fmt.Errorf("the %s stopped: %w; whether something must be put back could not be checked: %w; when the cause is gone, run joat %s --abort",
+			command, err, rerr, command)
+	case rec == nil: // it had not begun to change anything
+		return err
+	case complete: // only possible if something that ignores the lock moved HEAD or the branch
+		return fmt.Errorf("the %s stopped part way, but HEAD or the branch is already where it was going, so nothing was put back; joat status shows what is missing: %w", command, err)
 	}
-	if rerr == nil && rec != nil && !complete {
-		return fmt.Errorf("the %s stopped part way; undo it with %s: %w", rec.Command, rec.AbortCommand(), err)
+	if _, uerr := Abort(project, command); uerr != nil {
+		return fmt.Errorf("the %s stopped part way: %w; putting everything back failed too: %w; when the cause is gone, run %s",
+			command, err, uerr, rec.AbortCommand())
 	}
-	return err
+	return fmt.Errorf("the %s failed; files, index and branch are as before: %w", command, err)
 }
 
 // CreateAndSwitch creates a branch at the current commit and makes it current (ADR 0028). Both
@@ -193,8 +203,9 @@ func RequireClean(project string) error {
 //
 // The tree must already be clean (RequireClean). Change refuses, before changing anything,
 // when a blob to be written is missing or corrupt, when that is so for the old version of a
-// file it would delete or replace (ErrLastCopy), or when an untracked item is in the way. It
-// returns how many files were written and removed.
+// file it would delete or replace (ErrLastCopy), or when an untracked item is in the way. If it
+// fails later, it puts everything back at once. It returns how many files were written and
+// removed.
 func Change(project string, rec operation.Record, from, to map[string]string, label string, finish func() error) (written, removed int, err error) {
 	repoDir, err := repo.Check(project)
 	if err != nil {
@@ -203,11 +214,11 @@ func Change(project string, rec operation.Record, from, to map[string]string, la
 	rec.Token = operation.NewToken()
 	written, removed, err = move(project, from, to, label, moveOptions{record: &rec})
 	if err != nil {
-		return 0, 0, partWay(repoDir, err)
+		return 0, 0, putBack(project, repoDir, rec.Command, err)
 	}
 	BeforeChange()
 	if err := finish(); err != nil {
-		return 0, 0, partWay(repoDir, err)
+		return 0, 0, putBack(project, repoDir, rec.Command, err)
 	}
 	// If the record cannot be deleted now, the next command sees that HEAD or the branch has
 	// moved, and deletes it (CheckUnfinished).
