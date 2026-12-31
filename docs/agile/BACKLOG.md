@@ -37,15 +37,16 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-H1d | Names that differ only in letter case: refuse new ones, never overwrite one with the other, allow case-only renames | M | Done (merged #38, ADR 0030); learner defend pending |
 | M001-H1e | Windows reserved names (`CON`, `NUL`, ...) in `add`, `branch` and, on Windows, `checkout` and `merge` | S | Done (merged #39, ADR 0031); learner defend pending |
 | M001-H1f | Size limit when reading and writing objects | S | Done (merged #40, ADR 0032); learner defend pending |
-| M001-H1g | Characters that Windows forbids in names (`?`, `*`, ...): refuse new ones, never stop a checkout halfway (ADR 0034) | S | Reviewed, PR #42 waits for #41 |
+| M001-H1g | Characters that Windows forbids in names (`?`, `*`, ...): refuse new ones, never stop a checkout halfway (ADR 0034) | S | Done (merged #42, ADR 0034); learner defend pending |
 | CI-1 | Move CI to action versions that use a supported Node version (`actions/checkout`, `actions/setup-go`) | S | Done (merged #36) |
-| M001-H1h | A total memory budget for walking trees and for `fsck`: many nested objects just under the size limit can still use up memory (ADR 0033) | S | Reviewed, CI green, PR #41 waits for the merge |
+| M001-H1h | A total memory budget for walking trees and for `fsck`: many nested objects just under the size limit can still use up memory (ADR 0033) | S | Done (merged #41, ADR 0033); learner defend pending |
 | M001-H1c | Journal so that a crash part way through `checkout`, `merge` or `rm` can be finished or undone (ADR 0029 known gap) | L (split it) | Todo |
 | M001-G4 | Sprint 6 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-6.md`, `sprint-6.pdf`); read by the learner |
+| M001-G5 | Sprint 7 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-7.md`, `sprint-7.pdf`); awaiting learner read |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
 | M001-G2 | Study guide for sprint 2 (ADR 0010): full, short PDF, demo output | M | Written (`notes/study-guides/sprint-2.md`, `sprint-2-short.pdf`); awaiting learner read |
 | M001-G3 | Sprint 3 study guide (md + pdf, demo) | S | Done (written, learner has not read it) |
-| M001-H1 | Hardening leftovers: name rules (Windows reserved names, Unicode forms, case-only duplicates), `fsck` (leaf blobs, child kinds, orphans), `Walk` context | M | Split: H1a, H1b (done), H1c (journal), H1d to H1f (sprint 7). Left here: Unicode forms (needs a normaliser, not in the standard library) and a `Walk` context (when a server needs it) |
+| M001-H1 | Hardening leftovers: name rules (Windows reserved names, Unicode forms, case-only duplicates), `fsck` (leaf blobs, child kinds, orphans), `Walk` context | M | Split: H1a, H1b (done), H1c (journal), H1d to H1h (done, sprint 7). Left here: Unicode forms (needs a normaliser, not in the standard library) and a `Walk` context (when a server needs it) |
 | M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
 | M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Done (merged #22, ADR 0021); learner defend pending |
 | M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff); write its ADR and acceptance criteria | S | After M001 |
