@@ -14,4 +14,6 @@
   - `merge` on Linux or macOS accepts such a name if the other branch already holds it, and `fsck` does not report it, as in ADR 0031.
   - Windows must repair the branch that holds the name: `rm` and commit on that branch. A person who repairs it on a new branch instead cannot go back to the old one on that computer, because its file would have to be written.
   - If `HEAD` names a branch that itself has such a character, most commands fail on Windows until `.joat/HEAD` is edited by hand or the branch is renamed elsewhere. Only branches made before this rule can have such a name.
+  - On a disk that Linux and Windows share, Linux can create a file such as `what?.txt` in the working folder. Windows then lists it but cannot open it, so `status` and the commands that need it fail there until the file is renamed on Linux, and `merge --abort` leaves it as it is (by reading the code, not tried).
+  - `merge --abort` does not say that a file was restored in the index only; `status` shows it.
 - **Revisit if:** Git import is built (ADR 0003), or someone needs such a name on Linux.

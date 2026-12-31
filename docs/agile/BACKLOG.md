@@ -37,9 +37,9 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-H1d | Names that differ only in letter case: refuse new ones, never overwrite one with the other, allow case-only renames | M | Done (merged #38, ADR 0030); learner defend pending |
 | M001-H1e | Windows reserved names (`CON`, `NUL`, ...) in `add`, `branch` and, on Windows, `checkout` and `merge` | S | Done (merged #39, ADR 0031); learner defend pending |
 | M001-H1f | Size limit when reading and writing objects | S | Done (merged #40, ADR 0032); learner defend pending |
-| M001-H1g | Characters that Windows forbids in names (`?`, `*`, ...): refuse new ones, never stop a checkout halfway (ADR 0034) | S | In review (sprint 7) |
+| M001-H1g | Characters that Windows forbids in names (`?`, `*`, ...): refuse new ones, never stop a checkout halfway (ADR 0034) | S | Reviewed, PR #42 waits for #41 |
 | CI-1 | Move CI to action versions that use a supported Node version (`actions/checkout`, `actions/setup-go`) | S | Done (merged #36) |
-| M001-H1h | A total memory budget for walking trees and for `fsck`: many nested objects just under the size limit can still use up memory (ADR 0033) | S | In review (sprint 7) |
+| M001-H1h | A total memory budget for walking trees and for `fsck`: many nested objects just under the size limit can still use up memory (ADR 0033) | S | Reviewed, CI green, PR #41 waits for the merge |
 | M001-H1c | Journal so that a crash part way through `checkout`, `merge` or `rm` can be finished or undone (ADR 0029 known gap) | L (split it) | Todo |
 | M001-G4 | Sprint 6 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-6.md`, `sprint-6.pdf`); read by the learner |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
