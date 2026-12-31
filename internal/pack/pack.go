@@ -40,6 +40,10 @@ const (
 	maxEntryLen = 1 + 2*binary.MaxVarintLen64
 )
 
+// MaxObjects is the largest number of objects in one pack. fsck keeps something for each, and an
+// object costs whoever makes the file only some 50 bytes (ADR 0038).
+const MaxObjects = 5_000_000
+
 // ErrCorrupt means that the file is not a valid pack, or that a part of it is damaged.
 var ErrCorrupt = errors.New("pack is corrupt")
 
@@ -114,7 +118,7 @@ func (p *Writer) Add(id, kind string, body []byte) error {
 	if _, dup := p.index[raw]; dup {
 		return fmt.Errorf("object %s is already in the pack", id)
 	}
-	if len(p.index) == math.MaxInt32 {
+	if len(p.index) == MaxObjects {
 		return errors.New("too many objects for one pack")
 	}
 	var data bytes.Buffer
@@ -195,7 +199,10 @@ func Open(r io.ReaderAt, size int64) (*Pack, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.count = int64(binary.BigEndian.Uint32(tail)) // below 2^32, so the products below cannot overflow
+	p.count = int64(binary.BigEndian.Uint32(tail))
+	if p.count > MaxObjects {
+		return nil, corrupt("%d objects, the limit is %d", p.count, MaxObjects)
+	}
 	p.index = size - trailerSize - p.count*perObject - fanoutSize
 	if p.index < headerSize+p.count*minEntry {
 		return nil, corrupt("%d objects do not fit in %d bytes", p.count, size)
