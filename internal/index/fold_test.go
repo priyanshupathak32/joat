@@ -51,24 +51,33 @@ func TestClashDoesNotRecord(t *testing.T) {
 	}
 }
 
-// Many spellings of one name must not cost their square: they are looked up, not searched (ADR 0039).
-// Now this takes a fraction of a second; a search took about a minute.
+// Many spellings of one name must not cost their square: they are looked up, not searched (ADR
+// 0039). Eight times as many take about 8 times as long; a search took 64 times.
 func TestManySpellingsOfOneName(t *testing.T) {
-	s := Spellings{}
-	start := time.Now()
-	for i := range 200_000 {
-		b := []byte("abcdefghijklmnopqrstuvwxyz")
-		for k := range b {
-			if i>>k&1 == 1 {
-				b[k] -= 'a' - 'A'
+	const name = "abcdefghijklmnopqrstuvwxyz"
+	var s Spellings
+	took := func(n int) time.Duration {
+		best := time.Hour
+		for range 3 { // the fastest one is the least disturbed one
+			s = Spellings{}
+			start := time.Now()
+			for i := range n {
+				b := []byte(name)
+				for k := range b {
+					if i>>k&1 == 1 {
+						b[k] -= 'a' - 'A'
+					}
+				}
+				s.AddExisting(string(b))
 			}
+			best = min(best, time.Since(start))
 		}
-		s.AddExisting(string(b))
+		return best
 	}
-	if d := time.Since(start); d > 15*time.Second {
-		t.Errorf("it took %v", d)
+	if small, large := took(8_000), took(64_000); large > 30*small {
+		t.Errorf("8,000 spellings took %v, 64,000 took %v", small, large)
 	}
-	if part, clash := s.Clash("abcdefghijklmnopqrstuvwxyZ"); part == "" || clash != "abcdefghijklmnopqrstuvwxyz" {
+	if part, clash := s.Clash("abcdefghijklmnopqrstuvwxyZ"); part == "" || clash != name {
 		t.Errorf("%q, %q", part, clash)
 	}
 	if _, clash := s.Clash("ABCDEFghijklmnopqrstuvwxyz"); clash != "" {
