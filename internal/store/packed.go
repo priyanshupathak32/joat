@@ -121,8 +121,9 @@ func LooseDamaged(err error) bool {
 
 const lookups = 10 // how often one lookup may start again
 
-// afterListing is called when a lookup has listed the packs. Tests change the packs here.
-var afterListing = func() {}
+// These are called when a lookup has listed the packs, and before it lists them again. Tests
+// change the packs here.
+var afterListing, beforeSecondListing = func() {}, func() {}
 
 // fromCopies tries the copies of object id until one is good: first loose, then packed for
 // each pack. Both return errAbsent if they do not have it. If no copy is good, the first error
@@ -169,6 +170,7 @@ func fromCopies(repo, id string, loose func() error, packed func(*pack.Pack) err
 			note(err)
 		}
 		if len(names) > 0 || first != nil { // without any pack there was nothing to miss
+			beforeSecondListing()
 			again, err := Packs(repo)
 			if err != nil {
 				note(err)

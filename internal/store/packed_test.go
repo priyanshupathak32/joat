@@ -255,6 +255,34 @@ func TestPacksThatChangeDuringALookup(t *testing.T) {
 		}
 	}
 
+	// A pack is replaced by one of the same name (repack does that with a damaged one): for a
+	// moment it is not there, and the listings do not differ.
+	{
+		dir := t.TempDir()
+		id := write(t, dir, store.KindBlob, "replaced")
+		path := packtest.All(t, dir)
+		n := 0
+		*store.AfterListing = func() {
+			if n++; n == 1 {
+				if err := os.Rename(path, path+".away"); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		*store.BeforeSecondListing = func() {
+			if n == 1 {
+				if err := os.Rename(path+".away", path); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+		_, err := store.ReadBlob(dir, id)
+		*store.AfterListing, *store.BeforeSecondListing = func() {}, func() {}
+		if err != nil {
+			t.Errorf("a pack that was replaced: %v", err)
+		}
+	}
+
 	// A new pack appears, but nothing listed goes away.
 	dir := t.TempDir()
 	other := t.TempDir()

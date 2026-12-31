@@ -101,6 +101,8 @@ func TestCommandsWithPackedObjects(t *testing.T) {
 	packtest.Some(t, filepath.Join(mixed, repo.DirName), []string{tip, blobID})
 	packtest.Some(t, filepath.Join(mixed, repo.DirName), []string{treeID})
 
+	forMerge := cleanCopy(packed)
+
 	want := record(crashtest.Clone(t, base), commands)
 	wantClean := record(cleanCopy(base), clean)
 	for _, part := range []string{"$ fsck\nchecked", "no problems found", "$ checkout dev\nerror: "} {
@@ -122,7 +124,7 @@ func TestCommandsWithPackedObjects(t *testing.T) {
 	}
 
 	// A merge commit contains the time, so only its result is compared.
-	t.Chdir(cleanCopy(packed))
+	t.Chdir(forMerge)
 	runOK(t, "merge", "dev")
 	if b, err := os.ReadFile("sub/deep/c.txt"); err != nil || string(b) != "c\n" {
 		t.Errorf("after the merge: %q, %v", b, err)
