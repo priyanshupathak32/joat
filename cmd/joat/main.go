@@ -727,10 +727,8 @@ func branchCmd(args []string, stdout io.Writer) error {
 // from the same two environment variables as "joat commit".
 func mergeCmd(args []string, stdout io.Writer) error {
 	if len(args) == 1 && args[0] == "--abort" {
-		res, err := merge.Abort(".", func(kept []checkout.Copy) {
-			for _, c := range kept {
-				fmt.Fprintf(stdout, "kept a copy of your version of %s; to see it: joat cat-file %s\n", display(c.Path), c.ID)
-			}
+		res, err := merge.Abort(".", func(c checkout.Copy) {
+			fmt.Fprintf(stdout, "kept a copy of your version of %s; to see it: joat cat-file %s\n", display(c.Path), c.ID)
 		})
 		if err != nil {
 			return err

@@ -417,15 +417,15 @@ var ErrNoMerge = errors.New("there is no merge to abort")
 // It also undoes a merge without conflicts that was interrupted (ADR 0036). There, edits are
 // not expected, so it refuses instead of discarding them (checkout.Abort).
 //
-// discarding is called before the first change, with the discarded files whose content was not
-// stored until then and the IDs under which it is now (ADR 0039).
-func Abort(project string, discarding func([]checkout.Copy)) (Result, error) {
-	return abort(project, discarding, func() error { return nil })
+// stored is called before the first change, for each file about to be discarded whose content was
+// not in the repository until then (ADR 0039).
+func Abort(project string, stored func(checkout.Copy)) (Result, error) {
+	return abort(project, stored, func() error { return nil })
 }
 
 // abort is Abort with a hook that runs after the files are restored and before the record is
 // deleted, so that a test can stop there the way a crash would.
-func abort(project string, discarding func([]checkout.Copy), beforeRemove func() error) (Result, error) {
+func abort(project string, stored func(checkout.Copy), beforeRemove func() error) (Result, error) {
 	var res Result
 	repoDir, err := repo.Check(project)
 	if err != nil {
@@ -463,8 +463,7 @@ func abort(project string, discarding func([]checkout.Copy), beforeRemove func()
 	if err != nil {
 		return res, fmt.Errorf("branch %s: %w", tip.Branch, err)
 	}
-	done, err := checkout.Restore(project, st.Touched, head, func(kept []checkout.Copy) error {
-		discarding(kept)
+	done, err := checkout.Restore(project, st.Touched, head, stored, func() error {
 		// From here until the record is gone, the files are a mix that must never be
 		// committed: restored files would otherwise look like resolved ones.
 		st.Ready = false
