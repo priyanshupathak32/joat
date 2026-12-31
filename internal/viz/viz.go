@@ -233,6 +233,11 @@ func objects(repoDir string, d *drawer, order []string, commits map[string]commi
 		if err != nil {
 			return "", err
 		}
+		// One edge per entry, all counted before the walk goes into a subfolder: entries stays in
+		// memory until it comes back (ADR 0033).
+		if d.edges += len(entries); d.edges > maxEdges {
+			return "", ErrTooBig
+		}
 		for _, e := range entries {
 			var child string
 			if e.Mode == tree.ModeDir {
@@ -243,7 +248,7 @@ func objects(repoDir string, d *drawer, order []string, commits map[string]commi
 			if err != nil {
 				return "", err
 			}
-			if err := d.edge("%s -->|\"%s\"| %s", a, label(e.Name), child); err != nil {
+			if err := d.node("%s -->|\"%s\"| %s", a, label(e.Name), child); err != nil { // an edge, counted above
 				return "", err
 			}
 		}

@@ -21,3 +21,4 @@
   - The limit is per object. Many objects just under it can still fill a disk, and also memory: walking a tree keeps the decoded list of every folder above the current one, and `fsck` keeps the child IDs and problems it has found. Measured on 2026-12-31: a chain of 30 nested folders near the limit takes 9 MB on disk, and walking it (as `status`, `checkout` and `merge` do) used about 1.4 GB of heap at its peak. The cost of `fsck` was not measured. The code is older than this story; a total budget for a walk is a separate story (M001-H1h), needed before objects come from other people. A server needs a quota as well.
   - The index, `HEAD`, branch files and the merge record are read without a limit.
 - **Revisit if:** people need larger files (then stream them, option 3), or objects arrive over a network (M003).
+- **Update (2026-12-31):** the memory gap for many nested objects is handled by [ADR 0033](0033-memory-budget-for-walks.md).

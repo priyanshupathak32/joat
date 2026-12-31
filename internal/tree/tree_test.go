@@ -669,11 +669,11 @@ func TestFlattenStopsAtThePathByteBudget(t *testing.T) {
 	}
 	old := maxFlatBytes
 	defer func() { maxFlatBytes = old }()
-	maxFlatBytes = 4*502 - 1 // four paths of 502 bytes each, one byte short
+	maxFlatBytes = 4 + 4*502 - 1 // four folders of 1 byte, four files of 502, one byte short
 	if _, err := Flatten(repo, root); !errors.Is(err, ErrCorrupt) {
 		t.Errorf("Flatten over the byte budget err = %v, want ErrCorrupt", err)
 	}
-	maxFlatBytes = 4 * 502
+	maxFlatBytes = 4 + 4*502
 	if got, err := Flatten(repo, root); err != nil || len(got) != 4 {
 		t.Errorf("Flatten at exactly the budget = %d files, %v; want 4, nil", len(got), err)
 	}
@@ -715,5 +715,34 @@ func TestBuildNamesTheFolderThatIsTooLarge(t *testing.T) {
 	}
 	if n := countObjects(t, repo); n != 1 {
 		t.Errorf("%d objects, want only the blob", n)
+	}
+}
+
+// Every folder above the current one stays in memory, so a folder must count when it is loaded.
+// The deepest folder is missing: a walk that counts too late gets there and says so.
+func TestFlattenCountsAFolderBeforeGoingDeeper(t *testing.T) {
+	repo := t.TempDir()
+	file := blob(t, repo, "x")
+	id := strings.Repeat("0", 64) // not stored
+	for range 4 {
+		body := ModeDir + " " + id + " a\n" + ModeFile + " " + file + " b\n" + ModeFile + " " + file + " c\n"
+		var err error
+		if id, err = store.WriteObject(repo, store.KindTree, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries, size := maxFlatEntries, maxFlatBytes
+	defer func() { maxFlatEntries, maxFlatBytes = entries, size }()
+	if _, err := Flatten(repo, id); err == nil || errors.Is(err, ErrCorrupt) {
+		t.Fatalf("without a low limit: %v, want the missing folder", err)
+	}
+	maxFlatEntries = 11 // four folders of three entries are 12
+	if _, err := Flatten(repo, id); !errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "entries") {
+		t.Errorf("%v, want the entry limit", err)
+	}
+	maxFlatEntries = entries
+	maxFlatBytes = 3 + 9 + 15 + 21 - 1 // the paths of the four levels, one byte short
+	if _, err := Flatten(repo, id); !errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "paths") {
+		t.Errorf("%v, want the path limit", err)
 	}
 }

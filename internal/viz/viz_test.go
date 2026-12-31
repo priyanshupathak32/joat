@@ -15,6 +15,8 @@ import (
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/stage"
+	"github.com/priyanshupathak32/joat/internal/store"
+	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
 type fixture struct {
@@ -447,5 +449,28 @@ func TestObjectsDefaultsToFewCommits(t *testing.T) {
 	}
 	if err := Graph(f.rd, Options{Objects: true, Commits: 20}, &bytes.Buffer{}); !errors.Is(err, ErrTooBig) {
 		t.Errorf("-n 20 --objects: err = %v, want ErrTooBig", err)
+	}
+}
+
+// The deepest folder is missing: a walk that counts a folder's entries only after its
+// subfolders gets there and says so.
+func TestEdgesAreCountedBeforeGoingDeeper(t *testing.T) {
+	f := twoCommits(t, "second")
+	id := strings.Repeat("0", 64) // not stored
+	for range 6 {
+		var body strings.Builder
+		fmt.Fprintf(&body, "%s %s a\n", tree.ModeDir, id)
+		for i := range 99 {
+			fmt.Fprintf(&body, "%s %s b%02d\n", tree.ModeFile, strings.Repeat("1", 64), i)
+		}
+		var err error
+		if id, err = store.WriteObject(f.rd, store.KindTree, []byte(body.String())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	d := newDrawer()
+	err := objects(f.rd, d, []string{"c"}, map[string]commit.Commit{"c": {Tree: id}})
+	if !errors.Is(err, ErrTooBig) {
+		t.Errorf("%v, want ErrTooBig", err)
 	}
 }
