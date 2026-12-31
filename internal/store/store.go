@@ -50,7 +50,7 @@ var ErrWrongType = errors.New("object has a different type")
 var ErrTooLarge = errors.New("object is too large")
 
 // MaxBlobSize is the largest file JoAT stores. Objects are held in memory as a whole, and a
-// few kilobytes of zlib data can expand to gigabytes, so reading needs a bound (ADR 0032).
+// few megabytes of zlib data can expand to gigabytes, so reading needs a bound (ADR 0032).
 const MaxBlobSize = 512 << 20
 
 // maxSize returns the largest body an object of a (valid) kind may have. Writing and reading
