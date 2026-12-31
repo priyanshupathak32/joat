@@ -19,7 +19,8 @@ for c in $(git -C /repo rev-list --reverse "${REV:-HEAD}"); do
   rm -f .joat/index
   /tmp/joat add . >/dev/null
   /tmp/joat commit -m "$c" >/dev/null 2>&1 || continue # nothing changed
-  git add -A && git commit -q -m "$c"
+  git add -A -f -- . ':!.joat'
+  git commit -q --allow-empty -m "$c"
   n=$((n+1))
 done
 # show NAME FOLDER...: bytes in files, and in blocks of 4 KiB
