@@ -41,6 +41,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | CI-1 | Move CI to action versions that use a supported Node version (`actions/checkout`, `actions/setup-go`) | S | Done (merged #36) |
 | M001-H1h | A total memory budget for walking trees and for `fsck`: many nested objects just under the size limit can still use up memory (ADR 0033) | S | Done (merged #41, ADR 0033); learner defend pending |
 | M001-H1c | Journal so that a crash part way through `checkout`, `merge` or `rm` can be finished or undone (ADR 0029 known gap) | L (split it) | Todo |
+| M001-P1 | Benchmarks for `fsck`, `status`, `add`, `checkout` and the text comparison inside `diff` (not the whole command), also against an older commit (ADR 0035) | S | In review |
 | M001-G4 | Sprint 6 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-6.md`, `sprint-6.pdf`); read by the learner |
 | M001-G5 | Sprint 7 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-7.md`, `sprint-7.pdf`); awaiting learner read |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
