@@ -32,6 +32,11 @@ var ErrDirty = errors.New("you have changes that checkout would lose")
 // written: untracked for a switch, possibly staged for "merge --abort".
 var ErrConflict = errors.New("files are in the way")
 
+// ErrLastCopy is returned when the stored copy of a tracked file is needed, to delete or
+// replace the file safely or as part of the result, but cannot be read, so that the file in
+// the working folder may be the only copy left.
+var ErrLastCopy = errors.New("the working folder may hold the only copy of a file")
+
 // ErrNoSuchBranch is returned when the branch does not exist.
 var ErrNoSuchBranch = errors.New("no such branch")
 
@@ -168,9 +173,10 @@ func RequireClean(project string) error {
 // MoveTo changes the working folder and the index of the repository at project from the
 // files of one commit (from: path to blob ID; nil for a branch with no commits) to the files
 // of another (to). The tree must already be clean (RequireClean). It refuses, before
-// changing anything, when a blob to be written is missing or corrupt, or when an untracked
-// item is in the way. label names the source of "to" in error messages ("branch x").
-// Order of work: verify blobs, check conflicts, delete, write, then the index. It does not
+// changing anything, when a blob to be written is missing or corrupt, when that is so for the
+// old version of a file it would delete or replace (ErrLastCopy), or when an untracked item is
+// in the way. label names the source of "to" in error messages ("branch x").
+// Order of work: verify blobs (old, then new), check conflicts, delete, write, then the index. It does not
 // touch HEAD or any branch: the caller does that last, because moving the pointer is what
 // makes the change official (ADR 0017, ADR 0023). It returns how many files were written
 // and removed.
@@ -204,11 +210,36 @@ func MoveToAfter(project string, from, to map[string]string, label string, befor
 		return 0, 0, err
 	}
 
-	// Every blob to be written must be intact before anything changes.
+	// The old version of every file that is deleted or replaced must be readable: if the store
+	// cannot give it back, the file in the working folder may be the last copy (ADR 0036).
+	intact := map[string]bool{} // blob IDs already read, so that each is read once here
+	var lost []lostCopy
+	for _, paths := range [][]string{remove, write} {
+		for _, p := range paths {
+			id, tracked := from[p]
+			if !tracked || intact[id] {
+				continue
+			}
+			if _, err := store.ReadBlob(repoDir, id); err != nil {
+				lost = append(lost, lostCopy{p, id, err})
+				continue
+			}
+			intact[id] = true
+		}
+	}
+	if len(lost) > 0 {
+		return 0, 0, lastCopyError(lost)
+	}
+	// So must every blob to be written, before anything changes.
 	for _, p := range write {
+		if intact[to[p]] {
+			continue
+		}
 		if _, err := store.ReadBlob(repoDir, to[p]); err != nil {
+			err = ExplainUnreadable(from, to[p], err)
 			return 0, 0, fmt.Errorf("%s: file %s: %w", label, textsafe.Quote(p), err)
 		}
+		intact[to[p]] = true
 	}
 
 	// Nothing untracked may be in the way.
@@ -263,6 +294,58 @@ func MoveToAfter(project string, from, to map[string]string, label string, befor
 		return 0, 0, err
 	}
 	return len(write), len(remove), nil
+}
+
+// lostCopy is a tracked file whose stored copy, blob id, cannot be read because of err.
+type lostCopy struct {
+	path, id string
+	err      error
+}
+
+// lastCopyError names the files (never none) and says how to store them again. It is for a
+// clean tree, where the file in the working folder still has exactly the lost content.
+// "joat add" writes a missing object, but takes one that is there for good, so a damaged one
+// has to be deleted first.
+func lastCopyError(lost []lostCopy) error {
+	var missing, damaged, tooLarge, paths, objects []string
+	for _, l := range lost {
+		paths = append(paths, l.path)
+		switch {
+		case errors.Is(l.err, store.ErrNotFound):
+			missing = append(missing, l.path)
+		case errors.Is(l.err, store.ErrCorrupt):
+			damaged = append(damaged, l.path)
+			objects = append(objects, repo.DirName+"/objects/"+l.id[:2]+"/"+l.id[2:])
+		case errors.Is(l.err, store.ErrTooLarge): // stored before there was a limit, or damaged
+			tooLarge = append(tooLarge, l.path)
+		}
+	}
+	var advice []string
+	if len(missing) > 0 {
+		advice = append(advice, "run joat add on "+named(missing)+" to store it again")
+	}
+	if len(damaged) > 0 {
+		advice = append(advice, "delete the damaged "+named(objects)+", then run joat add on "+named(damaged))
+	}
+	if len(tooLarge) > 0 {
+		advice = append(advice, "stop tracking "+named(tooLarge)+" with joat rm --cached and commit; the file stays")
+	}
+	if len(advice) == 0 {
+		advice = append(advice, "see joat fsck")
+	}
+	return fmt.Errorf("%w (%s): the stored copy cannot be read; %s: %w", ErrLastCopy, named(paths), strings.Join(advice, "; "), lost[0].err)
+}
+
+// ExplainUnreadable improves err, the failure to read blob id, if a file of the current
+// commit (from: path to blob ID) has that content: then the working folder, which must be
+// clean, can supply it, and the error says how. Otherwise it returns err as it is.
+func ExplainUnreadable(from map[string]string, id string, err error) error {
+	for _, p := range slices.Sorted(maps.Keys(from)) {
+		if from[p] == id {
+			return lastCopyError([]lostCopy{{p, id, err}})
+		}
+	}
+	return err
 }
 
 func named(paths []string) string {

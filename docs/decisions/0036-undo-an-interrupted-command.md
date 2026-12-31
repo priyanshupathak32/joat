@@ -1,6 +1,6 @@
 # 0036 - Undoing a `checkout` or `merge` that was interrupted
 
-- **Status:** proposed (2026-12-31). The learner chose the story and asked for the design before any code; the design is Claude's. Story: M001-H1c, split into H1c1 to H1c4 below.
+- **Status:** accepted by the learner (2026-12-31), who chose the story and asked for the design before any code; the design is Claude's. Story: M001-H1c, split into H1c1 to H1c4 below.
 - **Context:** `checkout` and `merge` change many files, then the index, then HEAD or the branch. If the process ends in between (killed, computer off) or a step fails (disk full, a file held open), the project is a mix of two commits. What happens then was tried on 2026-12-31 on Linux, by recreating the states a crash leaves (the moment around a folder's change of case, in row 3, comes from reading the code):
 
   | Interrupted | State | Way out today |
@@ -65,4 +65,5 @@
   - Another program that changes files during the undo is not noticed, as in ADR 0029.
   - If an old version becomes unreadable between the interruption and the undo, the undo refuses. `joat fsck` names the object.
   - A crash can still leave a branch's `.lock` file (ADR 0014), which must then be deleted by hand before the command is run again.
+  - **The check of H1c1 always refuses safely, but its advice has limits.** For a file over the size limit, stored before there was one (ADR 0032), "stop tracking it" helps when the other version does not have the file; if that version has changed or renamed it, more has to be done by hand. If several files are unreadable for different reasons, one that cannot be opened (no permission, for example) is named without its reason until the others are repaired. And when a merge with conflicts is finished by `joat commit`, a missing stored copy of a file the merge left alone is reported without the advice; `joat add` on that file repairs it.
 - **Revisit if:** people want to finish instead of undo, or a new command changes many files.

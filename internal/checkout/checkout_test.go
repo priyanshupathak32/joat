@@ -1,7 +1,10 @@
 package checkout
 
 import (
+	"bytes"
+	"compress/zlib"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -1058,5 +1061,150 @@ func TestRestoreOfNamesThatCannotExist(t *testing.T) {
 	}
 	if _, _, _, err := Restore(dir, paths, want, nil); err != nil { // and again
 		t.Error(err)
+	}
+}
+
+// damages are the two ways a stored copy becomes unreadable.
+var damages = map[string]func(path string) error{
+	"missing": os.Remove,
+	"corrupt": func(path string) error {
+		if err := os.Remove(path); err != nil { // objects are read-only
+			return err
+		}
+		return os.WriteFile(path, []byte("junk"), 0o644)
+	},
+}
+
+func objectFile(dir, id string) string { return filepath.Join(rd(dir), "objects", id[:2], id[2:]) }
+
+// A clean file whose stored copy cannot be read is the only copy left (M001-H1c1).
+func TestSwitchKeepsTheLastReadableCopy(t *testing.T) {
+	for damage, do := range damages {
+		// sub/b.txt is deleted by the switch and sorts after gone.txt; a.txt is replaced, which
+		// happens after both deletions. A check made on the way would come too late.
+		for _, p := range []string{"sub/b.txt", "a.txt"} {
+			t.Run(damage+" "+p, func(t *testing.T) {
+				dir := twoBranches(t)
+				object := objectFile(dir, blobID(t, dir, "main", p))
+				if err := do(object); err != nil {
+					t.Fatal(err)
+				}
+				before := snapshot(t, dir)
+				_, err := Switch(dir, "dev")
+				if !errors.Is(err, ErrLastCopy) || !strings.Contains(err.Error(), p) {
+					t.Fatalf("err = %v, want ErrLastCopy naming %s", err, p)
+				}
+				if snapshot(t, dir) != before {
+					t.Error("a refused checkout changed the folder")
+				}
+
+				// The advice in the message must work.
+				if damage == "corrupt" {
+					rel, _ := filepath.Rel(dir, object)
+					if !strings.Contains(err.Error(), filepath.ToSlash(rel)) {
+						t.Errorf("the message does not name the damaged object %s: %v", rel, err)
+					}
+					if err := os.Remove(object); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := stage.Add(dir, []string{p}); err != nil {
+					t.Fatal(err)
+				}
+				want := read(t, dir, p)
+				for _, branch := range []string{"dev", "main"} {
+					if _, err := Switch(dir, branch); err != nil {
+						t.Fatalf("after storing the file again: %v", err)
+					}
+				}
+				if got := read(t, dir, p); got != want {
+					t.Errorf("%s = %q after switching there and back, want %q", p, got, want)
+				}
+			})
+		}
+	}
+}
+
+// A file that the switch does not touch is not at risk, so its stored copy is not needed.
+func TestSwitchIgnoresDamageToAFileItKeeps(t *testing.T) {
+	dir := project(t)
+	put(t, dir, "keep.txt", "same on both")
+	save(t, dir, "one", "keep.txt")
+	saveOn(t, dir, "dev", map[string]string{"keep.txt": "same on both", "new.txt": "n"})
+	if err := os.Remove(objectFile(dir, store.HashBlob([]byte("same on both")))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Switch(dir, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, dir, "keep.txt"); got != "same on both" {
+		t.Errorf("keep.txt = %q", got)
+	}
+}
+
+// A renamed file has the same blob before and after; the message must name the file that is
+// there, not the new name.
+func TestSwitchAcrossARenameWithALostCopy(t *testing.T) {
+	dir := project(t)
+	put(t, dir, "old.txt", "moved")
+	save(t, dir, "one", "old.txt")
+	saveOn(t, dir, "dev", map[string]string{"a-new.txt": "moved"})
+	if err := os.Remove(objectFile(dir, store.HashBlob([]byte("moved")))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Switch(dir, "dev"); !errors.Is(err, ErrLastCopy) || !strings.Contains(err.Error(), `joat add on "old.txt"`) {
+		t.Fatalf("err = %v, want ErrLastCopy with advice for old.txt", err)
+	}
+	if _, err := stage.Add(dir, []string{"old.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Switch(dir, "dev"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// All lost copies are named at once, each with the advice for its kind of damage.
+func TestSwitchNamesEveryLostCopy(t *testing.T) {
+	dir := twoBranches(t)
+	damaged := objectFile(dir, blobID(t, dir, "main", "sub/b.txt"))
+	if err := errors.Join(damages["missing"](objectFile(dir, blobID(t, dir, "main", "a.txt"))),
+		damages["missing"](objectFile(dir, blobID(t, dir, "main", "gone.txt"))), damages["corrupt"](damaged)); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Switch(dir, "dev")
+	if err == nil {
+		t.Fatal("switched")
+	}
+	for _, want := range []string{`joat add on "gone.txt", "a.txt" to`, `then run joat add on "sub/b.txt"`, filepath.Base(damaged)} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the message lacks %q: %v", want, err)
+		}
+	}
+}
+
+// A stored file over the size limit (ADR 0032) cannot be added again; the way out is to stop
+// tracking it. The object here only claims that size, which reads the same.
+func TestSwitchAwayFromAFileOverTheLimit(t *testing.T) {
+	dir := twoBranches(t)
+	object := objectFile(dir, blobID(t, dir, "main", "gone.txt"))
+	if err := os.Remove(object); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	fmt.Fprintf(zw, "blob %d\x00g", int64(store.MaxBlobSize)+1)
+	if err := errors.Join(zw.Close(), os.WriteFile(object, buf.Bytes(), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Switch(dir, "dev"); !errors.Is(err, ErrLastCopy) || !strings.Contains(err.Error(), "joat rm --cached") {
+		t.Fatalf("err = %v, want ErrLastCopy with advice to stop tracking", err)
+	}
+	dropFromIndex(t, dir, "gone.txt") // what "joat rm --cached" does
+	save(t, dir, "untrack", "a.txt")
+	if _, err := Switch(dir, "dev"); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(t, dir, "gone.txt"); got != "g" {
+		t.Errorf("gone.txt = %q, it should have stayed", got)
 	}
 }
