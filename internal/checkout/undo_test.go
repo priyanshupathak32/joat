@@ -3,7 +3,6 @@ package checkout
 import (
 	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/priyanshupathak32/joat/internal/crashtest"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/operation"
 	"github.com/priyanshupathak32/joat/internal/refs"
@@ -19,91 +19,14 @@ import (
 	"github.com/priyanshupathak32/joat/internal/store"
 )
 
-// crash is what a test panics with to end a command between two changes to the disk. Like the
-// end of a process, it skips the command's own error handling.
-type crash struct{}
-
-// crashAt runs f and ends it before its n-th change to the disk, counted from 1. It reports
-// whether f got that far; if not, f ran to its end and err is its result.
-func crashAt(t *testing.T, n int, f func() error) (crashed bool, err error) {
+func crashAt(t *testing.T, n int, f func() error) (bool, error) {
 	t.Helper()
-	old := beforeChange
-	defer func() {
-		beforeChange = old
-		if r := recover(); r != nil {
-			if _, ok := r.(crash); !ok {
-				panic(r)
-			}
-			crashed = true
-		}
-	}()
-	beforeChange = func() {
-		if n--; n == 0 {
-			panic(crash{})
-		}
-	}
-	return false, f()
+	return crashtest.At(&BeforeChange, n, f)
 }
 
-// state describes everything that an undo must bring back: files with their content, folders,
-// the spelling of both, the index entries, HEAD and the branches.
-func state(t *testing.T, dir string) string {
-	t.Helper()
-	var sb strings.Builder
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.IsDir() && p == rd(dir) {
-			return filepath.SkipDir
-		}
-		rel, _ := filepath.Rel(dir, p)
-		fmt.Fprintf(&sb, "%s %v", filepath.ToSlash(rel), d.Type())
-		if d.Type().IsRegular() {
-			b, err := os.ReadFile(p)
-			if err != nil {
-				return err
-			}
-			fmt.Fprintf(&sb, " %q", b)
-		}
-		sb.WriteString("\n")
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ix, err := index.Read(rd(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	head, err := refs.Head(rd(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fmt.Fprintf(&sb, "index %v\nHEAD %s\n", ix.Entries(), head)
-	branches, err := refs.List(rd(dir))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, b := range branches {
-		id, _, err := refs.Branch(rd(dir), b)
-		if err != nil {
-			t.Fatal(err)
-		}
-		fmt.Fprintf(&sb, "branch %s %s\n", b, id)
-	}
-	return sb.String()
-}
+func state(t *testing.T, dir string) string { t.Helper(); return crashtest.State(t, dir) }
 
-// clone copies a project, so that one that is slow to build can be used many times.
-func clone(t *testing.T, dir string) string {
-	t.Helper()
-	to := filepath.Join(t.TempDir(), "p")
-	if err := os.CopyFS(to, os.DirFS(dir)); err != nil {
-		t.Fatal(err)
-	}
-	return to
-}
+func clone(t *testing.T, dir string) string { t.Helper(); return crashtest.Clone(t, dir) }
 
 func unfinished(dir string) bool {
 	_, err := os.Lstat(operation.Path(rd(dir)))
@@ -167,7 +90,7 @@ func toDev(dir string) func() error {
 }
 
 func abort(dir string) func() error {
-	return func() error { _, err := Abort(dir); return err }
+	return func() error { _, err := Abort(dir, operation.Checkout); return err }
 }
 
 // A checkout that ends before any of its changes can be undone, and then run again.
@@ -241,10 +164,10 @@ func TestAbortCanBeInterruptedAndRunAgain(t *testing.T) {
 			before := state(t, base)
 			reruns := 0
 			total := 0
-			old := beforeChange
-			beforeChange = func() { total++ }
+			old := BeforeChange
+			BeforeChange = func() { total++ }
 			err := toDev(clone(t, base))()
-			beforeChange = old
+			BeforeChange = old
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -462,8 +385,8 @@ func TestRecordAfterAFailedFolderRename(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		n, old := 0, beforeChange
-		beforeChange = func() {
+		n, old := 0, BeforeChange
+		BeforeChange = func() {
 			if n++; n == 3 { // 1: the record, 2: Aa, 3: Bb
 				away("Bb")
 				if stuck {
@@ -472,7 +395,7 @@ func TestRecordAfterAFailedFolderRename(t *testing.T) {
 			}
 		}
 		err := toDev(dir)()
-		beforeChange = old
+		BeforeChange = old
 		if err == nil || errors.Is(err, errLeftRenamed) != stuck || unfinished(dir) != stuck {
 			t.Fatalf("stuck %v: err = %v, record: %v", stuck, err, unfinished(dir))
 		}
@@ -503,6 +426,35 @@ func TestAbortWithNothingToUndo(t *testing.T) {
 	before := state(t, dir)
 	if err := abort(dir)(); !errors.Is(err, ErrNothingToAbort) || unfinished(dir) || state(t, dir) != before {
 		t.Errorf("complete: %v, record left: %v", err, unfinished(dir))
+	}
+}
+
+// The branch that a complete checkout came from no longer matters, even if it is damaged.
+func TestCompleteCheckoutWithADamagedOldBranch(t *testing.T) {
+	dir := twoBranches(t)
+	rec := operation.Record{Command: operation.Checkout, Branch: "dev", Target: "main",
+		Commit: tipOf(t, dir, "dev"), TargetCommit: tipOf(t, dir, "main"), Token: operation.NewToken()}
+	if err := errors.Join(rec.Write(rd(dir)), os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "dev"), []byte("junk"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckUnfinished(rd(dir)); err != nil || unfinished(dir) {
+		t.Errorf("CheckUnfinished = %v, record left: %v", err, unfinished(dir))
+	}
+	// An unfinished one needs that branch, and says how to go on without it.
+	rec.Target, rec.Branch = "dev", "main"
+	rec.Commit, rec.TargetCommit = rec.TargetCommit, rec.Commit
+	if err := errors.Join(rec.Write(rd(dir)), os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "main"), []byte("junk"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckUnfinished(rd(dir)); err == nil || !strings.Contains(err.Error(), "was at commit "+rec.Commit) || !strings.Contains(err.Error(), "deleting") {
+		t.Errorf("CheckUnfinished = %v, want both ways out", err)
+	}
+	// Following the first one: repair the branch, then undo.
+	if err := os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "main"), []byte(rec.Commit+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := abort(dir)(); err != nil || unfinished(dir) {
+		t.Errorf("undo after the repair: %v", err)
 	}
 }
 
@@ -555,9 +507,9 @@ func TestRecordAfterAFailedCheckout(t *testing.T) {
 
 	before := state(t, dir)
 	n := 0
-	old := beforeChange
-	defer func() { beforeChange = old }()
-	beforeChange = func() {
+	old := BeforeChange
+	defer func() { BeforeChange = old }()
+	BeforeChange = func() {
 		if n++; n == 2 { // the record is there: now block the folder that the checkout needs
 			put(t, dir, "new", "appeared meanwhile")
 		}
@@ -582,15 +534,15 @@ func TestRecordAfterAFailedCheckout(t *testing.T) {
 func TestAbortReportsAFolderItCannotRemove(t *testing.T) {
 	dir := halfWay(t, content{"a": "1"}, content{"a": "2", "new/n": "n", "marker": "m"})
 	folder := filepath.Join(dir, "new")
-	old := beforeChange
-	defer func() { beforeChange = old }()
-	beforeChange = func() {
+	old := BeforeChange
+	defer func() { BeforeChange = old }()
+	BeforeChange = func() {
 		if entries, err := os.ReadDir(folder); err == nil && len(entries) == 0 {
 			put(t, dir, "new/late", "mine")
 		}
 	}
 	err := abort(dir)()
-	beforeChange = old
+	BeforeChange = old
 	if err == nil || !strings.Contains(err.Error(), `folder "new"`) || !unfinished(dir) || read(t, dir, "new/late") != "mine" {
 		t.Fatalf("err = %v, record: %v", err, unfinished(dir))
 	}

@@ -21,6 +21,9 @@ func TestWriteReadRemove(t *testing.T) {
 	for _, commit := range []string{strings.Repeat("a", 64), ""} {
 		want := sample()
 		want.Commit = commit
+		if commit == "" {
+			want.Command = Merge
+		}
 		if err := want.Write(dir); err != nil {
 			t.Fatal(err)
 		}

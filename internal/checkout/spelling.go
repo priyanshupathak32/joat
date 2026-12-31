@@ -214,7 +214,7 @@ func respellFolders(root string, write []string) (undo func(error) error, err er
 					if fi, err := os.Lstat(old); err != nil || !fi.IsDir() {
 						break // a file that is about to go
 					}
-					beforeChange()
+					BeforeChange()
 					if err := retry(func() error { return os.Rename(old, path) }); err != nil {
 						return nil, undo(fmt.Errorf("rename folder %s to %s (is it open in another program?): %w", textsafe.Quote(stored), textsafe.Quote(part), err))
 					}

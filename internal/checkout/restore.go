@@ -17,7 +17,7 @@ import (
 )
 
 // Restore sets each of paths, in the working folder and the index, to its version in want
-// (path to blob ID), or deletes it if want has none. Unlike MoveTo it overwrites whatever
+// (path to blob ID), or deletes it if want has none. Unlike Change it overwrites whatever
 // plain file is at those paths: that is how "merge --abort" discards the merge (ADR 0026).
 // Everything else is left alone, except staged entries that clash with a restored path and
 // whose file is gone: those are dropped from the index and returned in dropped. It checks

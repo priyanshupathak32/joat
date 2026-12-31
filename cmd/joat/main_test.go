@@ -2249,6 +2249,28 @@ func TestCommandsAfterAnInterruptedCheckout(t *testing.T) {
 		t.Errorf("a second abort: %v", err)
 	}
 
+	// The same for a merge: only its own --abort undoes it.
+	rec.Command = operation.Merge
+	if err := rec.Write(".joat"); err != nil {
+		t.Fatal(err)
+	}
+	write("on dev")
+	for _, args := range [][]string{{"add", "."}, {"merge", "dev"}, {"checkout", "--abort"}} {
+		if err := run(args, &bytes.Buffer{}); !errors.Is(err, checkout.ErrUnfinished) || !strings.Contains(err.Error(), "joat merge --abort") {
+			t.Errorf("run(%q) = %v, want ErrUnfinished", args, err)
+		}
+	}
+	if got := runOK(t, "status"); !strings.HasPrefix(got, "A merge of 'dev' did not finish: undo it with joat merge --abort") {
+		t.Errorf("status = %q", got)
+	}
+	if got := runOK(t, "merge", "--abort"); got != "Merge of 'dev' aborted (1 restored, 0 removed)\n" {
+		t.Errorf("abort = %q", got)
+	}
+	if err := run([]string{"merge", "--abort"}, &bytes.Buffer{}); !errors.Is(err, merge.ErrNoMerge) {
+		t.Errorf("a second abort: %v", err)
+	}
+	rec.Command = operation.Checkout
+
 	// A complete checkout whose record was left: status is silent, the next command cleans up.
 	rec.Branch, rec.Commit, rec.Target, rec.TargetCommit = "dev", dev, "main", main
 	if err := rec.Write(".joat"); err != nil {

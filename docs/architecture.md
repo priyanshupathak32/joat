@@ -5,7 +5,7 @@ Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the brow
 ## Built
 
 ### 1. Packages and who imports whom
-Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5; `remove` added 2026-12-28, `operation` 2026-12-31). There are no cycles. `store`, `textsafe`, `diff` and `oplock` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `operation` is the record of a running checkout, from which an interrupted one is undone (ADR 0036); `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
+Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5; `remove` added 2026-12-28, `operation` 2026-12-31). There are no cycles. `store`, `textsafe`, `diff` and `oplock` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `operation` is the record of a running checkout or merge, from which an interrupted one is undone (ADR 0036); `crashtest` (not shown) is used only by tests; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
 
 ```mermaid
 flowchart TD
@@ -14,7 +14,7 @@ flowchart TD
     oplock["oplock<br/>one writing command at a time"]
     remove["remove<br/>joat rm"]
     status["status<br/>joat status"]
-    checkout["checkout<br/>joat checkout, RequireClean, MoveTo"]
+    checkout["checkout<br/>joat checkout, RequireClean, Change, undo"]
     merge["merge<br/>joat merge: fast-forward, three-way"]
     fsck["fsck<br/>joat fsck"]
     viz["viz<br/>joat viz (Mermaid output)"]
@@ -55,6 +55,7 @@ flowchart TD
     merge --> diff
     merge --> store
     merge --> mergestate
+    merge --> operation
     checkout --> mergestate
     checkout --> operation
     cli --> operation
@@ -180,19 +181,19 @@ sequenceDiagram
 ```
 
 ### 3a. Branches, checkout, diff, fsck, viz (Sprint 3)
-`branch` creates a second file under `refs/heads/` holding the same commit ID (ADR 0016). `checkout` refuses unless the tree is clean, then changes the working folder, then the index, and writes `HEAD` last (ADR 0017). Before the first change it records what it is doing in `.joat/OPERATION` and deletes that at the end, so an interrupted checkout can be undone with `joat checkout --abort` (ADR 0036). `diff` compares working files with the index, or with `--staged` the index with the last commit, with a tested line-diff package (ADR 0018). `fsck` only reads: it checks every object's hash, every pointer and the index, and reports damage as problems and oddities as notes (ADR 0019). `viz` prints the commit graph, and with `--objects` the trees, blobs and index, as Mermaid text (ADR 0020).
+`branch` creates a second file under `refs/heads/` holding the same commit ID (ADR 0016). `checkout` refuses unless the tree is clean, then changes the working folder, then the index, and writes `HEAD` last (ADR 0017). Before the first change it records what it is doing in `.joat/OPERATION` and deletes that at the end, so an interrupted checkout can be undone with `joat checkout --abort` (ADR 0036). A merge without conflicts does the same, with `joat merge --abort`. `diff` compares working files with the index, or with `--staged` the index with the last commit, with a tested line-diff package (ADR 0018). `fsck` only reads: it checks every object's hash, every pointer and the index, and reports damage as problems and oddities as notes (ADR 0019). `viz` prints the commit graph, and with `--objects` the trees, blobs and index, as Mermaid text (ADR 0020).
 
 Commands that write take the operation lock `.joat/lock` first; a second one fails at once instead of waiting (ADR 0029).
 
 ### 3b. What `joat merge` does (Sprints 4 and 5)
-`merge` decides from the commit graph (ADR 0022), then either does nothing, moves the branch forward (ADR 0023) or combines two lines of work file by file (ADR 0024), and line by line inside a text file both sides changed (ADR 0025). Where the lines overlap it stops with conflict markers, to be finished with `joat commit` or undone with `joat merge --abort` (ADR 0026). Refusals are checked before the first file changes; the branch pointer always moves last.
+`merge` decides from the commit graph (ADR 0022), then either does nothing, moves the branch forward (ADR 0023) or combines two lines of work file by file (ADR 0024), and line by line inside a text file both sides changed (ADR 0025). Where the lines overlap it stops with conflict markers, to be finished with `joat commit` or undone with `joat merge --abort` (ADR 0026). Refusals are checked before the first file changes; the branch pointer always moves last. A merge without conflicts that is interrupted before that is undone with the same `joat merge --abort`, from its record in `.joat/OPERATION` (ADR 0036).
 
 ```mermaid
 flowchart TD
     start["joat merge branch"] --> q1{"is the branch's commit<br/>the current commit or one of its ancestors?"}
     q1 -- yes --> up["Already up to date<br/>nothing is written"]
     q1 -- no --> q2{"is the current commit<br/>an ancestor of the branch?"}
-    q2 -- yes --> ff["fast-forward<br/>clean tree and branch preflight,<br/>then files and index (MoveTo),<br/>then the branch moves"]
+    q2 -- yes --> ff["fast-forward<br/>clean tree and branch preflight,<br/>then the record OPERATION,<br/>files and index (checkout.Change),<br/>then the branch moves"]
     q2 -- no --> q3{"merge base"}
     q3 -- "none, or two equally good" --> refuse1["refuse<br/>nothing changes"]
     q3 -- "one" --> combine["combine base, ours and theirs<br/>one path at a time (merge.Combine)"]
@@ -203,7 +204,7 @@ flowchart TD
     marks --> del["delete the file, joat rm, joat commit<br/>(resolve by deleting)"]
     marks --> abort["joat merge --abort<br/>restore what the merge changed"]
     lines -- no --> mc
-    combine -- "no conflicts" --> mc["write the trees and a merge commit<br/>(two parents, ours first),<br/>then files and index (MoveTo),<br/>then the branch moves to the merge commit"]
+    combine -- "no conflicts" --> mc["write the trees and a merge commit<br/>(two parents, ours first),<br/>then the record OPERATION,<br/>files and index (checkout.Change),<br/>then the branch moves to the merge commit"]
 ```
 
 ### 4. The states a file moves through
