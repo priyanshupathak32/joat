@@ -3,14 +3,17 @@
 Single source of truth for "where are we". A new session reads this first. Update it at the end of every session. Private sprint logs and learning notes live in `notes/` (git-ignored, ADR 0007).
 
 ## Now
+- **Sprint 7 (started 2026-12-30):** the rest of M001-H1. Sprint file `notes/sprints/sprint-7.md`.
+  - M001-H1d names that differ only in case (ADR 0030): in review on `story/M001-H1d-case-clashes`; eval green (Linux container).
+  - M001-H1e reserved names and M001-H1f size limit: not started.
 - **Sprint 6 (2026-12-28 to 2026-12-30): built and merged;** done once the learner has read the guide (ADR 0010). Sprint file `notes/sprints/sprint-6.md`.
   - M001-R1 `joat rm` (ADR 0027): merged (#33, `main` `d07f907`), CI 4 of 4 on the PR.
   - M001-B3 `checkout -b`, `branch -d` (ADR 0028): merged by the learner 2026-12-30 (#34, `main` `30c9d66`); CI 4 of 4 on the PR after a re-run of the macOS job.
   - M001-H1b operation lock (ADR 0029): merged by the learner 2026-12-30 (#35, `main` `364a9b1`); CI 4 of 4 on `bbd636a`, so the lock is tested on Linux, Windows and macOS.
   - CI-1 `actions/checkout@v7` and `actions/setup-go@v7` (Node 24): merged by the learner 2026-12-30 (#36, `main` `ddec96b`); CI 4 of 4.
-- **Next action:** the learner reads the Sprint 6 guide (`notes/study-guides/sprint-6.md` or `.pdf`), answers B1/B2 and one Sprint 6 defend question, and chooses the Sprint 7 stories.
+- **Next action:** merge the Sprint 7 PRs in order as they turn green, starting with M001-H1d; Claude continues with M001-H1e (reserved names), then M001-H1f (size limit).
 - **Sprint 5 (merged 2026-12-23):** line-level merge (M001-M4a, ADR 0025) and conflicts with `joat merge --abort` (M001-M4b, ADR 0026); PRs #29, #30, #31 merged by the learner. The learner said "do it all": scope, design and code are Claude's. The learner said they have read the Sprint 4 guide; nothing is defended.
-- **After that:** Sprint 7. Claude suggests the rest of M001-H1 (reserved names, case-only clashes, inflated-size cap) before the journal (M001-H1c, to be split first).
+- **After that:** the Sprint 7 guide at sprint end; the journal (M001-H1c, to be split first).
 - **Defend debt:** no story is defended. The learner has read the Sprint 5 guide (2026-12-28) and asked Claude to answer the merge questions, so those answers do not count. Open: B1/B2, then Sprint 6 (why `rm` deletes files before writing the index; why `checkout -b` allows uncommitted changes; why `.joat/lock` is never deleted).
 - **Sprint:** 4 (planned 2026-12-22; all four stories merged the same day). Sprint file: `notes/sprints/sprint-4.md`. The Sprint 2, 3 and 4 reviews and retros are still not held. Sprint 4 study guide written (`notes/study-guides/sprint-4.md`, 731 lines, with `sprint-4.pdf`, `sprint-4-demo.sh` and its captured output); the learner says they have read it. The PDF layout was checked from a screenshot of its source HTML, not the PDF pages.
 - **Sprint 4 (done, merged 2026-12-22):** `joat merge` for the safe cases. Learner decisions: conflicts refuse in v1; a criss-cross merge base is an error; M2 split into M2a and M2b. Merged by the learner: #23 docs, #24 M001-M1 ancestry and merge base (ADR 0022), #25 M001-M2a fast-forward (ADR 0023), #26 M001-M2b three-way merge of whole files (ADR 0024), #27 M001-M3 architecture docs. `main` is at `8cea977`.
@@ -56,6 +59,7 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - H1b critic round 2: 4 minors; fixed (index rename retry on Windows, no unlocked run after a failed check, wider AC5 test), except a tiny `joat init` window documented in ADR 0029.
 - CI-1: action versions that run on Node 24 (#36). The learner merged #34, #35 and #36 and closed the sprint.
 - Wrote the Sprint 6 guide and PDF; four safety checks removed on purpose were each caught by a test. Eval green on `ddec96b`.
+- Started Sprint 7 (the learner chose the rest of M001-H1); built M001-H1d.
 ### 2026-12-28 (session 10)
 - The learner read the Sprint 5 guide and asked Claude to answer the merge questions and resume; nothing defended.
 - Built R1 `rm` (ADR 0027, merged #33), B3 `checkout -b` and `branch -d` (ADR 0028, PR #34) and H1b operation lock (ADR 0029, not pushed). Without the lock, 8 parallel `add`s kept 1 file of 8.

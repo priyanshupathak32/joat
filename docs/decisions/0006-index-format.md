@@ -17,3 +17,4 @@
 - **Known gaps (deferred):** Windows reserved names (`CON`, `NUL`), case-only and Unicode-normalisation duplicates, zero-width characters that HFS+ ignores (CVE-2014-9390 class), hashed NTFS short names, locking between concurrent writers.
 - **Consequences:** the index is human-readable and trivially testable; `status` is slower on big trees; supporting executable files and symlinks needs a later, backward-compatible change (version line makes that possible).
 - **Revisit if:** `status` is too slow on a real tree, paths with newlines are needed, or we add Git interoperability (ADR 0003).
+- **Update (2026-12-30):** the known gap about case-only duplicates is handled by [ADR 0030](0030-names-that-differ-only-in-case.md).

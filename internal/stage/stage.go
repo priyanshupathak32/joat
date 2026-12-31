@@ -37,6 +37,8 @@ type candidate struct {
 // Add stages the given files and folders. project is the repository root (the
 // folder that contains .joat); relative paths in args are relative to it.
 //
+// A new path that differs only in letter case from another one is refused (ErrCaseClash).
+//
 // Every path is checked before anything is stored or staged, so a bad argument
 // leaves the index untouched. (If reading a file fails midway, blobs already stored
 // stay in the object store as unreferenced objects, which is harmless.) Symlinks,
@@ -84,6 +86,9 @@ func Add(project string, args []string) (Result, error) {
 	for _, e := range ix.Entries() {
 		prior = append(prior, e.Path)
 	}
+	if err := checkCase(prior, seen); err != nil {
+		return res, err
+	}
 	changed := false
 	for _, rel := range slices.Sorted(maps.Keys(seen)) {
 		content, err := readChecked(seen[rel])
@@ -118,6 +123,25 @@ func Add(project string, args []string) (Result, error) {
 		}
 	}
 	return res, nil
+}
+
+// ErrCaseClash is returned when two paths differ only in letter case (ADR 0030).
+var ErrCaseClash = errors.New("names differ only in letter case, which Windows and macOS cannot store side by side")
+
+// checkCase refuses a new path if it, or a folder above it, differs only in case from a staged
+// one or from another new one. A path that is already staged is never refused.
+func checkCase(prior []string, seen map[string]candidate) error {
+	names := index.Spellings{}
+	for _, p := range prior {
+		names.AddExisting(p)
+	}
+	for _, rel := range slices.Sorted(maps.Keys(seen)) {
+		if part, clash := names.Add(rel); clash != "" {
+			return fmt.Errorf("%w: %s and %s; rename one, or if %s was renamed, run joat rm on the old name first",
+				ErrCaseClash, q(part), q(clash), q(clash))
+		}
+	}
+	return nil
 }
 
 // dropConflicts removes index entries that cannot coexist with a file at rel: a file

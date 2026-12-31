@@ -28,8 +28,9 @@ import (
 // ErrDirty is returned when staged or changed work would be lost by switching.
 var ErrDirty = errors.New("you have changes that checkout would lose")
 
-// ErrConflict is returned when an untracked item is in the way of a file the switch must write.
-var ErrConflict = errors.New("untracked files are in the way")
+// ErrConflict is returned when something of the person's is in the way of a file that must be
+// written: untracked for a switch, possibly staged for "merge --abort".
+var ErrConflict = errors.New("files are in the way")
 
 // ErrNoSuchBranch is returned when the branch does not exist.
 var ErrNoSuchBranch = errors.New("no such branch")
@@ -59,20 +60,16 @@ func Switch(project, branch string) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	if strings.EqualFold(cur, branch) && cur != branch {
-		// A case-insensitive file system would find the branch file under either spelling.
-		return res, fmt.Errorf("%w: %s (the current branch is spelled %s)", ErrNoSuchBranch, textsafe.Quote(branch), textsafe.Quote(cur))
+	if err := CheckCurrent(repoDir, cur, branch); err != nil {
+		return res, err
 	}
 	if cur == branch { // also true on a fresh repository, where main has no file yet
 		res.Already = true
 		return res, nil
 	}
-	targetID, found, err := refs.Branch(repoDir, branch)
+	targetID, err := FindBranch(repoDir, branch)
 	if err != nil {
 		return res, err
-	}
-	if !found {
-		return res, fmt.Errorf("%w: %s (see: joat branch)", ErrNoSuchBranch, textsafe.Quote(branch))
 	}
 
 	// A merge that stopped on conflicts must be finished or aborted on its own branch.
@@ -182,7 +179,8 @@ func MoveTo(project string, from, to map[string]string, label string) (written, 
 }
 
 // MoveToAfter is MoveTo with a hook: before (if not nil) runs after every check has passed
-// and before the first change. A merge records itself there, so that a record never exists
+// and before the first change to a file; folders may have been renamed in case by then, and
+// are put back if before fails. A merge records itself there, so that a record never exists
 // for a change that was refused.
 func MoveToAfter(project string, from, to map[string]string, label string, before func() error) (written, removed int, err error) {
 	repoDir, err := repo.Check(project)
@@ -216,14 +214,26 @@ func MoveToAfter(project string, from, to map[string]string, label string, befor
 	if err != nil {
 		return 0, 0, err
 	}
-	if err := checkConflicts(root, write, from, to); err != nil {
+	ignoresCase, err := caseInsensitive(root)
+	if err != nil {
+		return 0, 0, err
+	}
+	var renamed map[string]string
+	if ignoresCase {
+		if err := checkCase(to, label); err != nil {
+			return 0, 0, err
+		}
+		renamed = make(map[string]string, len(remove))
+		for _, p := range remove {
+			renamed[index.Fold(p)] = p
+		}
+	}
+	if err := checkConflicts(root, write, from, to, renamed); err != nil {
 		return 0, 0, err
 	}
 
-	if before != nil {
-		if err := before(); err != nil {
-			return 0, 0, err
-		}
+	if err := prepare(root, write, ignoresCase, before); err != nil {
+		return 0, 0, err
 	}
 
 	// Change the working folder, then the index.
@@ -235,7 +245,8 @@ func MoveToAfter(project string, from, to map[string]string, label string, befor
 		pruneEmptyParents(root, path)
 	}
 	for _, p := range write {
-		if err := writeFile(repoDir, root, p, to[p]); err != nil {
+		_, replaces := from[p]
+		if err := writeFile(repoDir, root, p, to[p], replaces); err != nil {
 			return 0, 0, err
 		}
 	}
@@ -266,7 +277,9 @@ func named(paths []string) string {
 // checkConflicts refuses when a path the switch must create is already occupied by
 // something the switch would not remove. A path in "write" that is also in "from" is a
 // tracked file (the tree is clean, so it holds the old content) and is replaced in place.
-func checkConflicts(root string, write []string, from, to map[string]string) error {
+// renamed is nil unless the file system ignores case; then it maps the Fold of each tracked
+// file that goes away to its path.
+func checkConflicts(root string, write []string, from, to, renamed map[string]string) error {
 	var bad []string
 	for _, p := range write {
 		if _, tracked := from[p]; tracked {
@@ -276,12 +289,17 @@ func checkConflicts(root string, write []string, from, to map[string]string) err
 		if err != nil {
 			return fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
 		}
+		// README becoming readme: what is "in the way" is the old file itself, which is deleted
+		// before the new one is written.
+		if old, ok := renamed[index.Fold(p)]; c && ok && sameFile(root, old, p) {
+			c = false
+		}
 		if c {
 			bad = append(bad, p)
 		}
 	}
 	if len(bad) > 0 {
-		return fmt.Errorf("%w: move or delete them first (%s)", ErrConflict, named(bad))
+		return fmt.Errorf("%w: move or delete these untracked files first (%s)", ErrConflict, named(bad))
 	}
 	return nil
 }
@@ -392,8 +410,10 @@ func pruneEmptyParents(root, path string) {
 }
 
 // writeFile writes blob id to the working file for slash path p: into a temp file in the
-// same folder, synced, then renamed over the target.
-func writeFile(repoDir, root, p, id string) error {
+// same folder, synced, then renamed over the target. Unless replace is set, it refuses if
+// there is something at p by then. The checks made earlier rule that out, except when the file
+// system takes two names of one commit for the same file and checkCase does not (ADR 0030).
+func writeFile(repoDir, root, p, id string, replace bool) error {
 	content, err := store.ReadBlob(repoDir, id)
 	if err != nil {
 		return fmt.Errorf("file %s: %w", textsafe.Quote(p), err)
@@ -414,6 +434,15 @@ func writeFile(repoDir, root, p, id string) error {
 	if err := errors.Join(werr, merr, serr, cerr); err != nil {
 		os.Remove(name)
 		return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
+	}
+	if !replace {
+		if _, err := os.Lstat(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			os.Remove(name)
+			return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
+		} else if err == nil {
+			os.Remove(name)
+			return fmt.Errorf("write %s: something is already there; this file system may take two names of the commit for one", textsafe.Quote(p))
+		}
 	}
 	if err := retry(func() error { return os.Rename(name, path) }); err != nil {
 		os.Remove(name)

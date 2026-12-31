@@ -1,8 +1,12 @@
 package merge
 
 import (
+	"maps"
 	"slices"
 	"strings"
+
+	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/textsafe"
 )
 
 // Conflict is a path on which the two sides cannot be combined without a person deciding.
@@ -17,6 +21,7 @@ const (
 	reasonModifyDelete = "changed on one side and deleted on the other"
 	reasonBothAdded    = "added differently on both sides"
 	reasonFileFolder   = "a file on one side and a folder on the other"
+	reasonCase         = "differs only in letter case from "
 )
 
 // Combine merges two snapshots that both descend from base (ADR 0024). Each argument maps a
@@ -29,7 +34,8 @@ const (
 //   - both differ from base, in different ways: a conflict.
 //
 // After that, a result that holds both a file "a" and a file "a/b" is a conflict on "a"
-// (one side made it a file, the other a folder). When there are conflicts the returned map
+// (one side made it a file, the other a folder). A path that comes from theirs and differs
+// only in letter case from one of ours is a conflict too (ADR 0030). When there are conflicts the returned map
 // is nil: a half-combined result must never be used. Conflicts are sorted by path.
 func Combine(base, ours, theirs map[string]string) (map[string]string, []Conflict) {
 	merged, conflicts := combine(base, ours, theirs)
@@ -99,6 +105,26 @@ func combine(base, ours, theirs map[string]string) (map[string]string, []Conflic
 			if _, isFile := merged[rest]; isFile {
 				conflicts = append(conflicts, Conflict{Path: rest, Reason: reasonFileFolder})
 			}
+		}
+	}
+
+	// Names that differ only in case. What ours already holds is accepted as it is; only what
+	// the merge adds is checked. A path in conflict stays in the result, so it counts as well.
+	names := index.Spellings{}
+	for p := range ours {
+		if _, kept := merged[p]; kept {
+			names.AddExisting(p)
+		}
+	}
+	for _, c := range conflicts {
+		names.AddExisting(c.Path)
+	}
+	for _, p := range slices.Sorted(maps.Keys(merged)) {
+		if _, had := ours[p]; had {
+			continue
+		}
+		if _, clash := names.Add(p); clash != "" {
+			conflicts = append(conflicts, Conflict{Path: p, Reason: reasonCase + textsafe.Quote(clash)})
 		}
 	}
 

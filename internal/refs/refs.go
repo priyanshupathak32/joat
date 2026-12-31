@@ -251,6 +251,11 @@ func Create(repoDir, name string) (string, error) {
 	if err := ValidBranch(name); err != nil {
 		return "", err
 	}
+	// ValidBranch refuses ".lock"; where case is ignored, "dev.LOCK" is the lock file of dev too.
+	// Only new names are refused, so that an old branch of that name can still be used.
+	if strings.HasSuffix(strings.ToLower(name), ".lock") {
+		return "", fmt.Errorf("invalid branch name %q: it ends in .lock", name)
+	}
 	cur, err := Head(repoDir)
 	if err != nil {
 		return "", err
@@ -261,6 +266,12 @@ func Create(repoDir, name string) (string, error) {
 	}
 	if !found {
 		return "", fmt.Errorf("%w: commit first, then create a branch", ErrNoCommits)
+	}
+	// Before Branch, which on some systems opens Dev when asked for dev.
+	if stored, err := Spelling(repoDir, name); err != nil {
+		return "", err
+	} else if stored != "" && stored != name {
+		return "", fmt.Errorf("%w: %s (it differs from %s only in letter case)", ErrExists, stored, name)
 	}
 	if _, exists, err := Branch(repoDir, name); err != nil {
 		return "", err
@@ -277,6 +288,30 @@ func Create(repoDir, name string) (string, error) {
 		return "", err
 	}
 	return id, nil
+}
+
+// Spelling returns the name under which a branch is stored: name itself if there is such a
+// branch, else one that differs from it only in letter case, else "". On Windows and usually
+// on macOS both spellings open the same file (ADR 0030). It reads names only, so a damaged
+// branch file does not matter.
+func Spelling(repoDir, name string) (string, error) {
+	entries, err := os.ReadDir(filepath.Join(repoDir, "refs", "heads"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("list branches: %w", err)
+	}
+	other := ""
+	for _, e := range entries {
+		if e.Name() == name {
+			return name, nil
+		}
+		if strings.EqualFold(e.Name(), name) && ValidBranch(e.Name()) == nil {
+			other = e.Name()
+		}
+	}
+	return other, nil
 }
 
 // SetHead makes HEAD name the given branch. It writes a temp file and renames it over HEAD,
