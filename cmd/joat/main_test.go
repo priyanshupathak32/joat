@@ -2382,8 +2382,11 @@ func TestAbortAfterAKilledProcess(t *testing.T) {
 				}
 				out, err := joat(dir, 0, command, "--abort").CombinedOutput()
 				if rec == nil || complete { // before its first change, or after its last but one
-					if err == nil {
-						t.Errorf("change %d: there was nothing to undo, but: %s", n, out)
+					if err == nil || !strings.Contains(string(out), "nothing for this command to undo") && !strings.Contains(string(out), "no merge to abort") {
+						t.Errorf("change %d: there was nothing to undo, but: %v: %s", n, err, out)
+					}
+					if got := crashtest.State(t, dir); (got == before) != (rec == nil) {
+						t.Errorf("change %d: record %v, but the project is\n%s", n, rec, got)
 					}
 					continue
 				}

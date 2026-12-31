@@ -497,7 +497,7 @@ func TestAbortRefusesAnUnclearState(t *testing.T) {
 func TestAFailedCheckoutPutsEverythingBack(t *testing.T) {
 	dir := twoBranches(t)
 	put(t, dir, "new/deep/c.txt", "in the way")
-	if err := toDev(dir)(); !errors.Is(err, ErrConflict) || unfinished(dir) || strings.Contains(err.Error(), "put back") {
+	if err := toDev(dir)(); !errors.Is(err, ErrConflict) || unfinished(dir) || strings.Contains(err.Error(), "as before") {
 		t.Errorf("refused: %v, record: %v", err, unfinished(dir))
 	}
 	if err := os.RemoveAll(filepath.Join(dir, "new")); err != nil {
@@ -514,7 +514,7 @@ func TestAFailedCheckoutPutsEverythingBack(t *testing.T) {
 		}
 	}
 	err := toDev(dir)()
-	if err == nil || !strings.Contains(err.Error(), "everything was put back") || unfinished(dir) {
+	if err == nil || !strings.Contains(err.Error(), "files, index and branch are as before") || unfinished(dir) {
 		t.Fatalf("part way: %v, record: %v", err, unfinished(dir))
 	}
 	if got := read(t, dir, "new"); got != "appeared meanwhile" {
@@ -589,7 +589,7 @@ func TestAFailureAtTheVeryEndIsPutBack(t *testing.T) {
 			dir := clone(t, base)
 			err := failAtTheEnd(t, dir)()
 			BeforeChange = old
-			if !errors.Is(err, errNoHead) || !strings.Contains(err.Error(), "everything was put back") || unfinished(dir) || state(t, dir) != before {
+			if !errors.Is(err, errNoHead) || !strings.Contains(err.Error(), "files, index and branch are as before") || unfinished(dir) || state(t, dir) != before {
 				t.Fatalf("err = %v, record: %v\n%s\nwant\n%s", err, unfinished(dir), state(t, dir), before)
 			}
 			// The process can also end during this undo: its first change, half way, its last.
@@ -615,6 +615,41 @@ func TestAFailureAtTheVeryEndIsPutBack(t *testing.T) {
 	}
 }
 
+// What a failed command says when HEAD cannot be read, or was moved by something else.
+func TestAFailureWithHeadChangedMeanwhile(t *testing.T) {
+	base := twoBranches(t)
+	for name, tc := range map[string]struct{ head, want string }{
+		"damaged":            {"junk", "run joat checkout --abort"},
+		"a third branch":     {"ref: refs/heads/third\n", "nothing was put back"},
+		"already the target": {"ref: refs/heads/dev\n", "already where it was going"},
+	} {
+		dir := clone(t, base)
+		good, err := os.ReadFile(filepath.Join(rd(dir), "HEAD"))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			t.Fatal(err)
+		}
+		rec := operation.Record{Command: operation.Checkout, Branch: "main", Commit: tipOf(t, dir, "main"),
+			Target: "dev", TargetCommit: tipOf(t, dir, "dev")}
+		from, ferr := filesOf(rd(dir), rec.Commit)
+		to, terr := filesOf(rd(dir), rec.TargetCommit)
+		if err := errors.Join(ferr, terr); err != nil {
+			t.Fatal(err)
+		}
+		before := state(t, dir)
+		_, _, err = Change(dir, rec, from, to, "branch dev", func() error {
+			return errors.Join(errNoHead, os.WriteFile(filepath.Join(rd(dir), "HEAD"), []byte(tc.head), 0o644))
+		})
+		if !errors.Is(err, errNoHead) || !strings.Contains(err.Error(), tc.want) || !unfinished(dir) {
+			t.Errorf("%s: err = %v, want %q; record: %v", name, err, tc.want, unfinished(dir))
+		}
+		if tc.head == "junk" { // the advice works once HEAD is repaired
+			if err := errors.Join(os.WriteFile(filepath.Join(rd(dir), "HEAD"), good, 0o644), abort(dir)()); err != nil || state(t, dir) != before {
+				t.Errorf("%s: undo after the repair: %v", name, err)
+			}
+		}
+	}
+}
+
 // Only Windows refuses to replace or delete a file that another program has open.
 func TestCheckoutWithAFileHeldOpen(t *testing.T) {
 	if runtime.GOOS != "windows" {
@@ -629,7 +664,7 @@ func TestCheckoutWithAFileHeldOpen(t *testing.T) {
 		}
 		err = toDev(dir)()
 		f.Close()
-		if err == nil || !strings.Contains(err.Error(), "everything was put back") {
+		if err == nil || !strings.Contains(err.Error(), "files, index and branch are as before") {
 			t.Errorf("%s: err = %v", p, err)
 		}
 		if got := state(t, dir); got != before || unfinished(dir) {

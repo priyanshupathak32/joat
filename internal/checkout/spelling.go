@@ -173,8 +173,9 @@ func (c folders) storedPath(root, p string) (stored string, found bool, err erro
 	return strings.Join(parts, "/"), true, nil
 }
 
-// errLeftRenamed is part of the error if folders could not be put back.
-var errLeftRenamed = errors.New("a folder was left renamed")
+// errLeftRenamed is part of the error if folders could not be renamed back at once. The undo
+// of the whole command may still manage it.
+var errLeftRenamed = errors.New("a folder could not be renamed back at once")
 
 // respellFolders renames each existing folder above the paths in write whose name differs
 // from the wanted one only in letter case. Files written into Dir while the index says dir

@@ -40,7 +40,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-H1g | Characters that Windows forbids in names (`?`, `*`, ...): refuse new ones, never stop a checkout halfway (ADR 0034) | S | Done (merged #42, ADR 0034); learner defend pending |
 | CI-1 | Move CI to action versions that use a supported Node version (`actions/checkout`, `actions/setup-go`) | S | Done (merged #36) |
 | M001-H1h | A total memory budget for walking trees and for `fsck`: many nested objects just under the size limit can still use up memory (ADR 0033) | S | Done (merged #41, ADR 0033); learner defend pending |
-| M001-H1c | Undo a `checkout` or `merge` that was interrupted (ADR 0036); split into H1c1 to H1c4. `rm` needs nothing: running it again finishes it | L (split) | Design accepted |
+| M001-H1c | Undo a `checkout` or `merge` that was interrupted (ADR 0036); split into H1c1 to H1c4. `rm` needs nothing: running it again finishes it | L (split) | H1c1 to H1c3 merged, H1c4 in review |
 | M001-H1c1 | `checkout` and `merge` refuse before any change if the stored copy of a file they replace or delete cannot be read | S | Done (merged #46); learner defend pending |
 | M001-H1c2 | Record of a running `checkout`, and `joat checkout --abort` | M | Done (merged #47); learner defend pending |
 | M001-H1c3 | The same for merges without conflicts, through `joat merge --abort` | S | Done (merged #48); learner defend pending |

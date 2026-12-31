@@ -58,7 +58,7 @@
   | H1c4 | A command that fails without crashing (a file held open on Windows) undoes itself at once; the test that kills a process | S |
 
 - **Known gaps:**
-  - **Small things that undo does not bring back:** the spelling of a folder without tracked files that was renamed only in case, an empty folder of the person's in a place where the new commit has files, and an executable bit that a person set on a file the command had already replaced (`checkout` drops it anyway).
+  - **Small things that undo does not bring back:** the spelling of a folder without tracked files that was renamed only in case, an empty folder of the person's in a place where the new commit has files, and an executable bit that a person set on a file the command had already replaced (`checkout` drops it anyway). A folder that was emptied and made again gets the standard permissions.
   - **Merges with conflicts keep their own rules.** A temp file left by one that was killed, or by its abort, still has to be deleted by hand, and `merge --abort` can still refuse at an empty folder as described above, until that folder is deleted (tried). Moving them to the new undo is possible later.
   - **Power failure.** File contents are synced, but folders are not, so after a power failure the disk may hold a later change without an earlier one. On Linux and macOS the `.joat` folder can be synced after the record is written, and will be. Go has no portable way to do this on Windows. The promise is therefore about a process that ends, not about power.
   - An older joat does not know the record and would work on the mix.

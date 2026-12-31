@@ -198,7 +198,7 @@ func TestMergeWhoseBranchCannotMoveIsPutBack(t *testing.T) {
 		}
 		err := mergeFeature(dir)()
 		checkout.BeforeChange = old
-		if !errors.Is(err, refs.ErrLocked) || !strings.Contains(err.Error(), "the merge failed, and everything was put back") || recorded(dir) {
+		if !errors.Is(err, refs.ErrLocked) || !strings.Contains(err.Error(), "the merge failed; files, index and branch are as before") || recorded(dir) {
 			t.Fatalf("%s: err = %v, record: %v", name, err, recorded(dir))
 		}
 		if err := os.Remove(lock); err != nil {
@@ -207,6 +207,46 @@ func TestMergeWhoseBranchCannotMoveIsPutBack(t *testing.T) {
 		if got := crashtest.State(t, dir); got != before {
 			t.Errorf("%s: got\n%s\nwant\n%s", name, got, before)
 		}
+	}
+}
+
+// The automatic undo of a merge fails in the middle of its work: the record stays, both
+// reasons are given, and joat merge --abort finishes the undo.
+func TestMergeWhoseUndoFailsPartWay(t *testing.T) {
+	dir := ahead(t)
+	before := crashtest.State(t, dir)
+	lock := filepath.Join(rd(dir), "refs", "heads", "main.lock")
+	folder := filepath.Join(dir, "new", "deep")
+	old := checkout.BeforeChange
+	checkout.BeforeChange = func() {
+		if err := os.WriteFile(lock, nil, 0o644); err != nil { // the branch cannot move
+			t.Error(err)
+		}
+		ix, err := index.Read(rd(dir))
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		// Once the merge has written the index, an empty folder means that the undo is about to
+		// remove it.
+		_, written := ix.Get("new/deep/c.txt")
+		if entries, err := os.ReadDir(folder); written && err == nil && len(entries) == 0 {
+			put(t, dir, "new/deep/late", "mine")
+		}
+	}
+	err := mergeFeature(dir)()
+	checkout.BeforeChange = old
+	if !errors.Is(err, refs.ErrLocked) || !strings.Contains(err.Error(), "putting everything back failed too") || !strings.Contains(err.Error(), "run joat merge --abort") || !recorded(dir) {
+		t.Fatalf("err = %v, record: %v", err, recorded(dir))
+	}
+	if got := read(t, dir, "new/deep/late"); got != "mine" {
+		t.Errorf("late = %q", got)
+	}
+	if err := errors.Join(os.Remove(filepath.Join(folder, "late")), os.Remove(lock), abortMerge(dir)()); err != nil {
+		t.Fatal(err)
+	}
+	if got := crashtest.State(t, dir); got != before {
+		t.Errorf("got\n%s\nwant\n%s", got, before)
 	}
 }
 
@@ -245,5 +285,8 @@ func TestMergeWhoseBranchWasMovedMeanwhile(t *testing.T) {
 		if !errors.Is(err, want) || !strings.Contains(err.Error(), "OPERATION") {
 			t.Errorf("err = %v, want %v and the way out", err, want)
 		}
+	}
+	if err == nil || strings.Contains(err.Error(), "again") || !strings.Contains(err.Error(), "hold the merged files") {
+		t.Errorf("err = %v; running the merge again would be refused", err)
 	}
 }

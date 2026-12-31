@@ -123,21 +123,26 @@ func Switch(project, branch string) (Result, error) {
 	return res, nil
 }
 
-// putBack undoes at once what a command that failed with err had already changed (ADR 0036), and
-// adds to err what became of the project. If that fails too, the record stays for --abort.
-func putBack(project, repoDir string, err error) error {
+// putBack undoes at once what command, which failed with err, had already changed (ADR 0036),
+// and adds to err what became of the project. If that fails too, the record stays for --abort.
+func putBack(project, repoDir, command string, err error) error {
 	rec, complete, rerr := Unfinished(repoDir)
-	if rerr != nil { // for example ErrUnclear: something that ignores the lock moved the branch
-		return fmt.Errorf("%w; %w", err, rerr)
-	}
-	if rec == nil || complete { // nothing was changed yet
+	switch {
+	case errors.Is(rerr, ErrUnclear): // something that ignores the lock moved HEAD or the branch
+		return fmt.Errorf("the %s stopped part way, and nothing was put back: %w; %w", command, err, rerr)
+	case rerr != nil:
+		return fmt.Errorf("the %s stopped: %w; whether something must be put back could not be checked: %w; when the cause is gone, run joat %s --abort",
+			command, err, rerr, command)
+	case rec == nil: // it had not begun to change anything
 		return err
+	case complete: // only possible if something that ignores the lock moved HEAD or the branch
+		return fmt.Errorf("the %s stopped part way, but HEAD or the branch is already where it was going, so nothing was put back; joat status shows what is missing: %w", command, err)
 	}
-	if _, uerr := Abort(project, rec.Command); uerr != nil {
+	if _, uerr := Abort(project, command); uerr != nil {
 		return fmt.Errorf("the %s stopped part way: %w; putting everything back failed too: %w; when the cause is gone, run %s",
-			rec.Command, err, uerr, rec.AbortCommand())
+			command, err, uerr, rec.AbortCommand())
 	}
-	return fmt.Errorf("the %s failed, and everything was put back: %w", rec.Command, err)
+	return fmt.Errorf("the %s failed; files, index and branch are as before: %w", command, err)
 }
 
 // CreateAndSwitch creates a branch at the current commit and makes it current (ADR 0028). Both
@@ -209,11 +214,11 @@ func Change(project string, rec operation.Record, from, to map[string]string, la
 	rec.Token = operation.NewToken()
 	written, removed, err = move(project, from, to, label, moveOptions{record: &rec})
 	if err != nil {
-		return 0, 0, putBack(project, repoDir, err)
+		return 0, 0, putBack(project, repoDir, rec.Command, err)
 	}
 	BeforeChange()
 	if err := finish(); err != nil {
-		return 0, 0, putBack(project, repoDir, err)
+		return 0, 0, putBack(project, repoDir, rec.Command, err)
 	}
 	// If the record cannot be deleted now, the next command sees that HEAD or the branch has
 	// moved, and deletes it (CheckUnfinished).

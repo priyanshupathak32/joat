@@ -141,7 +141,7 @@ func Merge(project, branch string, opt Options) (Result, error) {
 	}
 	// The branch update must be possible BEFORE any file changes: a stale lock file (a crash
 	// left one) would otherwise be found only after the working folder and the index had
-	// moved, leaving a tree that looks like uncommitted changes. This is a preflight, not a
+	// moved, and everything would have to be put back. This is a preflight, not a
 	// reservation (see refs.CheckUpdate); the real Update below can still lose a race.
 	if err := refs.CheckUpdate(repoDir, cur, tip.Commit); err != nil {
 		return res, err
@@ -166,10 +166,7 @@ func Merge(project, branch string, opt Options) (Result, error) {
 	// lock moved the branch, it is unclear what to go back to, and the error says so (ADR 0036).
 	rec := operation.Record{Command: operation.Merge, Branch: cur, Commit: tip.Commit, Target: branch, TargetCommit: targetID}
 	res.Written, res.Removed, err = checkout.Change(project, rec, from, to, "branch "+branch, func() error {
-		if err := refs.Update(repoDir, cur, tip.Commit, targetID); err != nil {
-			return fmt.Errorf("branch %s was not updated: %w", textsafe.Quote(cur), err)
-		}
-		return nil
+		return moveBranch(repoDir, cur, tip.Commit, targetID)
 	})
 	if err != nil {
 		return res, err
@@ -283,16 +280,26 @@ func mergeThreeWay(project, repoDir string, g *commit.Graph, tip commit.Tip, the
 	// The commit being written to the working folder is the new one, not theirs.
 	rec := operation.Record{Command: operation.Merge, Branch: cur, Commit: tip.Commit, Target: branch, TargetCommit: mergeID}
 	res.Written, res.Removed, err = checkout.Change(project, rec, ours, merged, "the merge of branch "+branch, func() error {
-		if err := refs.Update(repoDir, cur, tip.Commit, mergeID); err != nil {
-			return fmt.Errorf("branch %s was not updated: %w", textsafe.Quote(cur), err)
-		}
-		return nil
+		return moveBranch(repoDir, cur, tip.Commit, mergeID)
 	})
 	if err != nil {
 		return res, err
 	}
 	res.Merged, res.To = true, mergeID
 	return res, nil
+}
+
+// moveBranch is the last step of a merge. refs.Update speaks to a person who is committing, and
+// says to run the command again; here the files are already changed, so that would be wrong.
+func moveBranch(repoDir, branch, from, to string) error {
+	err := refs.Update(repoDir, branch, from, to)
+	if errors.Is(err, refs.ErrMoved) {
+		return fmt.Errorf("%w: something else changed %s during the merge; the working folder and index hold the merged files", refs.ErrMoved, textsafe.Quote(branch))
+	}
+	if err != nil {
+		return fmt.Errorf("branch %s was not updated: %w", textsafe.Quote(branch), err)
+	}
+	return nil
 }
 
 // mergeLines merges, line by line, the files both sides changed. Results without overlaps
