@@ -25,6 +25,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/oplock"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/remove"
+	"github.com/priyanshupathak32/joat/internal/repack"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/stage"
 	"github.com/priyanshupathak32/joat/internal/status"
@@ -49,6 +50,7 @@ const usage = `usage:
   joat branch -d <name>          delete a branch whose commits are all in the current branch
   joat diff [--staged]           show line changes: working folder vs staged, or with --staged, staged vs last commit
   joat fsck                      check that the repository is consistent (objects, branches, HEAD, index)
+  joat repack                    move all objects into one compact file; nothing is thrown away
   joat viz [--objects] [-n N]    print the commit graph (and with --objects trees, blobs, index) as a Mermaid diagram
   joat merge [-m msg] <branch>   merge a branch into the current one: up to date, fast-forward, or a merge commit; marks overlapping lines
   joat merge --abort             undo a merge that stopped on conflicts or was interrupted
@@ -76,7 +78,7 @@ func main() {
 // only read, or only add objects, run without it.
 func changesRepository(args []string) bool {
 	switch args[0] {
-	case "add", "rm", "commit", "checkout", "merge":
+	case "add", "rm", "commit", "checkout", "merge", "repack":
 		return true
 	case "branch":
 		return len(args) > 1 // with no argument it only lists
@@ -137,6 +139,8 @@ func run(args []string, stdout io.Writer) error {
 		return diffCmd(args[1:], stdout)
 	case "fsck":
 		return fsckCmd(args[1:], stdout)
+	case "repack":
+		return repackCmd(args[1:], stdout)
 	case "viz":
 		return vizCmd(args[1:], stdout)
 	case "merge":
@@ -1088,6 +1092,42 @@ func vizCmd(args []string, stdout io.Writer) error {
 	}
 	_, err = stdout.Write(b.Bytes())
 	return logResult(err)
+}
+
+// errNotAllPacked makes "joat repack" fail if it had to leave something behind that is damaged
+// or could not be deleted. What it did is done all the same.
+var errNotAllPacked = errors.New("not everything could be packed or cleaned up")
+
+// repackCmd moves all objects into one pack and says what it could not do.
+func repackCmd(args []string, stdout io.Writer) error {
+	if len(args) != 0 {
+		return usageError(usage)
+	}
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	res, err := repack.Run(root)
+	if err != nil {
+		return err
+	}
+	w := &stickyWriter{w: stdout}
+	if res.Pack == "" {
+		fmt.Fprintln(w, "nothing to pack")
+	} else {
+		fmt.Fprintf(w, "packed %d objects into %s/%s (%d bytes)\n", res.Objects, store.PacksDir, res.Pack, res.Size)
+		fmt.Fprintf(w, "deleted %d loose files and %d old packs (%d bytes)\n", res.Loose, res.Packs, res.Freed)
+	}
+	for _, u := range res.Unreadable {
+		fmt.Fprintln(w, "not packed, could not be read:", display(u))
+	}
+	for _, k := range res.Kept {
+		fmt.Fprintln(w, "not deleted:", display(k))
+	}
+	if n := len(res.Unreadable) + len(res.Kept); n > 0 {
+		return fmt.Errorf("%w: %d left as they were (see above); run joat repack again when the cause is gone", errNotAllPacked, n)
+	}
+	return w.err
 }
 
 // fsckCmd implements "joat fsck" (ADR 0019). It prints every problem, then fails if there was one.

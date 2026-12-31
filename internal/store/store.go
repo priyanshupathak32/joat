@@ -429,7 +429,7 @@ type Listing struct {
 // store.
 func List(repo string) (Listing, error) {
 	// Loose objects first: one that moves into a pack meanwhile is then seen at least once.
-	ids, strays, err := listLoose(repo)
+	ids, strays, err := Loose(repo)
 	if err != nil {
 		return Listing{}, err
 	}
@@ -445,7 +445,8 @@ func List(repo string) (Listing, error) {
 	return Listing{ids, strays, problems}, nil
 }
 
-func listLoose(repo string) (ids, strays []string, err error) {
+// Loose lists the objects that are files of their own, and everything else in their folders.
+func Loose(repo string) (ids, strays []string, err error) {
 	top, err := os.ReadDir(filepath.Join(repo, "objects"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil, nil

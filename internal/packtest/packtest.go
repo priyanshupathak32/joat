@@ -59,10 +59,17 @@ func Some(t testing.TB, repoDir string, ids []string, damaged ...string) string 
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Close(); err != nil {
+	if err := errors.Join(f.Close(), os.Chmod(f.Name(), 0o444)); err != nil { // read-only, like a real one
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, store.PackName(sum))
+	if _, err := os.Stat(path); err == nil {
+		// The same objects are packed already, and Windows does not replace a read-only file.
+		err = errors.Join(os.Chmod(path, 0o644), os.Remove(path))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := os.Rename(f.Name(), path); err != nil {
 		t.Fatal(err)
 	}

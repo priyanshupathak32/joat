@@ -1,14 +1,19 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
+	"errors"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/priyanshupathak32/joat/internal/checkout"
 	"github.com/priyanshupathak32/joat/internal/crashtest"
+	"github.com/priyanshupathak32/joat/internal/oplock"
 	"github.com/priyanshupathak32/joat/internal/packtest"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
@@ -198,5 +203,137 @@ func TestMergeAndAbortWithPackedObjects(t *testing.T) {
 	}
 	if got := step("fsck"); !strings.Contains(got, "no problems found") {
 		t.Errorf("fsck: %s", got)
+	}
+}
+
+func TestRepackCommand(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	if err := run([]string{"repack"}, &bytes.Buffer{}); !errors.Is(err, repo.ErrNotRepo) {
+		t.Errorf("outside a repository: %v", err)
+	}
+	runOK(t, "init")
+	if got := runOK(t, "repack"); got != "nothing to pack\n" {
+		t.Errorf("empty repository: %q", got)
+	}
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	if got := runOK(t, "repack"); !strings.HasPrefix(got, "packed 3 objects into packs/pack-") || !strings.Contains(got, "\ndeleted 3 loose files and 0 old packs (") {
+		t.Errorf("repack: %q", got)
+	}
+	if got := runOK(t, "repack"); got != "nothing to pack\n" {
+		t.Errorf("a second time: %q", got)
+	}
+	putFile(t, "two.txt", "2")
+	runOK(t, "add", "two.txt")
+	if got := runOK(t, "repack"); !strings.HasPrefix(got, "packed 4 objects") || !strings.Contains(got, "\ndeleted 1 loose files and 1 old packs (") {
+		t.Errorf("one more file: %q", got)
+	}
+	if err := run([]string{"repack", "x"}, &bytes.Buffer{}); err == nil {
+		t.Error("extra argument accepted")
+	}
+
+	// While another command holds the lock, or a checkout is unfinished, it refuses.
+	putFile(t, "three.txt", "3")
+	runOK(t, "add", "three.txt")
+	release, err := oplock.Acquire(repo.DirName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := run([]string{"repack"}, &bytes.Buffer{}); !errors.Is(err, oplock.ErrBusy) {
+		t.Errorf("with the lock taken: %v", err)
+	}
+	release()
+	runOK(t, "commit", "-m", "second")
+	runOK(t, "checkout", "-b", "dev")
+	putFile(t, "three.txt", "3 on dev")
+	runOK(t, "add", "three.txt")
+	runOK(t, "commit", "-m", "third")
+	if crashed, err := crashtest.At(&checkout.BeforeChange, 3, func() error { return run([]string{"checkout", "main"}, &bytes.Buffer{}) }); !crashed {
+		t.Fatalf("the checkout was not interrupted: %v", err)
+	}
+	if err := run([]string{"repack"}, &bytes.Buffer{}); !errors.Is(err, checkout.ErrUnfinished) {
+		t.Errorf("with an unfinished checkout: %v", err)
+	}
+	runOK(t, "checkout", "--abort")
+
+	// Something damaged: the rest is packed, the person is told, and the command fails.
+	id := strings.Fields(strings.Split(runOK(t, "ls-files", "-s"), "three.txt")[0])
+	bad := id[len(id)-1]
+	path := filepath.Join(repo.DirName, "objects", bad[:2], bad[2:])
+	if err := errors.Join(os.Chmod(path, 0o644), os.WriteFile(path, []byte("junk"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, "four.txt", "4")
+	runOK(t, "add", "four.txt")
+	var out bytes.Buffer
+	err = run([]string{"repack"}, &out)
+	if !errors.Is(err, errNotAllPacked) || !strings.Contains(out.String(), "\ndeleted ") || !strings.Contains(out.String(), "not packed, could not be read: ") || !strings.Contains(out.String(), bad) {
+		t.Errorf("with a damaged object: %v\n%s", err, out.String())
+	}
+}
+
+// A real process is killed before each of its changes. Nothing is lost, and the next run
+// finishes the job.
+func TestRepackAfterAKilledProcess(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	runOK(t, "repack")
+	putFile(t, "two.txt", "2")
+	runOK(t, "add", "two.txt")
+	runOK(t, "commit", "-m", "second")
+	base, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := runOK(t, "fsck") + runOK(t, "viz", "--objects")
+	if !strings.Contains(want, "no problems found") {
+		t.Fatal(want)
+	}
+	killed := 0
+	for n := 1; ; n++ {
+		dir := crashtest.Clone(t, base)
+		cmd := exec.Command(os.Args[0], "repack")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "JOAT_TEST_AS_CLI=1", fmt.Sprintf("JOAT_TEST_STOP_AT=%d", n))
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		line, _ := bufio.NewReader(stdout).ReadString('\n')
+		if line != "stopped\n" { // it had fewer changes to make, and is done
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("change %d: %v, %s", n, err, stderr.String())
+			}
+			break
+		}
+		if err := cmd.Process.Kill(); err != nil {
+			t.Fatal(err)
+		}
+		cmd.Wait() // reports the kill
+		killed++
+		t.Chdir(dir)
+		if got := runOK(t, "fsck") + runOK(t, "viz", "--objects"); got != want {
+			t.Errorf("killed before change %d: got\n%s\nwant\n%s", n, got, want)
+		}
+		runOK(t, "repack")
+		if got := runOK(t, "fsck") + runOK(t, "viz", "--objects"); got != want {
+			t.Errorf("killed before change %d, next run: got\n%s\nwant\n%s", n, got, want)
+		}
+		if got := runOK(t, "repack"); got != "nothing to pack\n" {
+			t.Errorf("killed before change %d: the next run did not finish: %s", n, got)
+		}
+	}
+	// The folder, the temp file, its name, three loose objects and the old pack.
+	if killed != 7 {
+		t.Errorf("killed %d times, want 7", killed)
 	}
 }

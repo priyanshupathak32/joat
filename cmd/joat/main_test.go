@@ -31,6 +31,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/oplock"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/remove"
+	"github.com/priyanshupathak32/joat/internal/repack"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/stage"
 	"github.com/priyanshupathak32/joat/internal/store"
@@ -699,6 +700,7 @@ func TestMain(m *testing.M) {
 					os.Exit(4) // nobody killed it
 				}
 			}
+			repack.BeforeChange = checkout.BeforeChange
 		}
 		if err := run(os.Args[1:], os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, "joat:", sanitize(err.Error()))

@@ -228,6 +228,69 @@ func fromCopies(repo, id string, loose func() error, packed func(*pack.Pack) err
 	return fmt.Errorf("%w (looking for %s)", ErrPacksChanging, id)
 }
 
+// Read returns kind and body of an object whose kind the caller does not know, verified like
+// ReadObject.
+func Read(repo, id string) (kind string, body []byte, err error) {
+	if !ValidID(id) {
+		return "", nil, fmt.Errorf("invalid object id %q", id)
+	}
+	err = fromCopies(repo, id, func() (err error) {
+		kind, body, err = readLoose(repo, id, maxSize)
+		return err
+	}, func(p *pack.Pack) (err error) {
+		kind, body, err = readPacked(p, id, maxSize)
+		return err
+	})
+	if err != nil {
+		return "", nil, err
+	}
+	return kind, body, nil
+}
+
+// PackInfo is what CheckPack found. IDs and Checksum are only set if the frame of the pack is
+// right, so they can be trusted even if an object in it is damaged.
+type PackInfo struct {
+	IDs      []string
+	Checksum string
+	Size     int64
+}
+
+// CheckPack checks one file in the packs folder completely: the frame, and with objects set
+// every object in it. It does not compare the checksum with the name.
+func CheckPack(repo, name string, objects bool) (info PackInfo, err error) {
+	err = withPack(repo, name, func(p *pack.Pack) error {
+		sum, err := p.Verify()
+		if err != nil {
+			return err
+		}
+		ids, err := p.IDs()
+		if err != nil {
+			return err
+		}
+		info = PackInfo{ids, sum, p.Size()}
+		if !objects {
+			return nil
+		}
+		for _, id := range ids {
+			if _, _, err := readPacked(p, id, maxSize); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return info, err
+}
+
+// PackIDs returns what the index of one pack lists, without checking the pack. If the pack is
+// damaged, the list may be wrong.
+func PackIDs(repo, name string) (ids []string, err error) {
+	err = withPack(repo, name, func(p *pack.Pack) (err error) {
+		ids, err = p.IDs()
+		return err
+	})
+	return ids, err
+}
+
 // packedIDs returns the IDs in all packs, and what is wrong with packs that cannot be listed.
 func packedIDs(repo string) (ids []string, problems []error, err error) {
 	for range lookups {
