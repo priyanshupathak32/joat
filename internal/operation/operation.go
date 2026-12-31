@@ -3,11 +3,11 @@
 // just after the last, so finding it later means that the command was interrupted.
 //
 //	joat-operation 1
-//	command checkout
+//	command checkout|merge
 //	branch <current branch>
 //	commit <commit ID of that branch, or none>
-//	target <branch being switched to>
-//	target-commit <commit ID>
+//	target <branch being switched to or merged>
+//	target-commit <ID of the commit whose files are written>
 //	token <32 hex digits>        (part of the name of the command's temp files)
 //	end                          (without it the record was cut short)
 //
@@ -36,8 +36,12 @@ const (
 	noCommit = "none"
 )
 
-// Checkout is the only command recorded so far.
-const Checkout = "checkout"
+// The commands that are recorded. A merge that stops on conflicts is not: it has a record of
+// its own (package mergestate).
+const (
+	Checkout = "checkout"
+	Merge    = "merge"
+)
 
 // ErrCorrupt is returned by Read when the file does not follow the format.
 var ErrCorrupt = errors.New("the record of an interrupted command is damaged")
@@ -47,10 +51,13 @@ type Record struct {
 	Command      string
 	Branch       string // the current branch when it started
 	Commit       string // the commit of that branch, "" if it had none
-	Target       string // the branch being switched to
-	TargetCommit string // the commit whose files are being written
+	Target       string // the branch being switched to or merged
+	TargetCommit string // the commit whose files are being written; for a merge commit, the new one
 	Token        string
 }
+
+// AbortCommand is what a person types to undo r.
+func (r *Record) AbortCommand() string { return "joat " + r.Command + " --abort" }
 
 // Path is where the record of the repository at repoDir is.
 func Path(repoDir string) string { return filepath.Join(repoDir, fileName) }
@@ -98,7 +105,7 @@ func Read(repoDir string) (*Record, error) {
 	}
 	token, err := hex.DecodeString(r.Token)
 	switch {
-	case r.Command != Checkout:
+	case r.Command != Checkout && r.Command != Merge:
 		return nil, bad("unknown command")
 	case refs.ValidBranch(r.Branch) != nil || refs.ValidBranch(r.Target) != nil || r.Branch == r.Target:
 		return nil, bad("invalid branch name")

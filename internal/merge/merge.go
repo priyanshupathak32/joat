@@ -23,6 +23,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/diff"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/mergestate"
+	"github.com/priyanshupathak32/joat/internal/operation"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/store"
@@ -159,18 +160,21 @@ func Merge(project, branch string, opt Options) (Result, error) {
 	if err != nil {
 		return res, fmt.Errorf("branch %s: %w", branch, err)
 	}
-	res.Written, res.Removed, err = checkout.MoveTo(project, from, to, "branch "+branch)
-	if err != nil {
-		return res, err
-	}
 	// The branch moves last: it is what makes the merge official. A stale lock or a moved
 	// branch was ruled out above; if another process takes the lock or commits in the few
-	// milliseconds since, this fails and the files are already the new ones; status then
-	// shows the difference (a known gap, as in ADR 0017).
-	if err := refs.Update(repoDir, cur, tip.Commit, targetID); err != nil {
-		// Update's own text talks about committing; say what state the repository is in now.
-		return res, fmt.Errorf("the working folder and index now hold the files of %s, but branch %s did not move: %w",
-			textsafe.Quote(branch), textsafe.Quote(cur), err)
+	// milliseconds since, this fails and the files are already the new ones; joat merge --abort
+	// undoes that (ADR 0036).
+	rec := operation.Record{Command: operation.Merge, Branch: cur, Commit: tip.Commit, Target: branch, TargetCommit: targetID}
+	res.Written, res.Removed, err = checkout.Change(project, rec, from, to, "branch "+branch, func() error {
+		if err := refs.Update(repoDir, cur, tip.Commit, targetID); err != nil {
+			// Update's own text talks about committing; say what state the repository is in now.
+			return fmt.Errorf("the working folder and index now hold the files of %s, but branch %s did not move: %w",
+				textsafe.Quote(branch), textsafe.Quote(cur), err)
+		}
+		return nil
+	})
+	if err != nil {
+		return res, err
 	}
 	res.FastForward = true
 	return res, nil
@@ -278,12 +282,16 @@ func mergeThreeWay(project, repoDir string, g *commit.Graph, tip commit.Tip, the
 		return res, err
 	}
 
-	res.Written, res.Removed, err = checkout.MoveTo(project, ours, merged, "the merge of branch "+branch)
+	// The commit being written to the working folder is the new one, not theirs.
+	rec := operation.Record{Command: operation.Merge, Branch: cur, Commit: tip.Commit, Target: branch, TargetCommit: mergeID}
+	res.Written, res.Removed, err = checkout.Change(project, rec, ours, merged, "the merge of branch "+branch, func() error {
+		if err := refs.Update(repoDir, cur, tip.Commit, mergeID); err != nil {
+			return fmt.Errorf("the working folder and index now hold the merged files, but branch %s did not move: %w", textsafe.Quote(cur), err)
+		}
+		return nil
+	})
 	if err != nil {
 		return res, err
-	}
-	if err := refs.Update(repoDir, cur, tip.Commit, mergeID); err != nil {
-		return res, fmt.Errorf("the working folder and index now hold the merged files, but branch %s did not move: %w", textsafe.Quote(cur), err)
 	}
 	res.Merged, res.To = true, mergeID
 	return res, nil
@@ -396,6 +404,9 @@ var ErrNoMerge = errors.New("there is no merge to abort")
 // the current commit's version, in the working folder and the index, and the record is
 // removed. Edits made to those paths since the merge are discarded; other files and other
 // staged changes are kept. It refuses, before changing anything, if something is in the way.
+//
+// It also undoes a merge without conflicts that was interrupted (ADR 0036). There, edits are
+// not expected, so it refuses instead of discarding them (checkout.Abort).
 func Abort(project string) (Result, error) {
 	return abort(project, func() error { return nil })
 }
@@ -407,6 +418,21 @@ func abort(project string, beforeRemove func() error) (Result, error) {
 	repoDir, err := repo.Check(project)
 	if err != nil {
 		return res, err
+	}
+	if rec, complete, err := checkout.Unfinished(repoDir); err != nil {
+		return res, err
+	} else if complete { // only its record is left; there may be a later merge to abort
+		if err := checkout.CheckUnfinished(repoDir); err != nil {
+			return res, err
+		}
+	} else if rec != nil {
+		undone, err := checkout.Abort(project, operation.Merge)
+		if err != nil {
+			return res, err
+		}
+		res.Branch, res.Current, res.To = undone.Target, undone.Branch, undone.Commit
+		res.Written, res.Removed = undone.Written, undone.Removed
+		return res, nil
 	}
 	st, err := commit.PendingMerge(repoDir)
 	if err != nil {

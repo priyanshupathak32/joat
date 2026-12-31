@@ -51,7 +51,7 @@ const usage = `usage:
   joat fsck                      check that the repository is consistent (objects, branches, HEAD, index)
   joat viz [--objects] [-n N]    print the commit graph (and with --objects trees, blobs, index) as a Mermaid diagram
   joat merge [-m msg] <branch>   merge a branch into the current one: up to date, fast-forward, or a merge commit; marks overlapping lines
-  joat merge --abort             undo a merge that stopped on conflicts
+  joat merge --abort             undo a merge that stopped on conflicts or was interrupted
   joat merge-base <branch> <branch>  print the best common ancestor commit of two branches
   joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
   joat checkout -b <name>        create a branch at the current commit and switch to it, keeping uncommitted changes
@@ -101,8 +101,9 @@ func run(args []string, stdout io.Writer) error {
 				return err
 			}
 			defer release()
-			// After an interrupted checkout only its undo may change anything (ADR 0036).
-			if !slices.Equal(args, []string{"checkout", "--abort"}) {
+			// After an interrupted checkout or merge only its undo may change anything (ADR
+			// 0036). The two --abort commands check for themselves that it is their turn.
+			if len(args) != 2 || args[1] != "--abort" || args[0] != "checkout" && args[0] != "merge" {
 				if err := checkout.CheckUnfinished(root); err != nil {
 					return err
 				}
@@ -341,8 +342,8 @@ func showStatus(args []string, stdout io.Writer) error {
 	return nil
 }
 
-// showUnfinished tells status readers about an interrupted checkout (ADR 0036). status holds no
-// lock, so the checkout may also be running right now. A record that makes no sense is shown,
+// showUnfinished tells status readers about an interrupted checkout or merge (ADR 0036). status holds
+// no lock, so the command may also be running right now. A record that makes no sense is shown,
 // but does not stop status, which is needed to see what state the files are in.
 func showUnfinished(stdout io.Writer) error {
 	root, err := repo.Check(".")
@@ -356,7 +357,7 @@ func showUnfinished(stdout io.Writer) error {
 	case err != nil:
 		return err
 	case rec != nil && !complete:
-		fmt.Fprintf(stdout, "A checkout of '%s' did not finish: undo it with joat checkout --abort (unless it is still running).\n", display(rec.Target))
+		fmt.Fprintf(stdout, "A %s of '%s' did not finish: undo it with %s (unless it is still running).\n", rec.Command, display(rec.Target), rec.AbortCommand())
 	}
 	return nil
 }
@@ -802,7 +803,7 @@ func checkoutCmd(args []string, stdout io.Writer) error {
 		return nil
 	}
 	if len(args) == 1 && args[0] == "--abort" {
-		res, err := checkout.Abort(".")
+		res, err := checkout.Abort(".", operation.Checkout)
 		if err != nil {
 			return err
 		}

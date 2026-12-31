@@ -111,30 +111,22 @@ func Switch(project, branch string) (Result, error) {
 	}
 
 	// 3-5. Verify, check conflicts, change the working folder and the index.
-	// The record of what is going on comes before the first change (ADR 0036).
-	rec := operation.Record{Command: operation.Checkout, Branch: cur, Commit: tip.Commit,
-		Target: branch, TargetCommit: targetID, Token: operation.NewToken()}
-	written, removed, err := move(project, from, to, "branch "+branch, moveOptions{record: &rec})
-	if err != nil {
-		return res, partWay(repoDir, err)
-	}
 	// 6. HEAD last: it makes the switch official.
-	beforeChange()
-	if err := refs.SetHead(repoDir, branch); err != nil {
-		return res, partWay(repoDir, err)
+	rec := operation.Record{Command: operation.Checkout, Branch: cur, Commit: tip.Commit, Target: branch, TargetCommit: targetID}
+	written, removed, err := Change(project, rec, from, to, "branch "+branch, func() error {
+		return refs.SetHead(repoDir, branch)
+	})
+	if err != nil {
+		return res, err
 	}
-	// If the record cannot be deleted now, the next command sees that HEAD has moved and
-	// deletes it (CheckUnfinished).
-	beforeChange()
-	operation.Remove(repoDir)
 	res.Written, res.Removed = written, removed
 	return res, nil
 }
 
-// partWay adds to err how to go back, if the checkout had already begun to change something.
+// partWay adds to err how to go back, if the command had already begun to change something.
 func partWay(repoDir string, err error) error {
 	if rec, complete, rerr := Unfinished(repoDir); rerr == nil && rec != nil && !complete {
-		return fmt.Errorf("the checkout stopped part way; undo it with joat checkout --abort: %w", err)
+		return fmt.Errorf("the %s stopped part way; undo it with %s: %w", rec.Command, rec.AbortCommand(), err)
 	}
 	return err
 }
@@ -187,24 +179,44 @@ func RequireClean(project string) error {
 	return nil
 }
 
-// MoveTo changes the working folder and the index of the repository at project from the
-// files of one commit (from: path to blob ID; nil for a branch with no commits) to the files
-// of another (to). The tree must already be clean (RequireClean). It refuses, before
-// changing anything, when a blob to be written is missing or corrupt, when that is so for the
-// old version of a file it would delete or replace (ErrLastCopy), or when an untracked item is
-// in the way. label names the source of "to" in error messages ("branch x").
-// Order of work: verify blobs (old, then new), check conflicts, delete, write, then the index. It does not
-// touch HEAD or any branch: the caller does that last, because moving the pointer is what
-// makes the change official (ADR 0017, ADR 0023). It returns how many files were written
-// and removed.
-func MoveTo(project string, from, to map[string]string, label string) (written, removed int, err error) {
-	return MoveToAfter(project, from, to, label, nil)
+// Change carries out a checkout, or a merge without conflicts, so that it can be undone if it
+// is interrupted (ADR 0036): it records rec (its Token is filled in here), changes the working
+// folder and the index from the files of one commit (from: path to blob ID; nil for a branch
+// with no commits) to those of another (to), calls finish, and deletes the record. from and to
+// must be the files of rec.Commit and rec.TargetCommit. finish moves HEAD or the branch: that
+// comes last, because it makes the change official (ADR 0017, ADR 0023). label names the
+// source of "to" in error messages ("branch x").
+//
+// The tree must already be clean (RequireClean). Change refuses, before changing anything,
+// when a blob to be written is missing or corrupt, when that is so for the old version of a
+// file it would delete or replace (ErrLastCopy), or when an untracked item is in the way. It
+// returns how many files were written and removed.
+func Change(project string, rec operation.Record, from, to map[string]string, label string, finish func() error) (written, removed int, err error) {
+	repoDir, err := repo.Check(project)
+	if err != nil {
+		return 0, 0, err
+	}
+	rec.Token = operation.NewToken()
+	written, removed, err = move(project, from, to, label, moveOptions{record: &rec})
+	if err != nil {
+		return 0, 0, partWay(repoDir, err)
+	}
+	BeforeChange()
+	if err := finish(); err != nil {
+		return 0, 0, partWay(repoDir, err)
+	}
+	// If the record cannot be deleted now, the next command sees that HEAD or the branch has
+	// moved, and deletes it (CheckUnfinished).
+	BeforeChange()
+	operation.Remove(repoDir)
+	return written, removed, nil
 }
 
-// MoveToAfter is MoveTo with a hook: before (if not nil) runs after every check has passed
-// and before the first change to a file; folders may have been renamed in case by then, and
-// are put back if before fails. A merge records itself there, so that a record never exists
-// for a change that was refused.
+// MoveToAfter changes the working folder and the index like Change, with the same checks, but
+// for a merge that stops on conflicts, which keeps its own record: before (if not nil) runs
+// after every check has passed and before the first change to a file; folders may have been
+// renamed in case by then, and are put back if before fails. So a record never exists for a
+// change that was refused.
 func MoveToAfter(project string, from, to map[string]string, label string, before func() error) (written, removed int, err error) {
 	return move(project, from, to, label, moveOptions{before: before})
 }
@@ -217,7 +229,8 @@ type moveOptions struct {
 	before func() error // see MoveToAfter
 }
 
-// move does the work of MoveTo and MoveToAfter.
+// move does the work of Change and MoveToAfter. Order: verify blobs (old, then new), check
+// conflicts, delete, write, then the index.
 func move(project string, from, to map[string]string, label string, opt moveOptions) (written, removed int, err error) {
 	repoDir, err := repo.Check(project)
 	if err != nil {
@@ -299,7 +312,7 @@ func move(project string, from, to map[string]string, label string, opt moveOpti
 	token := ""
 	if opt.record != nil {
 		token = opt.record.Token
-		beforeChange()
+		BeforeChange()
 		if err := opt.record.Write(repoDir); err != nil {
 			return 0, 0, err
 		}
@@ -314,7 +327,7 @@ func move(project string, from, to map[string]string, label string, opt moveOpti
 	// Change the working folder, then the index.
 	for _, p := range remove {
 		path := filepath.Join(root, filepath.FromSlash(p))
-		beforeChange()
+		BeforeChange()
 		if err := retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return 0, 0, fmt.Errorf("remove %s: %w", textsafe.Quote(p), err)
 		}
@@ -332,7 +345,7 @@ func move(project string, from, to map[string]string, label string, opt moveOpti
 			return 0, 0, err
 		}
 	}
-	beforeChange()
+	BeforeChange()
 	if err := ix.Write(repoDir); err != nil {
 		return 0, 0, err
 	}
@@ -532,7 +545,7 @@ func RemoveFile(root, p string) error {
 // refuses a folder that still holds anything, so untracked files are never lost.
 func pruneEmptyParents(root, path string) {
 	for dir := filepath.Dir(path); dir != root && strings.HasPrefix(dir, root); dir = filepath.Dir(dir) {
-		beforeChange()
+		BeforeChange()
 		if os.Remove(dir) != nil {
 			return
 		}
@@ -551,11 +564,11 @@ func writeFile(repoDir, root, p, id string, replace bool, token string) error {
 		return fmt.Errorf("file %s: %w", textsafe.Quote(p), err)
 	}
 	path := filepath.Join(root, filepath.FromSlash(p))
-	beforeChange()
+	BeforeChange()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
 	}
-	beforeChange()
+	BeforeChange()
 	tmp, err := os.CreateTemp(filepath.Dir(path), tempPrefix(token)+"*")
 	if err != nil {
 		return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
@@ -578,7 +591,7 @@ func writeFile(repoDir, root, p, id string, replace bool, token string) error {
 			return fmt.Errorf("write %s: something is already there; this file system may take two names of the commit for one", textsafe.Quote(p))
 		}
 	}
-	beforeChange()
+	BeforeChange()
 	if err := retry(func() error { return os.Rename(name, path) }); err != nil {
 		os.Remove(name)
 		return fmt.Errorf("write %s: %w", textsafe.Quote(p), err)

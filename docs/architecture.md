@@ -5,7 +5,7 @@ Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the brow
 ## Built
 
 ### 1. Packages and who imports whom
-Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5; `remove` added 2026-12-28, `operation` 2026-12-31). There are no cycles. `store`, `textsafe`, `diff` and `oplock` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `operation` is the record of a running checkout, from which an interrupted one is undone (ADR 0036); `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
+Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5; `remove` added 2026-12-28, `operation` 2026-12-31). There are no cycles. `store`, `textsafe`, `diff` and `oplock` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `operation` is the record of a running checkout or merge, from which an interrupted one is undone (ADR 0036); `crashtest` (not shown) is used only by tests; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
 
 ```mermaid
 flowchart TD
@@ -14,7 +14,7 @@ flowchart TD
     oplock["oplock<br/>one writing command at a time"]
     remove["remove<br/>joat rm"]
     status["status<br/>joat status"]
-    checkout["checkout<br/>joat checkout, RequireClean, MoveTo"]
+    checkout["checkout<br/>joat checkout, RequireClean, Change, undo"]
     merge["merge<br/>joat merge: fast-forward, three-way"]
     fsck["fsck<br/>joat fsck"]
     viz["viz<br/>joat viz (Mermaid output)"]
@@ -55,6 +55,7 @@ flowchart TD
     merge --> diff
     merge --> store
     merge --> mergestate
+    merge --> operation
     checkout --> mergestate
     checkout --> operation
     cli --> operation
@@ -180,7 +181,7 @@ sequenceDiagram
 ```
 
 ### 3a. Branches, checkout, diff, fsck, viz (Sprint 3)
-`branch` creates a second file under `refs/heads/` holding the same commit ID (ADR 0016). `checkout` refuses unless the tree is clean, then changes the working folder, then the index, and writes `HEAD` last (ADR 0017). Before the first change it records what it is doing in `.joat/OPERATION` and deletes that at the end, so an interrupted checkout can be undone with `joat checkout --abort` (ADR 0036). `diff` compares working files with the index, or with `--staged` the index with the last commit, with a tested line-diff package (ADR 0018). `fsck` only reads: it checks every object's hash, every pointer and the index, and reports damage as problems and oddities as notes (ADR 0019). `viz` prints the commit graph, and with `--objects` the trees, blobs and index, as Mermaid text (ADR 0020).
+`branch` creates a second file under `refs/heads/` holding the same commit ID (ADR 0016). `checkout` refuses unless the tree is clean, then changes the working folder, then the index, and writes `HEAD` last (ADR 0017). Before the first change it records what it is doing in `.joat/OPERATION` and deletes that at the end, so an interrupted checkout can be undone with `joat checkout --abort` (ADR 0036). A merge without conflicts does the same, with `joat merge --abort`. `diff` compares working files with the index, or with `--staged` the index with the last commit, with a tested line-diff package (ADR 0018). `fsck` only reads: it checks every object's hash, every pointer and the index, and reports damage as problems and oddities as notes (ADR 0019). `viz` prints the commit graph, and with `--objects` the trees, blobs and index, as Mermaid text (ADR 0020).
 
 Commands that write take the operation lock `.joat/lock` first; a second one fails at once instead of waiting (ADR 0029).
 

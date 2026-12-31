@@ -286,7 +286,7 @@ func TestCrissCrossIsRefused(t *testing.T) {
 }
 
 // A merged result with no files at all is still a valid commit (the empty tree): ours deletes
-// x, theirs deletes y, so nothing is left. This exercises tree.Build on an empty index, MoveTo
+// x, theirs deletes y, so nothing is left. This exercises tree.Build on an empty index, Change
 // with an empty target (every file removed, folders pruned) and status against an empty tree.
 func TestThreeWayMergeWhoseResultHasNoFiles(t *testing.T) {
 	dir := project(t)

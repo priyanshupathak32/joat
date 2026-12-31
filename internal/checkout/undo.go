@@ -20,26 +20,26 @@ import (
 	"github.com/priyanshupathak32/joat/internal/tree"
 )
 
-// This file undoes a checkout that was interrupted (ADR 0036).
+// This file undoes a checkout, or a merge without conflicts, that was interrupted (ADR 0036).
 
 // ErrUnfinished is returned for every command that would change a repository in which a
-// checkout was interrupted.
-var ErrUnfinished = errors.New("a checkout was interrupted")
+// checkout or merge was interrupted.
+var ErrUnfinished = errors.New("a command was interrupted")
 
 // ErrUnclear is returned when HEAD and the branch are neither as before the recorded command
 // nor as after it.
-var ErrUnclear = errors.New("a checkout was interrupted, and HEAD or the branch was changed since")
+var ErrUnclear = errors.New("a command was interrupted, and HEAD or the branch was changed since")
 
-// ErrNothingToAbort is returned by Abort when no checkout is unfinished.
-var ErrNothingToAbort = errors.New("there is no interrupted checkout to undo")
+// ErrNothingToAbort is returned by Abort when nothing is unfinished.
+var ErrNothingToAbort = errors.New("there is no interrupted command to undo")
 
 // ErrEdited is returned by Abort when it would have to delete or replace something that is
 // not a version of the file from either commit.
-var ErrEdited = errors.New("these were changed after the checkout was interrupted, or are in the way")
+var ErrEdited = errors.New("these were changed after the command was interrupted, or are in the way")
 
-// beforeChange is called before every change that a checkout or its undo makes to the disk.
-// It is a variable so that tests can end the command at any of them.
-var beforeChange = func() {}
+// BeforeChange is called before every change that Change or Abort makes to the disk. It is a
+// variable so that tests, also those of package merge, can end the command at any of them.
+var BeforeChange = func() {}
 
 // tempPrefix starts the name of the temp files of the command with this token.
 func tempPrefix(token string) string {
@@ -49,9 +49,8 @@ func tempPrefix(token string) string {
 	return ".joat-tmp-" + token + "-"
 }
 
-// Unfinished returns the record of an interrupted checkout of the repository at repoDir, or
-// nil. complete means that the checkout had done everything except delete its record. It only
-// reads.
+// Unfinished returns the record of an interrupted command of the repository at repoDir, or
+// nil. complete means that it had done everything except delete its record. It only reads.
 func Unfinished(repoDir string) (rec *operation.Record, complete bool, err error) {
 	rec, err = operation.Read(repoDir)
 	if err != nil || rec == nil {
@@ -61,12 +60,14 @@ func Unfinished(repoDir string) (rec *operation.Record, complete bool, err error
 	if err != nil {
 		return nil, false, err
 	}
-	if head == rec.Target {
-		return rec, true, nil
-	}
 	tip, _, err := refs.Branch(repoDir, rec.Branch) // "" if it has no commits
 	if err != nil {
 		return nil, false, err
+	}
+	// The last thing to move is HEAD for a checkout, and the current branch for a merge.
+	if rec.Command == operation.Checkout && head == rec.Target ||
+		rec.Command == operation.Merge && head == rec.Branch && tip == rec.TargetCommit {
+		return rec, true, nil
 	}
 	if head != rec.Branch || tip != rec.Commit {
 		at := func(id string) string {
@@ -75,8 +76,8 @@ func Unfinished(repoDir string) (rec *operation.Record, complete bool, err error
 			}
 			return "at " + id
 		}
-		return nil, false, fmt.Errorf("%w: it went from branch %s (%s) to %s; now HEAD names %s, and %s is %s; %s",
-			ErrUnclear, textsafe.Quote(rec.Branch), at(rec.Commit), textsafe.Quote(rec.Target),
+		return nil, false, fmt.Errorf("%w: it was joat %s %s, started on branch %s (%s); now HEAD names %s, and %s is %s; %s",
+			ErrUnclear, rec.Command, textsafe.Quote(rec.Target), textsafe.Quote(rec.Branch), at(rec.Commit),
 			textsafe.Quote(head), textsafe.Quote(rec.Branch), at(tip), acceptAdvice(repoDir))
 	}
 	return rec, false, nil
@@ -87,9 +88,15 @@ func acceptAdvice(repoDir string) string {
 	return "deleting " + operation.Path(repoDir) + " accepts the files as they are now"
 }
 
-// CheckUnfinished returns ErrUnfinished if a checkout was interrupted. The record of a
-// complete one is deleted; if that fails it is an error, because after a later switch back the
-// record would look unfinished. The caller must hold the operation lock (ADR 0029).
+// unfinishedError says which command was interrupted and how to undo it.
+func unfinishedError(rec *operation.Record) error {
+	return fmt.Errorf("%w (joat %s %s): undo it with %s, then run your command again",
+		ErrUnfinished, rec.Command, textsafe.Quote(rec.Target), rec.AbortCommand())
+}
+
+// CheckUnfinished returns ErrUnfinished if a command was interrupted. The record of a
+// complete one is deleted; if that fails it is an error, because if HEAD or the
+// branch later returns to where it was, the record would look unfinished. The caller must hold the operation lock (ADR 0029).
 func CheckUnfinished(repoDir string) error {
 	rec, complete, err := Unfinished(repoDir)
 	switch {
@@ -100,13 +107,14 @@ func CheckUnfinished(repoDir string) error {
 	case complete:
 		return operation.Remove(repoDir)
 	}
-	return fmt.Errorf("%w (to branch %s): undo it with joat checkout --abort, then run your command again", ErrUnfinished, textsafe.Quote(rec.Target))
+	return unfinishedError(rec)
 }
 
 // AbortResult says what Abort did.
 type AbortResult struct {
-	Branch  string // the current branch, as before the checkout
-	Target  string // the branch the interrupted checkout went to
+	Branch  string // the current branch, as before the command
+	Commit  string // its commit, "" if it has none
+	Target  string // the branch that was being switched to or merged
 	Written int    // files given their old content back
 	Removed int    // files deleted that only the new commit has
 }
@@ -114,17 +122,18 @@ type AbortResult struct {
 // undo is what the steps of Abort share.
 type undo struct {
 	repoDir, root string
-	token         string
+	rec           *operation.Record
 	from, to      map[string]string // the old and the new commit: path to blob ID
 	changed       []string          // the paths that differ, sorted
 	ignoresCase   bool
 }
 
 // Abort puts the working folder and the index back to the state before the interrupted
-// checkout. It first checks everything, and changes nothing if a file holds something that
+// command, which must be the given one (operation.Checkout or operation.Merge): a person who
+// asks to undo a merge does not expect a checkout to be undone. It first checks everything, and changes nothing if a file holds something that
 // neither commit has for it. It can be interrupted as well, and run again. Order (ADR 0036):
 // temp files, folder names, new files, empty folders, old files, index, record.
-func Abort(project string) (AbortResult, error) {
+func Abort(project, command string) (AbortResult, error) {
 	var res AbortResult
 	repoDir, err := repo.Check(project)
 	if err != nil {
@@ -141,10 +150,13 @@ func Abort(project string) (AbortResult, error) {
 		if err := operation.Remove(repoDir); err != nil {
 			return res, err
 		}
-		return res, fmt.Errorf("%w: the switch to branch %s was complete", ErrNothingToAbort, textsafe.Quote(rec.Target))
+		return res, fmt.Errorf("%w: joat %s %s was complete", ErrNothingToAbort, rec.Command, textsafe.Quote(rec.Target))
 	}
-	res.Branch, res.Target = rec.Branch, rec.Target
-	u := undo{repoDir: repoDir, token: rec.Token}
+	if rec.Command != command {
+		return res, unfinishedError(rec)
+	}
+	res.Branch, res.Commit, res.Target = rec.Branch, rec.Commit, rec.Target
+	u := undo{repoDir: repoDir, rec: rec}
 	if u.root, err = filepath.Abs(project); err != nil {
 		return res, err
 	}
@@ -201,11 +213,11 @@ func Abort(project string) (AbortResult, error) {
 			return res, err
 		}
 	}
-	beforeChange()
+	BeforeChange()
 	if err := ix.Write(repoDir); err != nil {
 		return res, err
 	}
-	beforeChange()
+	BeforeChange()
 	return res, operation.Remove(repoDir)
 }
 
@@ -287,7 +299,7 @@ func (u *undo) check() error {
 	}
 
 	// A folder in the place of an old file must become empty: it may hold only files that go,
-	// temp files of the interrupted checkout, and folders that the new commit has.
+	// temp files of the interrupted command, and folders that the new commit has.
 	newFolders := map[string]bool{}
 	for _, p := range u.changed {
 		if _, ok := u.to[p]; ok {
@@ -349,10 +361,10 @@ func (u *undo) check() error {
 		}
 	}
 	if len(bad) > 0 {
-		return fmt.Errorf("%w (%s): nothing was undone; move them out of the project, then run joat checkout --abort again",
-			ErrEdited, named(slices.Sorted(maps.Keys(bad))))
+		return fmt.Errorf("%w (%s): nothing was undone; move them out of the project, then run %s again",
+			ErrEdited, named(slices.Sorted(maps.Keys(bad))), u.rec.AbortCommand())
 	}
-	if err := checkReserved(write, "the commit before the checkout"); err != nil {
+	if err := checkReserved(write, "the commit before the interrupted command"); err != nil {
 		return err
 	}
 	for _, p := range write {
@@ -372,7 +384,8 @@ func (u *undo) check() error {
 		}
 	}
 	if len(lost) > 0 {
-		return fmt.Errorf("%w (%s): the stored copy cannot be read; nothing was undone; move them out of the project, then run joat checkout --abort again: %w", ErrLastCopy, named(lost), cause)
+		return fmt.Errorf("%w (%s): the stored copy cannot be read; nothing was undone; move them out of the project, then run %s again: %w",
+			ErrLastCopy, named(lost), u.rec.AbortCommand(), cause)
 	}
 	return nil
 }
@@ -423,10 +436,10 @@ func (u *undo) hash(p string) (string, error) {
 }
 
 func (u *undo) isTemp(d fs.DirEntry) bool {
-	return d.Type().IsRegular() && strings.HasPrefix(d.Name(), tempPrefix(u.token))
+	return d.Type().IsRegular() && strings.HasPrefix(d.Name(), tempPrefix(u.rec.Token))
 }
 
-// removeTempFiles deletes the temp files of the interrupted checkout, and of an interrupted
+// removeTempFiles deletes the temp files of the interrupted command, and of an interrupted
 // undo of it, from the folders in which either writes.
 func (u *undo) removeTempFiles() error {
 	seen := map[string]bool{}
@@ -447,7 +460,7 @@ func (u *undo) removeTempFiles() error {
 			if !u.isTemp(e) {
 				continue
 			}
-			beforeChange()
+			BeforeChange()
 			if err := retry(func() error { return os.Remove(filepath.Join(dir, e.Name())) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 				return fmt.Errorf("delete a temp file: %w", err)
 			}
@@ -482,7 +495,7 @@ func (u *undo) removeNewFiles() (removed int, err error) {
 		if _, old := u.from[stored]; !found || old {
 			continue
 		}
-		beforeChange()
+		BeforeChange()
 		path := u.path(stored)
 		if err := retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return removed, fmt.Errorf("remove %s: %w", textsafe.Quote(stored), err)
@@ -509,7 +522,7 @@ func (u *undo) removeEmptyFolders() error {
 		if entries, err := os.ReadDir(path); err != nil || len(entries) > 0 { // also: not a folder
 			continue
 		}
-		beforeChange()
+		BeforeChange()
 		if err := retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("remove the empty folder %s (is it open in another program?): %w", textsafe.Quote(dir), err)
 		}
@@ -541,7 +554,7 @@ func (u *undo) writeOldFiles() (written int, err error) {
 		if _, err := os.Lstat(filepath.Dir(u.path(p))); err != nil {
 			clear(disk) // a folder is about to be made, which the listings do not have
 		}
-		if err := writeFile(u.repoDir, u.root, p, id, true, u.token); err != nil {
+		if err := writeFile(u.repoDir, u.root, p, id, true, u.rec.Token); err != nil {
 			return written, err
 		}
 		written++
