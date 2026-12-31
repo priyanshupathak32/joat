@@ -1947,6 +1947,16 @@ func TestMergeCommandConflictStatusCommitAndAbort(t *testing.T) {
 	if got := runOK(t, "merge", "--abort"); got != "Merge of 'dev' aborted (1 restored, 0 removed)\n" {
 		t.Errorf("abort: %q", got)
 	}
+	conflict()
+	if err := os.WriteFile("hello.txt", []byte("my edit\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got := runOK(t, "merge", "--abort")
+	line, _, _ := strings.Cut(got, "\n")
+	id, ok := strings.CutPrefix(line, "kept a copy of your version of hello.txt; to see it: joat cat-file ")
+	if !ok || runOK(t, "cat-file", id) != "my edit\n" {
+		t.Errorf("abort after an edit: %q", got)
+	}
 	if got := runOK(t, "status"); strings.Contains(got, "Merging") || strings.Contains(got, "hello.txt") {
 		t.Errorf("status after the abort: %q", got)
 	}

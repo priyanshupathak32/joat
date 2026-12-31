@@ -21,7 +21,7 @@ func mergeFeature(dir string) func() error {
 }
 
 func abortMerge(dir string) func() error {
-	return func() error { _, err := Abort(dir); return err }
+	return func() error { _, err := Abort(dir, ignore); return err }
 }
 
 func recorded(dir string) bool { return exists(dir, ".joat/OPERATION") }
@@ -145,7 +145,7 @@ func TestAbortAfterACrashAtEveryChangeOfAMerge(t *testing.T) {
 					t.Fatalf("change %d: %v\n%s", n, err, now)
 				}
 				if recorded(dir) {
-					res, err := Abort(dir)
+					res, err := Abort(dir, ignore)
 					if err != nil {
 						t.Fatalf("change %d, second undo: %v", n, err)
 					}

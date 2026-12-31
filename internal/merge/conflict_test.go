@@ -195,7 +195,7 @@ func TestAbortRestoresWhatTheMergeChanged(t *testing.T) {
 	put(t, dir, "untracked.txt", "mine")
 	put(t, dir, "staged.txt", "mine too")
 	add(t, dir, "staged.txt")
-	res, err := Abort(dir)
+	res, err := Abort(dir, ignore)
 	if err != nil || res.Written != 2 || res.Removed != 1 {
 		t.Fatalf("Abort = %+v, %v", res, err)
 	}
@@ -212,7 +212,7 @@ func TestAbortRestoresWhatTheMergeChanged(t *testing.T) {
 	os.Remove(filepath.Join(dir, "untracked.txt"))
 	put(t, dir, "keep.txt", "keep")
 	clean(t, dir)
-	if _, err := Abort(dir); !errors.Is(err, ErrNoMerge) {
+	if _, err := Abort(dir, ignore); !errors.Is(err, ErrNoMerge) {
 		t.Errorf("second abort: %v", err)
 	}
 }
@@ -222,7 +222,7 @@ func TestAbortRefusesWhenSomethingIsInTheWay(t *testing.T) {
 	os.Remove(filepath.Join(dir, "clean.txt"))
 	put(t, dir, "clean.txt/mine", "precious")
 	before := snapshot(t, dir)
-	if _, err := Abort(dir); !errors.Is(err, checkout.ErrConflict) {
+	if _, err := Abort(dir, ignore); !errors.Is(err, checkout.ErrConflict) {
 		t.Fatalf("err = %v, want ErrConflict", err)
 	}
 	if snapshot(t, dir) != before {
@@ -241,7 +241,7 @@ func TestAbortNeverWritesThroughALink(t *testing.T) {
 	if err := os.Symlink(outside, filepath.Join(dir, "d")); err != nil {
 		t.Skip("cannot make a symlink here:", err)
 	}
-	if _, err := Abort(dir); err == nil {
+	if _, err := Abort(dir, ignore); err == nil {
 		t.Error("abort went through a link")
 	}
 	if read(t, outside, "f") != "outside" {
@@ -263,7 +263,7 @@ func TestAbortUndoesAFileBecomingAFolder(t *testing.T) {
 	if read(t, dir, "x/y") != "inside" {
 		t.Fatal("x/y")
 	}
-	if _, err := Abort(dir); err != nil {
+	if _, err := Abort(dir, ignore); err != nil {
 		t.Fatal(err)
 	}
 	if read(t, dir, "x") != "file" {
@@ -284,7 +284,7 @@ func TestInterruptedMergeCanOnlyBeAborted(t *testing.T) {
 	if _, err := commitMerge(dir, "m"); err == nil || !strings.Contains(err.Error(), "--abort") {
 		t.Errorf("commit of an interrupted merge: %v", err)
 	}
-	if _, err := Abort(dir); err != nil {
+	if _, err := Abort(dir, ignore); err != nil {
 		t.Fatal(err)
 	}
 	clean(t, dir)
@@ -339,7 +339,7 @@ func TestDamagedRecordIsAnError(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			put(t, dir, ".joat/MERGE_STATE", bad)
-			if _, err := Abort(dir); !errors.Is(err, mergestate.ErrCorrupt) {
+			if _, err := Abort(dir, ignore); !errors.Is(err, mergestate.ErrCorrupt) {
 				t.Errorf("err = %v, want ErrCorrupt", err)
 			}
 		})
@@ -366,13 +366,13 @@ func TestInterruptedAbortCannotBeCommittedAndCanBeRerun(t *testing.T) {
 				t.Fatal(err)
 			}
 			died := errors.New("died")
-			if _, err := abort(dir, func() error { return died }); !errors.Is(err, died) {
+			if _, err := abort(dir, ignore, func() error { return died }); !errors.Is(err, died) {
 				t.Fatal(err)
 			}
 			if _, err := commitMerge(dir, "m"); err == nil {
 				t.Fatal("a half-aborted merge was committed")
 			}
-			if _, err := Abort(dir); err != nil {
+			if _, err := Abort(dir, ignore); err != nil {
 				t.Fatal("second abort:", err)
 			}
 			if read(t, dir, before) != "old" {
@@ -390,14 +390,14 @@ func TestAbortAfterStagingAClash(t *testing.T) {
 	os.Remove(filepath.Join(dir, "f"))
 	put(t, dir, "f/g", "mine")
 	add(t, dir, "f")
-	if _, err := Abort(dir); !errors.Is(err, checkout.ErrConflict) || !strings.Contains(err.Error(), `"f/g"`) {
+	if _, err := Abort(dir, ignore); !errors.Is(err, checkout.ErrConflict) || !strings.Contains(err.Error(), `"f/g"`) {
 		t.Fatalf("err = %v, want a conflict naming f/g", err)
 	}
 	if read(t, dir, "f/g") != "mine" || !pending(t, dir).Ready {
 		t.Error("a refused abort changed something")
 	}
 	os.RemoveAll(filepath.Join(dir, "f"))
-	res, err := Abort(dir)
+	res, err := Abort(dir, ignore)
 	if err != nil || !slices.Equal(res.Unstaged, []string{"f/g"}) {
 		t.Fatalf("Abort = %+v, %v; want f/g reported as unstaged", res, err)
 	}
@@ -444,7 +444,7 @@ func TestResolvingByDeletingTheFile(t *testing.T) {
 		}
 	}
 	drop()
-	if _, err := Abort(dir); err != nil {
+	if _, err := Abort(dir, ignore); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := os.ReadFile(filepath.Join(dir, "f")); err != nil || string(got) != "1\n2\nours\n4\n5\n" {
@@ -551,25 +551,37 @@ func TestLargeFilesAreRefusedWithoutReadingThem(t *testing.T) {
 	}
 }
 
+func ignore([]checkout.Copy) {}
+
 // What abort discards can be read from the repository afterwards (ADR 0039).
 func TestAbortKeepsACopyOfWhatItDiscards(t *testing.T) {
 	dir := stopped(t)
 	put(t, dir, "f", "half resolved")
 	put(t, dir, "new.txt", "edited")
-	res, err := Abort(dir)
-	if err != nil || len(res.Kept) != 2 {
-		t.Fatalf("%+v, %v; want two copies", res, err)
-	}
 	want := map[string]string{"f": "half resolved", "new.txt": "edited"}
-	for _, c := range res.Kept {
-		if b, err := store.ReadBlob(rd(dir), c.ID); err != nil || string(b) != want[c.Path] {
-			t.Errorf("%s: %q, %v", c.Path, b, err)
+	told := 0
+	_, err := Abort(dir, func(kept []checkout.Copy) {
+		for _, c := range kept {
+			told++
+			if read(t, dir, c.Path) != want[c.Path] {
+				t.Errorf("%s was changed before the person is told", c.Path)
+			}
+			if b, err := store.ReadBlob(rd(dir), c.ID); err != nil || string(b) != want[c.Path] {
+				t.Errorf("%s: %q, %v", c.Path, b, err)
+			}
 		}
+	})
+	if err != nil || told != 2 {
+		t.Fatalf("%d copies, %v; want two", told, err)
 	}
 	// What the merge itself wrote is stored already and not worth a word.
 	dir = stopped(t)
-	if res, err := Abort(dir); err != nil || len(res.Kept) != 0 {
-		t.Errorf("without edits: %+v, %v", res, err)
+	if _, err := Abort(dir, func(kept []checkout.Copy) {
+		if len(kept) != 0 {
+			t.Errorf("without edits: %v", kept)
+		}
+	}); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -582,35 +594,48 @@ func TestAbortOfAForgedRecordLosesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, dir, "notes.txt", "my notes")
-	res, err := Abort(dir)
-	if err != nil || len(res.Kept) != 1 || res.Kept[0].Path != "notes.txt" {
-		t.Fatalf("%+v, %v; want a copy of notes.txt", res, err)
+	var kept []checkout.Copy
+	if _, err := Abort(dir, func(k []checkout.Copy) { kept = k }); err != nil || len(kept) != 1 || kept[0].Path != "notes.txt" {
+		t.Fatalf("%v, %v; want a copy of notes.txt", kept, err)
 	}
-	if b, err := store.ReadBlob(rd(dir), res.Kept[0].ID); err != nil || string(b) != "my notes" {
+	if b, err := store.ReadBlob(rd(dir), kept[0].ID); err != nil || string(b) != "my notes" {
 		t.Errorf("%q, %v", b, err)
 	}
 }
 
-// The file is the only good copy: its stored one is damaged and cannot be replaced.
-func TestAbortWithADamagedCopyChangesNothing(t *testing.T) {
-	dir := stopped(t)
-	id := store.HashBlob([]byte("new"))
-	p := filepath.Join(rd(dir), "objects", id[:2], id[2:])
-	if err := errors.Join(os.Chmod(p, 0o644), os.WriteFile(p, []byte("damaged"), 0o644)); err != nil {
-		t.Fatal(err)
-	}
-	marked := read(t, dir, "f")
-	if _, err := Abort(dir); !errors.Is(err, store.ErrCorrupt) {
-		t.Fatalf("err = %v, want ErrCorrupt", err)
-	}
-	if read(t, dir, "new.txt") != "new" || read(t, dir, "f") != marked || pending(t, dir) == nil {
-		t.Error("something changed")
-	}
-	// The advice: move it away.
-	if err := os.Rename(filepath.Join(dir, "new.txt"), filepath.Join(dir, "moved.txt")); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Abort(dir); err != nil || read(t, dir, "moved.txt") != "new" {
-		t.Error(err)
+// Without a copy nothing changes, and moving the file away is the way out.
+func TestAbortThatCannotKeepACopyChangesNothing(t *testing.T) {
+	for name, c := range map[string]struct {
+		spoil func(dir string) error
+		want  error
+	}{
+		"the stored copy is damaged": {func(dir string) error {
+			id := store.HashBlob([]byte("new"))
+			p := filepath.Join(rd(dir), "objects", id[:2], id[2:])
+			return errors.Join(os.Chmod(p, 0o644), os.WriteFile(p, []byte("damaged"), 0o644))
+		}, store.ErrCorrupt},
+		"too large to store": {func(dir string) error {
+			return os.Truncate(filepath.Join(dir, "new.txt"), store.MaxBlobSize+1)
+		}, store.ErrTooLarge},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := stopped(t)
+			if err := c.spoil(dir); err != nil {
+				t.Fatal(err)
+			}
+			marked := read(t, dir, "f")
+			if _, err := Abort(dir, ignore); !errors.Is(err, c.want) {
+				t.Fatalf("err = %v, want %v", err, c.want)
+			}
+			if !exists(dir, "new.txt") || read(t, dir, "f") != marked || pending(t, dir) == nil {
+				t.Error("something changed")
+			}
+			if err := os.Rename(filepath.Join(dir, "new.txt"), filepath.Join(dir, "moved.txt")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := Abort(dir, ignore); err != nil || !exists(dir, "moved.txt") {
+				t.Error(err)
+			}
+		})
 	}
 }

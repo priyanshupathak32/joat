@@ -26,7 +26,7 @@ func link(t *testing.T, target, path string) {
 }
 
 func TestCheckRefusesLinks(t *testing.T) {
-	for _, name := range append([]string{""}, folders...) {
+	for _, name := range append([]string{"", "objects/ab"}, folders...) {
 		t.Run("folder "+name, func(t *testing.T) {
 			project := t.TempDir()
 			root, err := Init(project)
@@ -35,7 +35,7 @@ func TestCheckRefusesLinks(t *testing.T) {
 			}
 			p := filepath.Join(root, filepath.FromSlash(name))
 			outside := filepath.Join(t.TempDir(), "outside")
-			if err := os.Rename(p, outside); errors.Is(err, os.ErrNotExist) { // packs
+			if err := os.Rename(p, outside); errors.Is(err, os.ErrNotExist) { // packs, objects/ab
 				err = os.Mkdir(outside, 0o755)
 			} else if err != nil {
 				t.Fatal(err)

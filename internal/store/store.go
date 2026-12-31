@@ -238,11 +238,13 @@ func WriteObject(repo, kind string, body []byte) (string, error) {
 	id := hashBytes(raw)
 	path := objectPath(repo, id)
 
-	_, err := os.Stat(path)
-	if err == nil || packedGood(repo, id) {
+	// Lstat: a link to an object of another repository does not count, and is replaced (ADR 0039).
+	fi, err := os.Lstat(path)
+	isLink := err == nil && fi.Mode()&os.ModeSymlink != 0
+	if err == nil && !isLink || packedGood(repo, id) {
 		return id, nil // same content, same ID: already stored
 	}
-	if !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 
@@ -258,12 +260,6 @@ func WriteObject(repo, kind string, body []byte) (string, error) {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
-	}
-	// repo.Check looks at objects/, but not at the 256 folders in it (ADR 0039).
-	if fi, err := os.Lstat(dir); err != nil {
-		return "", err
-	} else if fi.Mode().Type() != os.ModeDir {
-		return "", fmt.Errorf("write object %s: %s is a link, which joat does not follow", id, dir)
 	}
 	// Write to a temp file in the same directory, then rename. Rename is atomic,
 	// so a crash never leaves a half-written object at the final path.

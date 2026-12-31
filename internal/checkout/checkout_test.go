@@ -907,7 +907,7 @@ func TestRestoreAfterAnInterruptedCaseRename(t *testing.T) {
 			}
 		}
 		put(t, dir, folder+"/new", "new")
-		if _, err := Restore(dir, paths, from, nil); err != nil {
+		if _, err := Restore(dir, paths, from, func([]Copy) error { return nil }); err != nil {
 			t.Errorf("%s: %v", folder, err)
 			continue
 		}
@@ -1078,7 +1078,7 @@ func TestRestoreOfNamesThatCannotExist(t *testing.T) {
 	want := map[string]string{"a.txt": id, "what?.txt": id, "new/what?.txt": id, "gone?/x": id}
 	paths := []string{"a.txt", "gone?/x", "new/what?.txt", "old?.txt", "what?.txt"}
 	asked := false
-	done, err := Restore(dir, paths, want, func() error { asked = true; return nil })
+	done, err := Restore(dir, paths, want, func([]Copy) error { asked = true; return nil })
 	if err != nil || !asked || done.Written != 1 || read(t, dir, "a.txt") != "a" {
 		t.Fatalf("%+v, %v; want only a.txt", done, err)
 	}
@@ -1091,7 +1091,7 @@ func TestRestoreOfNamesThatCannotExist(t *testing.T) {
 			t.Errorf("%s is not restored in the index", p)
 		}
 	}
-	if _, err := Restore(dir, paths, want, nil); err != nil { // and again
+	if _, err := Restore(dir, paths, want, func([]Copy) error { return nil }); err != nil { // and again
 		t.Error(err)
 	}
 }

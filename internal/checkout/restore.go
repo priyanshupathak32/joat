@@ -20,7 +20,6 @@ import (
 type Restored struct {
 	Written, Removed int      // files
 	Dropped          []string // staged entries that clashed with a restored path and whose file was gone
-	Kept             []Copy   // files whose content was stored nowhere until Restore stored it
 }
 
 // Copy says where in the repository the content of a file can be found.
@@ -33,15 +32,17 @@ type Copy struct{ Path, ID string }
 // whose file is gone: those are dropped from the index and returned in Dropped. It checks
 // first and changes nothing if a path cannot be restored without losing something else or
 // writing through a link. A file whose name or folder is spelled on disk as in none of
-// paths, only in case for example, belongs to the person and is refused too (ADR 0030). before (if not nil)
+// paths, only in case for example, belongs to the person and is refused too (ADR 0030). before
 // runs after every check and before the first change to a file; only folders may have been
 // renamed in case by then. Restore can be run again after an interruption. A path that cannot
 // exist on this system (a repository copied to Windows) is restored in the index only, and
 // then shows as deleted: refusing would leave no way to undo the merge there (ADR 0034).
 //
 // Nothing is lost for good: before the first change, the content of every file that goes is
-// stored in the repository, if it is not there already (ADR 0039).
-func Restore(project string, paths []string, want map[string]string, before func() error) (res Restored, err error) {
+// stored in the repository, if it is not there already (ADR 0039). before gets the files for which
+// that was new. It has to tell the person, because a second run after an error or a crash finds
+// the copies stored and cannot name them again.
+func Restore(project string, paths []string, want map[string]string, before func(kept []Copy) error) (res Restored, err error) {
 	repoDir, err := repo.Check(project)
 	if err != nil {
 		return Restored{}, err
@@ -111,14 +112,15 @@ func Restore(project string, paths []string, want map[string]string, before func
 		return Restored{}, fmt.Errorf("%w: move or delete what is there first (%s)", ErrConflict, named(slices.Compact(bad)))
 	}
 	res.Dropped = dropped
-	if res.Kept, err = keepCopies(repoDir, root, slices.Concat(write, remove), want); err != nil {
+	kept, err := keepCopies(repoDir, root, slices.Concat(write, remove), want)
+	if err != nil {
 		return Restored{}, err
 	}
 	ignoresCase, err := caseInsensitive(root)
 	if err != nil {
 		return Restored{}, err
 	}
-	if err := prepare(root, write, ignoresCase, before); err != nil {
+	if err := prepare(root, write, ignoresCase, func() error { return before(kept) }); err != nil {
 		return Restored{}, err
 	}
 
@@ -171,11 +173,12 @@ func keepCopies(repoDir, root string, paths []string, want map[string]string) (k
 		if id == want[p] { // readable, Restore checked that
 			continue
 		}
-		if _, err := store.ReadBlob(repoDir, id); err == nil {
-			continue
-		}
-		if _, err := store.WriteBlob(repoDir, content); err != nil {
+		_, unread := store.ReadBlob(repoDir, id)
+		if _, err := store.WriteBlob(repoDir, content); err != nil { // even if it can be read: perhaps through a link
 			return nil, fail(err)
+		}
+		if unread == nil {
+			continue
 		}
 		// Writing does not replace a damaged loose copy.
 		if _, err := store.ReadBlob(repoDir, id); err != nil {
