@@ -80,7 +80,12 @@ func Run(repoDir string) (Result, error) {
 	if err != nil {
 		return res, fmt.Errorf("write the new pack: %w", err)
 	}
-	if tmp == "" { // no object could be read
+	if tmp == "" { // no object could be read, so nothing may go
+		for _, name := range old {
+			if why := mustStay(repoDir, name, nil); why != "" {
+				res.Kept = append(res.Kept, store.PacksDir+"/"+name+": "+why)
+			}
+		}
 		return res, nil
 	}
 	written(tmp)
@@ -263,11 +268,11 @@ func mustStay(repoDir, name string, safe map[string]bool) string {
 		// Its list may be damaged too, so this never deletes it. But the person must have a way
 		// out, and needs to know what is at stake.
 		ids, lerr := store.PackIDs(repoDir, name)
-		if lerr != nil {
+		if lerr != nil || len(ids) == 0 { // zeros at the end of the file look like an empty list
 			return fmt.Sprintf("it is damaged, and so is its list of objects: %v", err)
 		}
 		if n := unsafe(ids); n > 0 {
-			return fmt.Sprintf("it is damaged, and %d of the %d objects in its list are not in the new pack: %v", n, len(ids), err)
+			return fmt.Sprintf("it is damaged, and %d of the %d objects in its list have no good copy in a new pack: %v", n, len(ids), err)
 		}
 		return fmt.Sprintf("it is damaged, but all %d objects in its list are in the new pack, so you can move it out of .joat (keep it for a while: a damaged list may be wrong): %v", len(ids), err)
 	}

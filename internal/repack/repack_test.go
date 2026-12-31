@@ -270,6 +270,37 @@ func TestWhatIsDamagedStays(t *testing.T) {
 		}
 		tidy(t, dir, "after moving it away", o)
 	})
+	// The end of the file was never written, as after a power failure. The count then reads 0.
+	t.Run("a pack with zeros at the end", func(t *testing.T) {
+		dir, o := t.TempDir(), objects{}
+		o.add(t, dir, "a", "b")
+		overwrite(t, packtest.All(t, dir), func(b []byte) []byte { clear(b[len(b)-100:]); return b })
+		o2 := objects{}
+		o2.add(t, dir, "new")
+		res, err := Run(dir)
+		if err != nil || len(res.Kept) != 1 || !strings.Contains(res.Kept[0], "so is its list") {
+			t.Errorf("%+v, %v", res, err)
+		}
+		o2.check(t, dir, "after the run")
+	})
+	t.Run("only packs without a readable list", func(t *testing.T) {
+		dir := t.TempDir()
+		packs := filepath.Join(dir, store.PacksDir)
+		err := os.Mkdir(packs, 0o755)
+		for _, c := range []string{"0", "1"} {
+			err = errors.Join(err, os.WriteFile(filepath.Join(packs, store.PackName(strings.Repeat(c, 64))), junk(nil), 0o644))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := Run(dir)
+		if err != nil || res.Pack != "" || len(res.Kept) != 2 {
+			t.Errorf("%+v, %v", res, err)
+		}
+		if left, _ := files(t, dir); len(left) != 2 {
+			t.Errorf("packs left: %v", left)
+		}
+	})
 	t.Run("a pack that is no pack", func(t *testing.T) {
 		dir, o := t.TempDir(), objects{}
 		o.add(t, dir, "a")
@@ -292,7 +323,7 @@ func TestWhatIsDamagedStays(t *testing.T) {
 		o2 := objects{}
 		o2.add(t, dir, "new")
 		res, err := Run(dir)
-		if err != nil || len(res.Kept) != 1 || !strings.Contains(res.Kept[0], "1 of the 3 objects in its list are not in the new pack") {
+		if err != nil || len(res.Kept) != 1 || !strings.Contains(res.Kept[0], "1 of the 3 objects in its list have no good copy in a new pack") {
 			t.Errorf("%+v, %v", res, err)
 		}
 		if _, err := os.Stat(old); err != nil {
