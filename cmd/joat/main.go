@@ -727,16 +727,17 @@ func branchCmd(args []string, stdout io.Writer) error {
 // from the same two environment variables as "joat commit".
 func mergeCmd(args []string, stdout io.Writer) error {
 	if len(args) == 1 && args[0] == "--abort" {
-		res, err := merge.Abort(".")
+		res, err := merge.Abort(".", func(kept []checkout.Copy) {
+			for _, c := range kept {
+				fmt.Fprintf(stdout, "kept a copy of your version of %s; to see it: joat cat-file %s\n", display(c.Path), c.ID)
+			}
+		})
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(stdout, "Merge of '%s' aborted (%d restored, %d removed)\n", display(res.Branch), res.Written, res.Removed)
 		for _, p := range res.Unstaged {
 			fmt.Fprintf(stdout, "unstaged %s (it clashed with a restored file and no longer exists)\n", display(p))
-		}
-		for _, c := range res.Kept {
-			fmt.Fprintf(stdout, "discarded your version of %s; to see it: joat cat-file %s\n", display(c.Path), c.ID)
 		}
 		return nil
 	}

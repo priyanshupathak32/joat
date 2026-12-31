@@ -544,20 +544,28 @@ func TestReadRefusesAnythingAfterAValidObject(t *testing.T) {
 	}
 }
 
-// Someone else's repository can have a link in the place of one of the 256 folders (ADR 0039).
-func TestWriteDoesNotFollowALink(t *testing.T) {
-	repo, outside := t.TempDir(), t.TempDir()
-	id := HashBlob([]byte("x"))
-	if err := os.Mkdir(filepath.Join(repo, "objects"), 0o755); err != nil {
+// A link to an object of another repository does not count as stored: it could go at any time
+// (ADR 0039).
+func TestWriteReplacesALink(t *testing.T) {
+	repo, other := t.TempDir(), t.TempDir()
+	id, err := WriteBlob(other, []byte("x"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(repo, "objects", id[:2])); err != nil {
+	p := objectPath(repo, id)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(objectPath(other, id), p); err != nil {
 		t.Skip("cannot make a symlink here:", err)
 	}
-	if _, err := WriteBlob(repo, []byte("x")); err == nil {
-		t.Error("stored through a link")
+	if _, err := WriteBlob(repo, []byte("x")); err != nil {
+		t.Fatal(err)
 	}
-	if e, err := os.ReadDir(outside); err != nil || len(e) != 0 {
-		t.Errorf("%v, %v", e, err)
+	if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("%v, %v; want a file", fi, err)
+	}
+	if _, err := ReadBlob(other, id); err != nil {
+		t.Error("the other repository changed:", err)
 	}
 }

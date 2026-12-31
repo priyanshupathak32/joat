@@ -124,7 +124,7 @@ func TestAbortKeepsAnOwnFileInAnotherCase(t *testing.T) {
 		}
 		put(t, dir, own, "mine")
 		before := snapshot(t, dir)
-		_, err := Abort(dir)
+		_, err := Abort(dir, ignore)
 		if folds {
 			if !errors.Is(err, checkout.ErrConflict) || !strings.Contains(err.Error(), own) {
 				t.Errorf("%s: %v, want ErrConflict naming it", own, err)
@@ -147,7 +147,7 @@ func TestAbortNeverStagesTwoSpellings(t *testing.T) {
 	dropFromIndex(t, dir, "f")
 	add(t, dir, "F")
 	before := snapshot(t, dir)
-	if _, err := Abort(dir); !errors.Is(err, checkout.ErrConflict) || !strings.Contains(err.Error(), `"F"`) {
+	if _, err := Abort(dir, ignore); !errors.Is(err, checkout.ErrConflict) || !strings.Contains(err.Error(), `"F"`) {
 		t.Fatalf("%v, want ErrConflict naming F", err)
 	}
 	if snapshot(t, dir) != before {
@@ -156,7 +156,7 @@ func TestAbortNeverStagesTwoSpellings(t *testing.T) {
 	if err := os.Remove(filepath.Join(dir, "F")); err != nil {
 		t.Fatal(err)
 	}
-	res, err := Abort(dir)
+	res, err := Abort(dir, ignore)
 	if err != nil || !slices.Equal(res.Unstaged, []string{"F"}) {
 		t.Fatalf("Abort = %+v, %v; want F reported as unstaged", res, err)
 	}
@@ -188,7 +188,7 @@ func TestAbortUndoesACaseOnlyRename(t *testing.T) {
 	if got := names(t, dir); !slices.Equal(got, []string{"dir", "f", "readme"}) {
 		t.Errorf("after the merge the folder holds %v", got)
 	}
-	if _, err := Abort(dir); err != nil {
+	if _, err := Abort(dir, ignore); err != nil {
 		t.Fatal(err)
 	}
 	if got := names(t, dir); !slices.Equal(got, []string{"Dir", "README", "f"}) {
@@ -221,7 +221,7 @@ func TestAbortKeepsAnOwnFileInAFolderInAnotherCase(t *testing.T) {
 	put(t, dir, "DOCS/new", "mine")
 	put(t, dir, "DOCS/other", "mine")
 	before := snapshot(t, dir)
-	_, err := Abort(dir)
+	_, err := Abort(dir, ignore)
 	if folds {
 		if !errors.Is(err, checkout.ErrConflict) || !strings.Contains(err.Error(), `"DOCS/new"`) {
 			t.Errorf("%v, want ErrConflict naming DOCS/new", err)

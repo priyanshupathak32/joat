@@ -3,6 +3,7 @@ package index
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFoldAgreesWithEqualFold(t *testing.T) {
@@ -50,10 +51,12 @@ func TestClashDoesNotRecord(t *testing.T) {
 	}
 }
 
-// Many spellings of one name must not cost their square: it is looked up, not searched.
+// Many spellings of one name must not cost their square: they are looked up, not searched (ADR 0039).
+// Now this takes a fraction of a second; a search took about a minute.
 func TestManySpellingsOfOneName(t *testing.T) {
 	s := Spellings{}
-	for i := range 60_000 {
+	start := time.Now()
+	for i := range 200_000 {
 		b := []byte("abcdefghijklmnopqrstuvwxyz")
 		for k := range b {
 			if i>>k&1 == 1 {
@@ -61,6 +64,9 @@ func TestManySpellingsOfOneName(t *testing.T) {
 			}
 		}
 		s.AddExisting(string(b))
+	}
+	if d := time.Since(start); d > 15*time.Second {
+		t.Errorf("it took %v", d)
 	}
 	if part, clash := s.Clash("abcdefghijklmnopqrstuvwxyZ"); part == "" || clash != "abcdefghijklmnopqrstuvwxyz" {
 		t.Errorf("%q, %q", part, clash)

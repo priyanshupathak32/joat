@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/priyanshupathak32/joat/internal/textsafe"
 )
@@ -87,33 +88,68 @@ var (
 // example, would never end.
 func Check(project string) (string, error) {
 	root := filepath.Join(project, DirName)
-	fi, err := os.Lstat(root)
+	fi, err := lstat(root)
 	if errors.Is(err, os.ErrNotExist) || (err == nil && fi.Mode().IsRegular()) {
 		return "", ErrNotRepo
 	}
 	if err != nil {
 		return "", err
 	}
-	if fi.Mode().Type() != fs.ModeDir {
+	// A folder, for Go, is never a link: neither a symlink nor a junction has the bit ModeDir.
+	// A folder that OneDrive manages has it, together with ModeIrregular, and is welcome.
+	if !fi.IsDir() {
 		return "", unsafe(root, "folder")
 	}
 	for _, name := range folders {
 		p := filepath.Join(root, filepath.FromSlash(name))
-		if fi, err := os.Lstat(p); err == nil && fi.Mode().Type() != fs.ModeDir {
+		if fi, err := lstat(p); err == nil && !fi.IsDir() {
 			return "", unsafe(p, "folder")
 		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
 	}
+	// The up to 256 folders in objects/. A plain file there is only out of place; fsck names it.
+	entries, err := os.ReadDir(filepath.Join(root, "objects"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	for _, e := range entries {
+		if len(e.Name()) == 2 && !e.IsDir() && !e.Type().IsRegular() {
+			return "", unsafe(filepath.Join(root, "objects", e.Name()), "folder")
+		}
+	}
 	for _, name := range files {
 		p := filepath.Join(root, name)
-		if fi, err := os.Lstat(p); err == nil && !fi.Mode().IsRegular() {
+		if fi, err := lstat(p); err == nil && !PlainFile(p, fi) {
 			return "", unsafe(p, "file")
 		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "", err
 		}
 	}
 	return root, nil
+}
+
+// PlainFile reports whether path, for which os.Lstat gave fi, is a file and no link to one.
+func PlainFile(path string, fi fs.FileInfo) bool {
+	if fi.Mode().Type() != fs.ModeIrregular {
+		return fi.Mode().IsRegular()
+	}
+	// Windows: a junction, or a file that OneDrive manages. Stat follows the first and gives the
+	// second as it is.
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().Type() == fs.ModeIrregular
+}
+
+// lstat is os.Lstat, with a few more tries: on Windows a file that another command is replacing
+// at this moment can give "access denied".
+func lstat(path string) (fi fs.FileInfo, err error) {
+	for range 10 {
+		if fi, err = os.Lstat(path); err == nil || errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return fi, err
 }
 
 func unsafe(path, want string) error {

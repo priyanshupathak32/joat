@@ -7,13 +7,15 @@
 - **Options for links:** (1) resolve links and check that they stay inside; more rules, and a race between check and use; (2) check before each access, easy to forget in a new command; (3) **refuse the whole repository, in the one function that every command calls to find it (chosen).**
 - **Options for the record:** (1) compare its list with the commits; the maker controls those too; (2) refuse if a file was edited, which breaks the promise that `--abort` always gets you out; (3) **store a copy first (chosen).**
 - **Decision:**
-  - `repo.Check` refuses if `.joat` itself, `objects`, `packs`, `refs` or `refs/heads` is not a plain folder, or if `HEAD`, `index`, `lock`, `MERGE_STATE` or `OPERATION` is there and is not a plain file. That covers symbolic links, junctions and pipes. A new fixed file or folder in `.joat` must be added to its lists.
-  - Storing an object refuses a link in the place of one of the 256 folders in `objects`. Listing never entered those. A branch file must be a plain file.
-  - Before `merge --abort` changes anything, the content of every file that it will replace or delete is stored, if no readable copy exists yet. The command prints the ID of each such file. If a copy cannot be stored, or the stored one is damaged, it stops and says to move the file away.
+  - `repo.Check` refuses if `.joat` itself, `objects`, `packs`, `refs` or `refs/heads` is not a plain folder, if one of the 256 folders in `objects` is a link, or if `HEAD`, `index`, `lock`, `MERGE_STATE` or `OPERATION` is there and is not a plain file. That covers symbolic links, junctions and pipes. Folders and files that OneDrive manages look special to Go as well, but are no links; by its source code they pass (not tried in a OneDrive folder). A new fixed file or folder in `.joat` must be added to its lists.
+  - A link in the place of a single object does not count as a stored copy; storing the object replaces it. A branch file must be a plain file.
+  - Before `merge --abort` changes anything, the content of every file that it will replace or delete is stored, if no readable copy exists yet. The command prints the ID of each such file before the first change, so that it is on the screen even if the undo then fails. If a copy cannot be stored, or the stored one is damaged, it stops and says to move the file away.
   - Two searches whose time grew with the square of the input are now lookups: many spellings of one name in the index, and the list in `MERGE_STATE`.
 - **Consequences:** nobody can keep `.joat`, or the objects, somewhere else with a link. `--abort` reads each file it replaces, and discarded edits stay in the repository as objects that nothing points at.
 - **Known gaps:**
   - The check comes once, at the start. A program that runs on the same computer at that moment can still swap a folder for a link.
+  - A single object can still be read through a link. Its content is checked against its ID, so nothing false gets in.
+  - Keeping a copy needs a few times the size of the file in memory, up to some 2 GB for the largest file (estimated).
   - A pipe in the place of one loose object makes a command that reads it wait for ever.
   - Files in `.joat` other than branches are read without a size limit (ADR 0032).
   - `joat cat-file` prints a blob as it is, as `git cat-file` does. A blob from someone else can hold control sequences for the terminal. Send it to a file if in doubt.
