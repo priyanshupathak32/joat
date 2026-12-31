@@ -49,3 +49,23 @@ func TestClashDoesNotRecord(t *testing.T) {
 		t.Errorf("clash with %q, which was only asked about", clash)
 	}
 }
+
+// Many spellings of one name must not cost their square: it is looked up, not searched.
+func TestManySpellingsOfOneName(t *testing.T) {
+	s := Spellings{}
+	for i := range 60_000 {
+		b := []byte("abcdefghijklmnopqrstuvwxyz")
+		for k := range b {
+			if i>>k&1 == 1 {
+				b[k] -= 'a' - 'A'
+			}
+		}
+		s.AddExisting(string(b))
+	}
+	if part, clash := s.Clash("abcdefghijklmnopqrstuvwxyZ"); part == "" || clash != "abcdefghijklmnopqrstuvwxyz" {
+		t.Errorf("%q, %q", part, clash)
+	}
+	if _, clash := s.Clash("ABCDEFghijklmnopqrstuvwxyz"); clash != "" {
+		t.Errorf("a recorded spelling clashes with %q", clash)
+	}
+}

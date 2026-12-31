@@ -259,6 +259,12 @@ func WriteObject(repo, kind string, body []byte) (string, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
+	// repo.Check looks at objects/, but not at the 256 folders in it (ADR 0039).
+	if fi, err := os.Lstat(dir); err != nil {
+		return "", err
+	} else if fi.Mode().Type() != os.ModeDir {
+		return "", fmt.Errorf("write object %s: %s is a link, which joat does not follow", id, dir)
+	}
 	// Write to a temp file in the same directory, then rename. Rename is atomic,
 	// so a crash never leaves a half-written object at the final path.
 	tmp, err := os.CreateTemp(dir, "tmp-*")

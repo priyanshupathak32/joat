@@ -16,11 +16,21 @@ import (
 	"github.com/priyanshupathak32/joat/internal/textsafe"
 )
 
+// Restored is what Restore did.
+type Restored struct {
+	Written, Removed int      // files
+	Dropped          []string // staged entries that clashed with a restored path and whose file was gone
+	Kept             []Copy   // files whose content was stored nowhere until Restore stored it
+}
+
+// Copy says where in the repository the content of a file can be found.
+type Copy struct{ Path, ID string }
+
 // Restore sets each of paths, in the working folder and the index, to its version in want
 // (path to blob ID), or deletes it if want has none. Unlike Change it overwrites whatever
 // plain file is at those paths: that is how "merge --abort" discards the merge (ADR 0026).
 // Everything else is left alone, except staged entries that clash with a restored path and
-// whose file is gone: those are dropped from the index and returned in dropped. It checks
+// whose file is gone: those are dropped from the index and returned in Dropped. It checks
 // first and changes nothing if a path cannot be restored without losing something else or
 // writing through a link. A file whose name or folder is spelled on disk as in none of
 // paths, only in case for example, belongs to the person and is refused too (ADR 0030). before (if not nil)
@@ -28,18 +38,21 @@ import (
 // renamed in case by then. Restore can be run again after an interruption. A path that cannot
 // exist on this system (a repository copied to Windows) is restored in the index only, and
 // then shows as deleted: refusing would leave no way to undo the merge there (ADR 0034).
-func Restore(project string, paths []string, want map[string]string, before func() error) (written, removed int, dropped []string, err error) {
+//
+// Nothing is lost for good: before the first change, the content of every file that goes is
+// stored in the repository, if it is not there already (ADR 0039).
+func Restore(project string, paths []string, want map[string]string, before func() error) (res Restored, err error) {
 	repoDir, err := repo.Check(project)
 	if err != nil {
-		return 0, 0, nil, err
+		return Restored{}, err
 	}
 	root, err := filepath.Abs(project)
 	if err != nil {
-		return 0, 0, nil, err
+		return Restored{}, err
 	}
 	ix, err := index.Read(repoDir)
 	if err != nil {
-		return 0, 0, nil, err
+		return Restored{}, err
 	}
 	// from: the paths that will be deleted, in the shape the conflict helpers expect.
 	from := map[string]string{}
@@ -47,10 +60,10 @@ func Restore(project string, paths []string, want map[string]string, before func
 	for _, p := range paths {
 		if id, ok := want[p]; ok {
 			if _, err := store.ReadBlob(repoDir, id); err != nil {
-				return 0, 0, nil, fmt.Errorf("file %s: %w", textsafe.Quote(p), err)
+				return Restored{}, fmt.Errorf("file %s: %w", textsafe.Quote(p), err)
 			}
 			if err := ix.Set(index.Entry{Path: p, Mode: index.ModeFile, ID: id}); err != nil {
-				return 0, 0, nil, err
+				return Restored{}, err
 			}
 			write = append(write, p)
 		} else {
@@ -66,7 +79,7 @@ func Restore(project string, paths []string, want map[string]string, before func
 	disk := folders{}
 	bad, dropped, err := dropClashes(root, disk, ix, write, want)
 	if err != nil {
-		return 0, 0, nil, err
+		return Restored{}, err
 	}
 	// What is on disk at each path and above it.
 	// A folder may be spelled differently: an interrupted merge or abort may have renamed it.
@@ -79,7 +92,7 @@ func Restore(project string, paths []string, want map[string]string, before func
 		}
 		stored, found, err := disk.storedPath(root, p)
 		if err != nil {
-			return 0, 0, nil, fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
+			return Restored{}, fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
 		}
 		if found && !touched.has(stored) {
 			bad = append(bad, stored)
@@ -87,7 +100,7 @@ func Restore(project string, paths []string, want map[string]string, before func
 		}
 		ok, err := restorable(root, p, from, want)
 		if err != nil {
-			return 0, 0, nil, fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
+			return Restored{}, fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
 		}
 		if !ok {
 			bad = append(bad, p)
@@ -95,14 +108,18 @@ func Restore(project string, paths []string, want map[string]string, before func
 	}
 	if len(bad) > 0 {
 		slices.Sort(bad)
-		return 0, 0, nil, fmt.Errorf("%w: move or delete what is there first (%s)", ErrConflict, named(slices.Compact(bad)))
+		return Restored{}, fmt.Errorf("%w: move or delete what is there first (%s)", ErrConflict, named(slices.Compact(bad)))
+	}
+	res.Dropped = dropped
+	if res.Kept, err = keepCopies(repoDir, root, slices.Concat(write, remove), want); err != nil {
+		return Restored{}, err
 	}
 	ignoresCase, err := caseInsensitive(root)
 	if err != nil {
-		return 0, 0, nil, err
+		return Restored{}, err
 	}
 	if err := prepare(root, write, ignoresCase, before); err != nil {
-		return 0, 0, nil, err
+		return Restored{}, err
 	}
 
 	for _, p := range remove {
@@ -112,21 +129,61 @@ func Restore(project string, paths []string, want map[string]string, before func
 			continue // already gone, or a folder that holds the files being restored
 		}
 		if err := retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return 0, 0, nil, fmt.Errorf("remove %s: %w", textsafe.Quote(p), err)
+			return Restored{}, fmt.Errorf("remove %s: %w", textsafe.Quote(p), err)
 		}
-		removed++
+		res.Removed++
 		pruneEmptyParents(root, path)
 	}
 	for _, p := range write {
 		if err := writeFile(repoDir, root, p, want[p], true, ""); err != nil {
-			return 0, 0, nil, err
+			return Restored{}, err
 		}
-		written++
+		res.Written++
 	}
 	if err := ix.Write(repoDir); err != nil {
-		return 0, 0, nil, err
+		return Restored{}, err
 	}
-	return written, removed, dropped, nil
+	return res, nil
+}
+
+// keepCopies makes sure that the content of every file that Restore is about to replace or delete
+// can still be read from the repository afterwards, and returns the files that it had to store.
+// Those hold something that no merge wrote: an edit, or a file of the person's that a forged
+// merge record names (ADR 0039).
+func keepCopies(repoDir, root string, paths []string, want map[string]string) (kept []Copy, err error) {
+	for _, p := range paths {
+		path := filepath.Join(root, filepath.FromSlash(p))
+		fi, err := os.Lstat(path)
+		if err != nil || !fi.Mode().IsRegular() {
+			continue // nothing there that Restore would touch
+		}
+		fail := func(err error) error {
+			return fmt.Errorf("keep a copy of %s before undoing the merge: %w; move the file away and try again", textsafe.Quote(p), err)
+		}
+		if fi.Size() > store.MaxBlobSize {
+			return nil, fail(store.ErrTooLarge)
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fail(err)
+		}
+		id := store.HashBlob(content)
+		if id == want[p] { // readable, Restore checked that
+			continue
+		}
+		if _, err := store.ReadBlob(repoDir, id); err == nil {
+			continue
+		}
+		if _, err := store.WriteBlob(repoDir, content); err != nil {
+			return nil, fail(err)
+		}
+		// Writing does not replace a damaged loose copy.
+		if _, err := store.ReadBlob(repoDir, id); err != nil {
+			return nil, fail(err)
+		}
+		kept = append(kept, Copy{Path: p, ID: id})
+	}
+	return kept, nil
 }
 
 // dropClashes looks for staged entries that are a folder above, or lie inside, one of the

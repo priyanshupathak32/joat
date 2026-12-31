@@ -1,7 +1,6 @@
 package index
 
 import (
-	"slices"
 	"strings"
 	"unicode"
 )
@@ -23,7 +22,15 @@ func Fold(p string) string {
 // Spellings remembers how paths and the folders above them are spelled, to find names that
 // differ only in letter case. Such names are two files on Linux but one on Windows and
 // usually on macOS (ADR 0030). Create one with make or a literal.
-type Spellings map[string][]string // Fold of a path or folder -> its spellings
+type Spellings map[string]spelling // by Fold of a path or folder
+
+// spelling holds the ways one name was spelled. Nearly always there is just one.
+type spelling struct {
+	first string
+	more  map[string]bool
+}
+
+func (s spelling) has(p string) bool { return s.first == p || s.more[p] }
 
 // Add records p. If p, or a folder above it, differs only in case from something recorded
 // earlier, it returns that other spelling as clash and p's own as part, and records nothing.
@@ -44,12 +51,8 @@ func (s Spellings) Clash(p string) (part, clash string) {
 			continue
 		}
 		prefix := p[:i]
-		known := s[Fold(prefix)]
-		if slices.Contains(known, prefix) {
-			continue
-		}
-		if len(known) > 0 {
-			return prefix, known[0]
+		if known, ok := s[Fold(prefix)]; ok && !known.has(prefix) {
+			return prefix, known.first
 		}
 	}
 	return "", ""
@@ -62,8 +65,16 @@ func (s Spellings) AddExisting(p string) {
 			continue
 		}
 		key := Fold(p[:i])
-		if !slices.Contains(s[key], p[:i]) {
-			s[key] = append(s[key], p[:i])
+		known, ok := s[key]
+		switch {
+		case !ok:
+			s[key] = spelling{first: p[:i]}
+		case !known.has(p[:i]):
+			if known.more == nil {
+				known.more = map[string]bool{}
+				s[key] = known
+			}
+			known.more[p[:i]] = true
 		}
 	}
 }

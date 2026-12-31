@@ -53,17 +53,18 @@ type Options struct {
 
 // Result says what Merge did.
 type Result struct {
-	Branch      string   // the branch that was merged in
-	Current     string   // the branch that was current
-	UpToDate    bool     // nothing to do: Branch is already part of the current history
-	FastForward bool     // the current branch moved forward to Branch's commit
-	Merged      bool     // a merge commit with two parents was created
-	From, To    string   // commit IDs the current branch moved between (From is "" on a branch with no commits); To is the new merge commit after a merge
-	Base        string   // the merge base (set for a merge commit)
-	Written     int      // files created or changed
-	Removed     int      // files deleted
-	Conflicts   []string // files left with conflict markers; no commit was made
-	Unstaged    []string // by Abort: staged entries dropped because they clashed with a restored file
+	Branch      string          // the branch that was merged in
+	Current     string          // the branch that was current
+	UpToDate    bool            // nothing to do: Branch is already part of the current history
+	FastForward bool            // the current branch moved forward to Branch's commit
+	Merged      bool            // a merge commit with two parents was created
+	From, To    string          // commit IDs the current branch moved between (From is "" on a branch with no commits); To is the new merge commit after a merge
+	Base        string          // the merge base (set for a merge commit)
+	Written     int             // files created or changed
+	Removed     int             // files deleted
+	Conflicts   []string        // files left with conflict markers; no commit was made
+	Unstaged    []string        // by Abort: staged entries dropped because they clashed with a restored file
+	Kept        []checkout.Copy // by Abort: discarded files whose content was not stored before
 }
 
 // Merge merges branch into the current branch of the repository at project (the folder that
@@ -410,7 +411,8 @@ var ErrNoMerge = errors.New("there is no merge to abort")
 
 // Abort undoes a merge that stopped on conflicts: every path the merge changed goes back to
 // the current commit's version, in the working folder and the index, and the record is
-// removed. Edits made to those paths since the merge are discarded; other files and other
+// removed. Edits made to those paths since the merge are discarded, but a copy of them stays in
+// the repository (Kept, ADR 0039); other files and other
 // staged changes are kept. It refuses, before changing anything, if something is in the way.
 //
 // It also undoes a merge without conflicts that was interrupted (ADR 0036). There, edits are
@@ -459,7 +461,7 @@ func abort(project string, beforeRemove func() error) (Result, error) {
 	if err != nil {
 		return res, fmt.Errorf("branch %s: %w", tip.Branch, err)
 	}
-	res.Written, res.Removed, res.Unstaged, err = checkout.Restore(project, st.Touched, head, func() error {
+	done, err := checkout.Restore(project, st.Touched, head, func() error {
 		// From here until the record is gone, the files are a mix that must never be
 		// committed: restored files would otherwise look like resolved ones.
 		st.Ready = false
@@ -468,6 +470,7 @@ func abort(project string, beforeRemove func() error) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	res.Written, res.Removed, res.Unstaged, res.Kept = done.Written, done.Removed, done.Dropped, done.Kept
 	if err := beforeRemove(); err != nil {
 		return res, err
 	}

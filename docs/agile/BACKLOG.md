@@ -55,6 +55,7 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
 | M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Done (merged #22, ADR 0021); learner defend pending |
 | M001-Z | Close M001: check it against the depth bar of ADR 0012 (demo from a clean checkout, three levels of tests, measured result, failure list, security review) and fill the holes | M | Sprint 9 |
+| M001-H2 | A repository from someone else: links in `.joat` are refused, `merge --abort` keeps a copy of what it discards (ADR 0039) | S | Sprint 9 |
 | M002-P1 | Design of packs: file format, index, order of writes, limits (ADR 0038) | S | In review (#51) |
 | M002-P2 | Pack writer and reader in Go, without deltas | M | In review (#51) |
 | M002-P3 | Every command also reads objects from packs | M | In review (#52) |
