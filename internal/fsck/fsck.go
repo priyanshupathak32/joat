@@ -93,11 +93,15 @@ func Check(repoDir string) (Report, error) {
 		}
 	}
 
-	ids, strays, err := store.List(repoDir)
+	list, err := store.List(repoDir)
 	if err != nil {
 		return r, fmt.Errorf("list objects: %w", err)
 	}
-	r.Strays = strays
+	ids := list.IDs
+	r.Strays = list.Strays
+	for _, err := range list.Packs {
+		problem("%v", err)
+	}
 
 	// Pass 1: every object is read and verified (hash, header, size). Good ones are decoded.
 	kinds := make(map[string]string, len(ids))

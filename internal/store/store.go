@@ -6,6 +6,9 @@
 //
 //	id   = lowercase hex of sha256("<kind> <size>\0" + body)    kind is "blob", "tree" or "commit"
 //	file = zlib(header + body), stored at <repo>/objects/<id[:2]>/<id[2:]>
+//
+// An object can also be in a pack, a file with many objects (0038-packs.md). Everything that
+// reads looks for the loose file first and in the packs second; new objects are written loose.
 package store
 
 import (
@@ -19,8 +22,11 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/priyanshupathak32/joat/internal/pack"
 )
 
 // idLen is the length of an object ID: a SHA-256 digest as hex (32 bytes * 2).
@@ -102,16 +108,31 @@ func HashObject(kind string, body []byte) (string, error) {
 }
 
 // KindOf returns the kind ("blob", "tree" or "commit") named in the header of the stored
-// object with this ID. It decompresses only the first few bytes, so it does not verify the
-// hash or the size; ReadObject does that. It returns ErrNotFound if there is no such object
-// and ErrCorrupt if the header cannot be read.
-func KindOf(repo, id string) (string, error) {
+// object with this ID. Of a loose object it decompresses only the first few bytes, so it does
+// not verify the hash or the size; ReadObject does that. A packed object is read and verified
+// completely, because its kind is one byte that nothing else protects. It returns ErrNotFound if
+// there is no such object and ErrCorrupt if the header cannot be read.
+func KindOf(repo, id string) (kind string, err error) {
 	if !ValidID(id) {
 		return "", fmt.Errorf("invalid object id %q", id)
 	}
+	err = fromCopies(repo, id, func() (err error) {
+		kind, err = looseKind(repo, id)
+		return err
+	}, func(p *pack.Pack) (err error) {
+		kind, _, err = readPacked(p, id, maxSize)
+		return err
+	})
+	if err != nil {
+		return "", err
+	}
+	return kind, nil
+}
+
+func looseKind(repo, id string) (string, error) {
 	f, err := os.Open(objectPath(repo, id))
 	if errors.Is(err, os.ErrNotExist) {
-		return "", fmt.Errorf("%w: %s", ErrNotFound, id)
+		return "", errAbsent
 	}
 	if err != nil {
 		return "", err
@@ -140,20 +161,38 @@ func KindOf(repo, id string) (string, error) {
 	return kind, nil
 }
 
-// Exists reports whether an object file with this ID is stored. It does not decompress
-// or verify it; ReadObject does that. An invalid ID is an error, not "absent".
+// Exists reports whether an object with this ID is stored, loose or in a pack. It does not
+// decompress or verify it; ReadObject does that. An invalid ID is an error, not "absent", and so
+// is a pack that cannot be searched if no other place has the object.
 func Exists(repo, id string) (bool, error) {
 	if !ValidID(id) {
 		return false, fmt.Errorf("invalid object id %q", id)
 	}
-	fi, err := os.Stat(objectPath(repo, id))
-	if errors.Is(err, os.ErrNotExist) {
+	err := fromCopies(repo, id, func() error {
+		fi, err := os.Stat(objectPath(repo, id))
+		if errors.Is(err, os.ErrNotExist) || err == nil && !fi.Mode().IsRegular() {
+			return errAbsent
+		}
+		return err
+	}, func(p *pack.Pack) error {
+		_, found, err := p.Find(id)
+		if err == nil && !found {
+			return errAbsent
+		}
+		return err
+	})
+	if errors.Is(err, ErrNotFound) {
 		return false, nil
 	}
-	if err != nil {
-		return false, err
-	}
-	return fi.Mode().IsRegular(), nil
+	return err == nil, err
+}
+
+// packedGood reports whether a pack has a copy of the object that can be read.
+func packedGood(repo, id string) bool {
+	return fromCopies(repo, id, func() error { return errAbsent }, func(p *pack.Pack) error {
+		_, _, err := readPacked(p, id, maxSize)
+		return err
+	}) == nil
 }
 
 // ValidID reports whether id is a well-formed object ID. ReadObject and Exists check this
@@ -176,13 +215,14 @@ func objectPath(repo, id string) string {
 }
 
 // WriteBlob stores content in the repository at repo (the .joat directory) and
-// returns its ID. Writing content that is already stored does nothing.
+// returns its ID. Writing content that is already stored does nothing (see WriteObject).
 func WriteBlob(repo string, content []byte) (string, error) {
 	return WriteObject(repo, KindBlob, content)
 }
 
 // WriteObject stores body as an object of the given kind and returns its ID. Writing an
-// object that is already stored does nothing. A body over the limit of its kind is refused
+// object that is already stored does nothing; a copy in a pack counts only if it can be read, so
+// writing an object again repairs one that is damaged there. A body over the limit of its kind is refused
 // (ErrTooLarge). It does not validate the body: for trees
 // and commits use package tree (Write, Build) and package commit (Write), which do;
 // calling this with KindTree or KindCommit directly bypasses the format checks and is
@@ -202,6 +242,9 @@ func WriteObject(repo, kind string, body []byte) (string, error) {
 		return id, nil // same content, same ID: already stored
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return "", err
+	}
+	if packedGood(repo, id) {
+		return id, nil
 	}
 
 	var buf bytes.Buffer
@@ -241,8 +284,8 @@ func WriteObject(repo, kind string, body []byte) (string, error) {
 	if err := os.Rename(tmpName, path); err != nil {
 		os.Remove(tmpName)
 		// On Windows the rename fails if a concurrent writer or reader holds the
-		// target; the object being there is all we wanted.
-		if fi, serr := os.Stat(path); serr == nil && fi.Mode().IsRegular() {
+		// target; the object being there is all we wanted. By now it may be in a pack.
+		if fi, serr := os.Stat(path); serr == nil && fi.Mode().IsRegular() || packedGood(repo, id) {
 			return id, nil
 		}
 		return "", fmt.Errorf("write object %s: %w", id, err)
@@ -277,56 +320,73 @@ func ReadObject(repo, kind, id string) ([]byte, error) {
 
 // readObject is ReadObject with a limit for objects of the wanted kind. One of another kind
 // is held to its own limit; it is read only to tell a wrong type from damage.
-func readObject(repo, kind, id string, limit int64) ([]byte, error) {
+func readObject(repo, kind, id string, limit int64) (body []byte, err error) {
 	if !ValidID(id) {
 		return nil, fmt.Errorf("invalid object id %q", id)
 	}
-	f, err := os.Open(objectPath(repo, id))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("%w: %s", ErrNotFound, id)
+	limits := func(k string) int64 {
+		if k == kind {
+			return limit
+		}
+		return maxSize(k)
 	}
+	got := ""
+	err = fromCopies(repo, id, func() (err error) {
+		got, body, err = readLoose(repo, id, limits)
+		return err
+	}, func(p *pack.Pack) (err error) {
+		got, body, err = readPacked(p, id, limits)
+		return err
+	})
 	if err != nil {
 		return nil, err
+	}
+	if got != kind {
+		return nil, fmt.Errorf("%w: %s is a %s, not a %s", ErrWrongType, id, got, kind)
+	}
+	return body, nil
+}
+
+// readLoose reads and verifies the loose copy of an object. limit gives the largest size for a
+// kind.
+func readLoose(repo, id string, limit func(kind string) int64) (kind string, body []byte, err error) {
+	f, err := os.Open(objectPath(repo, id))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil, errAbsent
+	}
+	if err != nil {
+		return "", nil, err
 	}
 	defer f.Close()
 
 	zr, err := zlib.NewReader(f)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
+		return "", nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
 	}
 	defer zr.Close()
 	// Nothing here is trusted yet: the header is read first, and it bounds the rest.
 	br := bufio.NewReader(zr)
-	gotKind, size, header, err := readHeader(br)
+	kind, size, header, err := readHeader(br)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
+		return "", nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
 	}
-	if gotKind != kind {
-		limit = maxSize(gotKind)
-	}
-	if err := checkSize(gotKind, size, limit); err != nil {
-		return nil, fmt.Errorf("%s: %w", id, err)
+	if err := checkSize(kind, size, limit(kind)); err != nil {
+		return "", nil, fmt.Errorf("%s: %w", id, err)
 	}
 	// One byte more than declared, to notice a longer body, and because zlib verifies its
 	// checksum only when the end is read. ReadAll grows its buffer as data arrives, so a small
 	// file that declares a large size does not cost memory.
 	content, err := io.ReadAll(io.LimitReader(br, size+1))
 	if err != nil {
-		return nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
+		return "", nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
 	}
 	if int64(len(content)) != size {
-		return nil, fmt.Errorf("%w: %s: the body does not have the declared %d bytes", ErrCorrupt, id, size)
+		return "", nil, fmt.Errorf("%w: %s: the body does not have the declared %d bytes", ErrCorrupt, id, size)
 	}
-	h := sha256.New()
-	h.Write(header) // a hash never returns a write error
-	h.Write(content)
-	if hex.EncodeToString(h.Sum(nil)) != id {
-		return nil, fmt.Errorf("%w: %s: hash mismatch", ErrCorrupt, id)
+	if hashParts(header, content) != id {
+		return "", nil, fmt.Errorf("%w: %s: hash mismatch", ErrCorrupt, id)
 	}
-	if gotKind != kind {
-		return nil, fmt.Errorf("%w: %s is a %s, not a %s", ErrWrongType, id, gotKind, kind)
-	}
-	return content, nil
+	return kind, content, nil
 }
 
 // maxHeaderLen is more than the longest header, "commit", a space, 19 digits and a NUL.
@@ -357,11 +417,36 @@ func readHeader(r io.ByteReader) (kind string, size int64, header []byte, err er
 	return kind, size, header, nil
 }
 
-// List returns the IDs of every stored object in sorted order, and the paths (relative to
-// the objects folder, with slashes) of everything else found there: leftover temp files, files
-// with a wrong name, folders where a file belongs. It reads names only, not contents; use
-// ReadObject to verify an object. A missing objects folder is an empty store.
-func List(repo string) (ids, strays []string, err error) {
+// Listing is what List found.
+type Listing struct {
+	IDs    []string // every stored object once, loose or packed, sorted
+	Strays []string // what else is in the objects folder, relative to it, with slashes
+	Packs  []error  // packs whose list of objects cannot be read
+}
+
+// List returns the IDs of every stored object, and everything in the objects folder that is not
+// one: leftover temp files, files with a wrong name, folders where a file belongs. It reads names
+// only, not contents; use ReadObject to verify an object. A missing objects folder is an empty
+// store.
+func List(repo string) (Listing, error) {
+	// Loose objects first: one that moves into a pack meanwhile is then seen at least once.
+	ids, strays, err := listLoose(repo)
+	if err != nil {
+		return Listing{}, err
+	}
+	packed, problems, err := packedIDs(repo)
+	if err != nil {
+		return Listing{}, err
+	}
+	if len(packed) > 0 {
+		ids = append(ids, packed...)
+		slices.Sort(ids)
+		ids = slices.Compact(ids)
+	}
+	return Listing{ids, strays, problems}, nil
+}
+
+func listLoose(repo string) (ids, strays []string, err error) {
 	top, err := os.ReadDir(filepath.Join(repo, "objects"))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil, nil

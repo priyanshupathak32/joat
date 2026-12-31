@@ -99,11 +99,11 @@ func objectFile(rd, id string) string { return filepath.Join(rd, "objects", id[:
 // firstOf returns the ID of some stored object of the kind.
 func firstOf(t *testing.T, rd, kind string) string {
 	t.Helper()
-	ids, _, err := store.List(rd)
+	list, err := store.List(rd)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, id := range ids {
+	for _, id := range list.IDs {
 		if k, _ := store.KindOf(rd, id); k == kind {
 			return id
 		}

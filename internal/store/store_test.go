@@ -373,8 +373,8 @@ func TestCommitKindHashesDifferentlyFromTheOthers(t *testing.T) {
 
 func TestListReturnsSortedIDsAndStrays(t *testing.T) {
 	dir := t.TempDir()
-	if ids, strays, err := List(dir); err != nil || len(ids) != 0 || len(strays) != 0 {
-		t.Fatalf("no objects folder: %v %v %v", ids, strays, err)
+	if l, err := List(dir); err != nil || len(l.IDs) != 0 || len(l.Strays) != 0 {
+		t.Fatalf("no objects folder: %+v %v", l, err)
 	}
 	a, _ := WriteBlob(dir, []byte("a"))
 	b, _ := WriteBlob(dir, []byte("b"))
@@ -387,10 +387,11 @@ func TestListReturnsSortedIDsAndStrays(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(dir, "objects", "zz"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	ids, strays, err := List(dir)
+	l, err := List(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
+	ids, strays := l.IDs, l.Strays
 	if !slices.IsSorted(ids) || !slices.Equal(ids, slices.Sorted(slices.Values([]string{a, b}))) {
 		t.Errorf("ids = %v", ids)
 	}
