@@ -1651,6 +1651,27 @@ func TestFsckCommand(t *testing.T) {
 	}
 }
 
+// Problems that are only counted still make the command fail, and are in the total.
+func TestFsckCountsProblemsItDoesNotShow(t *testing.T) {
+	inTempDir(t)
+	runOK(t, "init")
+	var body strings.Builder
+	for i := range 1002 { // the first 1000 are shown
+		fmt.Fprintf(&body, "%s %s f%04d\n", tree.ModeFile, strings.Repeat("0", 64), i)
+	}
+	if _, err := store.WriteObject(repo.DirName, store.KindTree, []byte(body.String())); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	err := run([]string{"fsck"}, &out)
+	if !errors.Is(err, fsck.ErrInconsistent) || !strings.Contains(err.Error(), "1002 found") {
+		t.Errorf("err = %v, want 1002 found", err)
+	}
+	if n := strings.Count(out.String(), "problem: "); n != 1001 || !strings.Contains(out.String(), "problem: 2 more about folder entries, not shown\n") {
+		t.Errorf("%d problem lines, want 1000 and the rest as a number", n)
+	}
+}
+
 func TestVizCommand(t *testing.T) {
 	inTempDir(t)
 	setAuthor(t)

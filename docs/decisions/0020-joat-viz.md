@@ -23,3 +23,4 @@
   8. More than 500 edges or 45,000 characters is `ErrTooBig` with no output.
   9. Bad arguments (repeats, `-n 0`, `-n +2`, unknown words) are usage errors with no output.
 - **Known gaps / revisit if:** `tree.Read` and `store.ReadObject` read a whole object before any limit applies, and every branch file is read twice; the `MORE` node can mean a branch cut by the limit, not only older history; the output is checked by string assertions, not by a real Mermaid renderer (look at a sample on GitHub by hand); the 500-edge limit is Mermaid's default and can be raised by a site, but we do not know the viewer's setting; DOT output; drawing unreachable commits; colour for HEAD's branch; per-branch history (`-n` is a total, not per branch). Revisit when merge exists (real merge commits to draw) or when the frontend story starts.
+- **Update (2026-12-31):** a folder counts against the edge limit before its subfolders are read ([ADR 0033](0033-memory-budget-for-walks.md)).

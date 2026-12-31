@@ -390,3 +390,54 @@ func TestAnObjectOverTheLimitDoesNotStopTheCheck(t *testing.T) {
 		t.Errorf("%+v, want the earlier counts %+v and one problem", r, was)
 	}
 }
+
+// One tree can name hundreds of thousands of missing files. All are counted, few are kept, and
+// a problem elsewhere is still shown.
+func TestProblemsOfTreeEntriesAreCapped(t *testing.T) {
+	_, rd := healthy(t)
+	was := maxEntryProblems
+	maxEntryProblems = 10
+	defer func() { maxEntryProblems = was }()
+	var body strings.Builder
+	for i := range 25 {
+		fmt.Fprintf(&body, "%s %s f%02d\n", tree.ModeFile, strings.Repeat("0", 64), i)
+	}
+	if _, err := store.WriteObject(rd, store.KindTree, []byte(body.String())); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rd, "refs", "heads", "bad"), []byte("junk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := check(t, rd)
+	if len(r.Problems) != 11 || r.Hidden != 15 || r.Found() != 26 {
+		t.Errorf("%d problems, %d hidden, %d found; want 11, 15, 26", len(r.Problems), r.Hidden, r.Found())
+	}
+	wantProblem(t, r, "branch \"bad\"")
+}
+
+// Something that is pointed at with the wrong kind is a problem, but not unreachable.
+func TestAnObjectOfTheWrongKindIsStillReached(t *testing.T) {
+	rd, err := repo.Init(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	put := func(kind, body string) string {
+		t.Helper()
+		id, err := store.WriteObject(rd, kind, []byte(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	file := put(store.KindBlob, "x")
+	sub := put(store.KindTree, tree.ModeFile+" "+file+" f\n")
+	root := put(store.KindTree, tree.ModeFile+" "+sub+" notafile\n")
+	if err := os.WriteFile(filepath.Join(rd, "refs", "heads", "main"), []byte(root+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := check(t, rd)
+	wantProblem(t, r, "a tree, not a blob")
+	if r.Unreachable != 0 {
+		t.Errorf("%d unreachable, want 0", r.Unreachable)
+	}
+}

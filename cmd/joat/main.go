@@ -1069,6 +1069,9 @@ func fsckCmd(args []string, stdout io.Writer) error {
 	for _, p := range rep.Problems {
 		fmt.Fprintln(w, "problem:", display(p))
 	}
+	if rep.Hidden > 0 {
+		fmt.Fprintf(w, "problem: %d more about folder entries, not shown\n", rep.Hidden)
+	}
 	for _, n := range rep.Notes {
 		fmt.Fprintln(w, "note:", display(n))
 	}
@@ -1084,7 +1087,7 @@ func fsckCmd(args []string, stdout io.Writer) error {
 		fmt.Fprintf(w, "note: %d unexpected files in objects/ (leftover temp files?): %s\n", n, strings.Join(quoted, ", "))
 	}
 	if len(rep.Problems) > 0 { // checked first: a closed pipe must not turn damage into success
-		return fmt.Errorf("%w: %d found", fsck.ErrInconsistent, len(rep.Problems))
+		return fmt.Errorf("%w: %d found", fsck.ErrInconsistent, rep.Found())
 	}
 	if w.err != nil {
 		return logResult(w.err)

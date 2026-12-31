@@ -233,52 +233,57 @@ func writeNode(repo string, n *node, path string) (string, error) {
 	return id, err
 }
 
-// maxFlatEntries bounds the number of tree entries Flatten will visit. A tree object can name
+// maxFlatEntries bounds the number of tree entries Flatten will load. A tree object can name
 // the same subtree many times, so a small hostile object graph could otherwise expand into
 // an enormous walk. It is a variable so a test can lower it.
 var maxFlatEntries = 1_000_000
 
-// maxFlatBytes bounds the total length of the file paths Flatten collects. Entries alone are
-// not enough: a path can be 4096 bytes, so a million entries could otherwise hold gigabytes.
+// maxFlatBytes bounds the total length of the paths (files and folders) Flatten loads. Entries
+// alone are not enough: a path can be 4096 bytes, so a million could otherwise hold gigabytes.
 var maxFlatBytes = 256 << 20
 
 // Flatten walks the tree with the given ID and all its subfolders and returns every file as
 // a map from slash path to blob ID. It reads each subfolder through Read, so a blob where
 // a tree should be is a clear error; every path must pass index.ValidatePath (which also
 // bounds how deep the walk can go); at most maxFlatEntries entries (files and folders) are
-// visited; and the collected file paths total at most maxFlatBytes. It does not check that
+// loaded; and their paths total at most maxFlatBytes. It does not check that
 // the blobs exist (that is for a later fsck).
 func Flatten(repo, id string) (map[string]string, error) {
 	files := make(map[string]string)
-	var visited, pathBytes int
-	if err := flatten(repo, id, "", files, &visited, &pathBytes); err != nil {
+	var loaded, pathBytes int
+	if err := flatten(repo, id, "", files, &loaded, &pathBytes); err != nil {
 		return nil, err
 	}
 	return files, nil
 }
 
-func flatten(repo, id, prefix string, files map[string]string, visited, pathBytes *int) error {
+func flatten(repo, id, prefix string, files map[string]string, loaded, pathBytes *int) error {
 	entries, err := Read(repo, id)
 	if err != nil {
 		return err
 	}
+	// The whole folder is charged now, not entry by entry below: entries stays in memory while
+	// the walk is inside a subfolder, so with nested folders many of these lists are held at
+	// once (ADR 0033). A walk that finishes has the same totals either way.
+	if *loaded += len(entries); *loaded > maxFlatEntries {
+		return fmt.Errorf("%w: more than %d entries", ErrCorrupt, maxFlatEntries)
+	}
 	for _, e := range entries {
-		*visited++
-		if *visited > maxFlatEntries {
-			return fmt.Errorf("%w: more than %d entries", ErrCorrupt, maxFlatEntries)
+		// Checked each time: for one hostile folder the sum could come close to what 32 bits hold.
+		if *pathBytes += len(prefix) + len(e.Name); *pathBytes > maxFlatBytes {
+			return fmt.Errorf("%w: paths add up to more than %d bytes", ErrCorrupt, maxFlatBytes)
 		}
+	}
+	for _, e := range entries {
 		p := prefix + e.Name
 		if err := index.ValidatePath(p); err != nil {
 			return fmt.Errorf("%w: tree %s: %v", ErrCorrupt, id, err)
 		}
 		if e.Mode == ModeDir {
-			if err := flatten(repo, e.ID, p+"/", files, visited, pathBytes); err != nil {
+			if err := flatten(repo, e.ID, p+"/", files, loaded, pathBytes); err != nil {
 				return err
 			}
 			continue
-		}
-		if *pathBytes += len(p); *pathBytes > maxFlatBytes {
-			return fmt.Errorf("%w: file paths add up to more than %d bytes", ErrCorrupt, maxFlatBytes)
 		}
 		files[p] = e.ID
 	}
