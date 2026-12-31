@@ -382,7 +382,8 @@ func TestVerifyChecksTheIndex(t *testing.T) {
 		f[at] = n
 		return f
 	}
-	inside := entryBytes(1, 3, uint64(len(two)), two) // an entry whose data is an entry
+	long := entry("long enough that two objects could fit")
+	inside := entryBytes(1, 3, uint64(len(long)), long) // an entry whose data is an entry
 
 	for name, tc := range map[string]struct {
 		entries []byte
@@ -394,9 +395,10 @@ func TestVerifyChecksTheIndex(t *testing.T) {
 		"honest, other positions": {entries, honest(rows), []row{{a, second}, {b, first}}, true},
 		"not sorted":              {entries, honest([]row{{b, 0}, {b, 0}}), []row{{rawID{9, 2}, first}, {rawID{9, 1}, second}}, false},
 		"the same ID twice":       {entries, honest([]row{{a, 0}, {a, 0}}), []row{{a, first}, {a, second}}, false},
-		"two IDs, one entry":      {entry("long enough that two objects could fit"), honest(rows), []row{{a, first}, {b, first}}, false},
-		"one entry not listed":    {entries, honest(rows[:1]), rows[:1], false},
-		"entries overlap":         {slices.Concat(inside, one), honest(rows), []row{{a, first}, {b, first + 3}}, false},
+		"two IDs, one entry":      {long, honest(rows), []row{{a, first}, {b, first}}, false},
+		"last entry not listed":   {entries, honest(rows[:1]), rows[:1], false},
+		"first entry not listed":  {entries, honest(rows[1:]), rows[1:], false},
+		"entries overlap":         {inside, honest(rows), []row{{a, first}, {b, first + 3}}, false},
 		"fan-out: last too small": {entries, change(255, 1), rows, false},
 		"fan-out: last too large": {entries, change(255, 3), rows, false},
 		"fan-out: going down":     {entries, change(5, 0), rows, false},
@@ -415,7 +417,7 @@ func TestVerifyChecksTheIndex(t *testing.T) {
 	// A lookup checks only the two values it needs.
 	down, high := honest(rows), honest(rows)
 	down[8], down[9] = 2, 1
-	high[9] = 1 << 31
+	high[9] = 3 // just one: then the search reads positions as if they were IDs
 	for name, fanout := range map[string][256]uint32{"going down": down, "above the count": high} {
 		p, err := open(forgeIndex(entries, fanout, rows, 2))
 		if err != nil {
