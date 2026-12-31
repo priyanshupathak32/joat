@@ -11,3 +11,4 @@
 - **Decision:** a blob's ID is `sha256("blob " + decimal size + "\0" + content)` in lowercase hex. The stored file is the zlib compression of that same header + content, at the path above.
 - **Consequences:** the format is documented and testable against known vectors. Text files edited on Windows and Linux may get different IDs until a normalisation policy exists. Not Git-compatible (see ADR 0003).
 - **Revisit if:** line-ending differences cause real pain, a second object type (tree, commit) needs a different header layout, or we decide to support Git import/export.
+- **Update (2026-12-30):** a blob is at most 512 MiB ([ADR 0032](0032-object-size-limits.md)).

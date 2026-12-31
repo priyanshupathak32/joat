@@ -1,20 +1,27 @@
 package merge
 
 import (
+	"bytes"
+	"compress/zlib"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/priyanshupathak32/joat/internal/checkout"
 	"github.com/priyanshupathak32/joat/internal/commit"
+	"github.com/priyanshupathak32/joat/internal/diff"
 	"github.com/priyanshupathak32/joat/internal/fsck"
+	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/mergestate"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	rm "github.com/priyanshupathak32/joat/internal/remove"
 	"github.com/priyanshupathak32/joat/internal/stage"
+	"github.com/priyanshupathak32/joat/internal/store"
 )
 
 // fork commits base on main, then feature's changes on feature and main's on main.
@@ -488,5 +495,58 @@ func TestCreateAndSwitchIsRefusedDuringAMerge(t *testing.T) {
 	}
 	if cur, err := refs.Head(rd(dir)); err != nil || cur != "main" {
 		t.Errorf("HEAD = %q, %v", cur, err)
+	}
+}
+
+// Checking a resolved file for markers must not cost many times its size (ADR 0032).
+func TestCheckingALargeResolutionIsCheap(t *testing.T) {
+	dir := stopped(t)
+	const size = 8 << 20
+	put(t, dir, "f", strings.Repeat("\n", size))
+	add(t, dir, "f")
+	ix, err := index.Read(rd(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	open, err := commit.Unresolved(rd(dir), pending(t, dir), ix, "main")
+	runtime.ReadMemStats(&after)
+	if err != nil || len(open) != 0 {
+		t.Errorf("unresolved %v, %v", open, err)
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 8*size { // reading alone takes a few times the size
+		t.Errorf("checking %d bytes allocated %d", size, used)
+	}
+}
+
+func TestLargeFilesChangedOnBothSidesConflict(t *testing.T) {
+	big := strings.Repeat("x\n", diff.MaxMergeBytes/2)
+	dir := fork(t, files{"f": "base"}, files{"f": big + "ours"}, files{"f": big + "theirs"})
+	before := snapshot(t, dir)
+	if _, err := Merge(dir, "feature", opts("")); !errors.Is(err, ErrConflicts) || !strings.Contains(err.Error(), "too large to diff") {
+		t.Errorf("%v, want ErrConflicts with the reason", err)
+	}
+	if snapshot(t, dir) != before || pending(t, dir) != nil {
+		t.Error("a refused merge changed something")
+	}
+}
+
+// A stored file over the limit is refused after its header. Its body is cut short here, so
+// reading all of it would give another error (damaged) instead of a conflict.
+func TestLargeFilesAreRefusedWithoutReadingThem(t *testing.T) {
+	big := strings.Repeat("x\n", diff.MaxMergeBytes/2) + "theirs"
+	dir := fork(t, files{"f": "base"}, files{"f": "ours"}, files{"f": big})
+	id := store.HashBlob([]byte(big))
+	path := filepath.Join(rd(dir), "objects", id[:2], id[2:])
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	fmt.Fprintf(zw, "blob %d\x00short", len(big))
+	// Objects are read-only files, so the old one is removed first.
+	if err := errors.Join(zw.Close(), os.Remove(path), os.WriteFile(path, buf.Bytes(), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Merge(dir, "feature", opts("")); !errors.Is(err, ErrConflicts) || !strings.Contains(err.Error(), "too large to diff") {
+		t.Errorf("%v, want ErrConflicts with the reason", err)
 	}
 }

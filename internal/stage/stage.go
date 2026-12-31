@@ -92,6 +92,11 @@ func Add(project string, args []string) (Result, error) {
 	if err := checkReserved(ix, slices.Sorted(maps.Keys(seen))); err != nil {
 		return res, err
 	}
+	for _, rel := range slices.Sorted(maps.Keys(seen)) { // before anything is read or stored
+		if err := checkSize(seen[rel].info.Size()); err != nil {
+			return res, fmt.Errorf("%s: %w", q(rel), err)
+		}
+	}
 	changed := false
 	for _, rel := range slices.Sorted(maps.Keys(seen)) {
 		content, err := readChecked(seen[rel])
@@ -211,9 +216,17 @@ func pin(fi fs.FileInfo) fs.FileInfo {
 	return fi
 }
 
+func checkSize(size int64) error {
+	if size > store.MaxBlobSize {
+		return fmt.Errorf("%w: a file of %d bytes, the limit is %d", store.ErrTooLarge, size, store.MaxBlobSize)
+	}
+	return nil
+}
+
 // readChecked reads a collected file. It opens the file once and checks that what was
 // opened is the same regular file that was collected, so a file swapped for a link
-// between the check and the read is not followed.
+// between the check and the read is not followed. It reads at most one byte more than a blob
+// may have.
 func readChecked(c candidate) ([]byte, error) {
 	f, err := os.Open(c.osPath)
 	if err != nil {
@@ -227,7 +240,14 @@ func readChecked(c candidate) ([]byte, error) {
 	if !fi.Mode().IsRegular() || !os.SameFile(fi, c.info) {
 		return nil, errors.New("file changed while adding; try again")
 	}
-	return io.ReadAll(f)
+	if err := checkSize(fi.Size()); err != nil { // it grew since it was collected
+		return nil, err
+	}
+	content, err := io.ReadAll(io.LimitReader(f, store.MaxBlobSize+1))
+	if err != nil {
+		return nil, err
+	}
+	return content, checkSize(int64(len(content))) // or while it was read
 }
 
 // inside returns the path of abs relative to base, and whether abs is base or below it.

@@ -971,3 +971,50 @@ func TestReservedNamesAlreadyStagedCanBeUpdated(t *testing.T) {
 		t.Errorf("Add = %+v, %v; want one modified file", res, err)
 	}
 }
+
+// The file has a size but no content on disk, so a test that read it would be slow, not wrong:
+// what matters is that nothing is stored.
+func TestAddRefusesAFileOverTheLimit(t *testing.T) {
+	project, repoDir := newProject(t)
+	write(t, project, "a.txt", "not stored if anything is refused")
+	write(t, project, "big.bin", "")
+	if err := os.Truncate(filepath.Join(project, "big.bin"), store.MaxBlobSize+1); err != nil {
+		t.Skip(err) // no room for it
+	}
+	before := countFiles(t, filepath.Join(repoDir, "objects"))
+	if _, err := Add(project, []string{"."}); !errors.Is(err, store.ErrTooLarge) || !strings.Contains(err.Error(), `"big.bin"`) {
+		t.Errorf("%v, want ErrTooLarge naming the file", err)
+	}
+	if indexExists(repoDir) || countFiles(t, filepath.Join(repoDir, "objects")) != before {
+		t.Error("something was stored")
+	}
+}
+
+// The size check before reading cannot see a file that grows afterwards.
+func TestReadCheckedRefusesAFileThatGrew(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "f")
+	if err := os.WriteFile(p, []byte("small"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Lstat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info.Size()
+	if !os.SameFile(info, info) { // Windows reads the identity lazily; do it before the change
+		t.Skip("no file identity here")
+	}
+	if err := os.Truncate(p, store.MaxBlobSize+1); err != nil {
+		t.Skip(err)
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err = readChecked(candidate{osPath: p, info: info})
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, store.ErrTooLarge) {
+		t.Errorf("%v, want ErrTooLarge", err)
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 1<<20 {
+		t.Errorf("the file was read: %d bytes allocated", used)
+	}
+}

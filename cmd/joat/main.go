@@ -811,14 +811,11 @@ func diffCmd(args []string, stdout io.Writer) error {
 		return err
 	}
 	blob := func(id string) (string, error) {
-		b, err := store.ReadBlob(root, id)
-		if err != nil {
-			return "", err
-		}
-		if len(b) > maxDiffBytes {
+		b, err := store.ReadBlobUpTo(root, id, maxDiffBytes)
+		if errors.Is(err, store.ErrTooLarge) {
 			return "", diff.ErrTooLarge
 		}
-		return string(b), nil
+		return string(b), err
 	}
 	// Each side is (text, present). A side that is absent is shown as /dev/null.
 	type side func() (string, bool, error)

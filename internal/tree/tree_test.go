@@ -2,9 +2,11 @@ package tree
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -674,5 +676,44 @@ func TestFlattenStopsAtThePathByteBudget(t *testing.T) {
 	maxFlatBytes = 4 * 502
 	if got, err := Flatten(repo, root); err != nil || len(got) != 4 {
 		t.Errorf("Flatten at exactly the budget = %d files, %v; want 4, nil", len(got), err)
+	}
+}
+
+// A tree of nothing but newlines compresses about 500 times, so a small file could make a
+// decoder that lists all lines first use up the memory (ADR 0032).
+func TestDecodeStopsAtTheFirstBadLine(t *testing.T) {
+	body := []byte(strings.Repeat("\n", 8<<20))
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := Decode(body)
+	runtime.ReadMemStats(&after)
+	if !errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "line 1:") {
+		t.Errorf("%v, want ErrCorrupt at line 1", err)
+	}
+	if used := after.TotalAlloc - before.TotalAlloc; used > 2*uint64(len(body)) {
+		t.Errorf("decoding %d bytes allocated %d", len(body), used)
+	}
+}
+
+// The limit is on one folder's list of names, so the error has to say which folder.
+func TestBuildNamesTheFolderThatIsTooLarge(t *testing.T) {
+	repo := t.TempDir()
+	id := blob(t, repo, "x")
+	for _, c := range []struct{ folder, want string }{
+		{"", "the top folder"},
+		{"docs/big/", `folder "docs/big"`},
+	} {
+		ix := index.New()
+		pad := strings.Repeat("n", 1000)
+		for i := range 32_000 { // about 1,080 bytes each: over 32 MiB together
+			setFile(t, ix, fmt.Sprintf("%s%05d%s", c.folder, i, pad), id)
+		}
+		_, err := Build(repo, ix)
+		if !errors.Is(err, store.ErrTooLarge) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("Build = %v, want ErrTooLarge naming %s", err, c.want)
+		}
+	}
+	if n := countObjects(t, repo); n != 1 {
+		t.Errorf("%d objects, want only the blob", n)
 	}
 }

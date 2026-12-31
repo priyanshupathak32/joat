@@ -89,13 +89,17 @@ func Decode(body []byte) ([]Entry, error) {
 		return nil, fmt.Errorf("%w: body does not end with a newline (truncated?)", ErrCorrupt)
 	}
 	var entries []Entry
-	for i, line := range strings.Split(text, "\n") {
-		// SplitN with 3 keeps spaces inside the name intact.
-		fields := strings.SplitN(line, " ", 3)
-		if len(fields) != 3 {
+	i := -1
+	// SplitSeq yields one line at a time. The body is not trusted: Split would first make a
+	// list of all lines, 16 bytes for each, also for a body of nothing but newlines.
+	for line := range strings.SplitSeq(text, "\n") {
+		i++
+		mode, rest, ok1 := strings.Cut(line, " ")
+		id, name, ok2 := strings.Cut(rest, " ") // the name may contain spaces
+		if !ok1 || !ok2 {
 			return nil, fmt.Errorf("%w: line %d: want \"<mode> <id> <name>\"", ErrCorrupt, i+1)
 		}
-		e := Entry{Mode: fields[0], ID: fields[1], Name: fields[2]}
+		e := Entry{Mode: mode, ID: id, Name: name}
 		if err := validateEntry(e); err != nil {
 			return nil, fmt.Errorf("%w: line %d: %v", ErrCorrupt, i+1, err)
 		}
@@ -197,22 +201,36 @@ func Build(repo string, ix *index.Index) (string, error) {
 			return "", fmt.Errorf("%q: object %s is not in the store", e.Path, e.ID)
 		}
 	}
-	return writeNode(repo, root)
+	return writeNode(repo, root, "")
 }
 
-func writeNode(repo string, n *node) (string, error) {
+// writeNode writes the folder n and everything below it. path is where n is in the project
+// ("" for the top folder), so that a folder with too many files can be named in the error.
+func writeNode(repo string, n *node, path string) (string, error) {
 	entries := make([]Entry, 0, len(n.files)+len(n.dirs))
 	for name, id := range n.files {
 		entries = append(entries, Entry{Mode: ModeFile, ID: id, Name: name})
 	}
 	for name, sub := range n.dirs {
-		id, err := writeNode(repo, sub)
+		subPath := name
+		if path != "" {
+			subPath = path + "/" + name
+		}
+		id, err := writeNode(repo, sub, subPath)
 		if err != nil {
 			return "", err
 		}
 		entries = append(entries, Entry{Mode: ModeDir, ID: id, Name: name})
 	}
-	return Write(repo, entries)
+	id, err := Write(repo, entries)
+	if errors.Is(err, store.ErrTooLarge) {
+		where := "the top folder"
+		if path != "" {
+			where = fmt.Sprintf("folder %q", path)
+		}
+		return "", fmt.Errorf("%s has too many files: %w", where, err)
+	}
+	return id, err
 }
 
 // maxFlatEntries bounds the number of tree entries Flatten will visit. A tree object can name

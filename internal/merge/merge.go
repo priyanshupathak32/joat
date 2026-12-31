@@ -298,7 +298,7 @@ func mergeLines(repoDir string, base, ours, theirs, merged map[string]string, co
 		if id == "" { // added on both sides: there is no base version
 			return "", nil
 		}
-		b, err := store.ReadBlob(repoDir, id)
+		b, err := store.ReadBlobUpTo(repoDir, id, diff.MaxMergeBytes)
 		return string(b), err
 	}
 	marked := map[string]string{}
@@ -306,6 +306,10 @@ func mergeLines(repoDir string, base, ours, theirs, merged map[string]string, co
 		var texts [3]string
 		for j, id := range []string{base[c.Path], ours[c.Path], theirs[c.Path]} {
 			t, err := read(id)
+			if errors.Is(err, store.ErrTooLarge) { // for a merge by lines, not for the store
+				conflicts[i].Reason += ", " + diff.ErrTooLarge.Error()
+				return nil, conflictError(conflicts)
+			}
 			if err != nil {
 				return nil, fmt.Errorf("file %s: %w", textsafe.Quote(c.Path), err)
 			}

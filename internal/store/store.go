@@ -9,6 +9,7 @@
 package store
 
 import (
+	"bufio"
 	"bytes"
 	"compress/zlib"
 	"crypto/sha256"
@@ -44,6 +45,33 @@ var ErrCorrupt = errors.New("object is corrupt")
 // ErrWrongType is returned when an object exists and is intact but is not of the kind
 // that was asked for (for example reading a tree with ReadBlob).
 var ErrWrongType = errors.New("object has a different type")
+
+// ErrTooLarge is returned when an object is, or says it is, larger than its kind may be.
+var ErrTooLarge = errors.New("object is too large")
+
+// MaxBlobSize is the largest file JoAT stores. Objects are held in memory as a whole, and a
+// few kilobytes of zlib data can expand to gigabytes, so reading needs a bound (ADR 0032).
+const MaxBlobSize = 512 << 20
+
+// maxSize returns the largest body an object of a (valid) kind may have. Writing and reading
+// use the same limit, so nothing can be stored that cannot be read back.
+func maxSize(kind string) int64 {
+	switch kind {
+	case KindBlob:
+		return MaxBlobSize
+	case KindTree:
+		return 32 << 20 // some 300,000 files in one folder; decoded, a tree takes several times its size
+	default:
+		return 1 << 20 // a commit: its own rules keep it below 128 KiB
+	}
+}
+
+func checkSize(kind string, size, limit int64) error {
+	if size > limit {
+		return fmt.Errorf("%w: a %s of %d bytes, the limit is %d", ErrTooLarge, kind, size, limit)
+	}
+	return nil
+}
 
 // encode returns the bytes that are hashed and (compressed) stored: the header
 // "<kind> <size>\0" followed by the body.
@@ -154,13 +182,17 @@ func WriteBlob(repo string, content []byte) (string, error) {
 }
 
 // WriteObject stores body as an object of the given kind and returns its ID. Writing an
-// object that is already stored does nothing. It does not validate the body: for trees
+// object that is already stored does nothing. A body over the limit of its kind is refused
+// (ErrTooLarge). It does not validate the body: for trees
 // and commits use package tree (Write, Build) and package commit (Write), which do;
 // calling this with KindTree or KindCommit directly bypasses the format checks and is
 // meant for tests.
 func WriteObject(repo, kind string, body []byte) (string, error) {
 	if !validKind(kind) {
 		return "", fmt.Errorf("unknown object kind %q", kind)
+	}
+	if err := checkSize(kind, int64(len(body)), maxSize(kind)); err != nil {
+		return "", err
 	}
 	raw := encode(kind, body)
 	id := hashBytes(raw)
@@ -225,13 +257,27 @@ func ReadBlob(repo, id string) ([]byte, error) {
 	return ReadObject(repo, KindBlob, id)
 }
 
+// ReadBlobUpTo is ReadBlob for a caller that has no use for more than limit bytes. A larger
+// blob is refused with ErrTooLarge after reading only its header.
+func ReadBlobUpTo(repo, id string, limit int64) ([]byte, error) {
+	return readObject(repo, KindBlob, id, min(limit, maxSize(KindBlob)))
+}
+
 // ReadObject returns the body of the object with the given ID, which must be of the given
 // kind. It verifies the header, the size and the hash (ErrCorrupt), and the kind
-// (ErrWrongType).
+// (ErrWrongType). Apart from a small read buffer it never
+// decompresses more than the header declares, and it refuses an object
+// that declares more than its kind may have (ErrTooLarge).
 func ReadObject(repo, kind, id string) ([]byte, error) {
 	if !validKind(kind) {
 		return nil, fmt.Errorf("unknown object kind %q", kind)
 	}
+	return readObject(repo, kind, id, maxSize(kind))
+}
+
+// readObject is ReadObject with a limit for objects of the wanted kind. One of another kind
+// is held to its own limit; it is read only to tell a wrong type from damage.
+func readObject(repo, kind, id string, limit int64) ([]byte, error) {
 	if !ValidID(id) {
 		return nil, fmt.Errorf("invalid object id %q", id)
 	}
@@ -249,31 +295,66 @@ func ReadObject(repo, kind, id string) ([]byte, error) {
 		return nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
 	}
 	defer zr.Close()
-	raw, err := io.ReadAll(zr)
+	// Nothing here is trusted yet: the header is read first, and it bounds the rest.
+	br := bufio.NewReader(zr)
+	gotKind, size, header, err := readHeader(br)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
 	}
-
-	if hashBytes(raw) != id {
+	if gotKind != kind {
+		limit = maxSize(gotKind)
+	}
+	if err := checkSize(gotKind, size, limit); err != nil {
+		return nil, fmt.Errorf("%s: %w", id, err)
+	}
+	// One byte more than declared, to notice a longer body, and because zlib verifies its
+	// checksum only when the end is read. ReadAll grows its buffer as data arrives, so a small
+	// file that declares a large size does not cost memory.
+	content, err := io.ReadAll(io.LimitReader(br, size+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s: %w", ErrCorrupt, id, err)
+	}
+	if int64(len(content)) != size {
+		return nil, fmt.Errorf("%w: %s: the body does not have the declared %d bytes", ErrCorrupt, id, size)
+	}
+	h := sha256.New()
+	h.Write(header) // a hash never returns a write error
+	h.Write(content)
+	if hex.EncodeToString(h.Sum(nil)) != id {
 		return nil, fmt.Errorf("%w: %s: hash mismatch", ErrCorrupt, id)
-	}
-	header, content, ok := bytes.Cut(raw, []byte{0})
-	if !ok {
-		return nil, fmt.Errorf("%w: %s: no header terminator", ErrCorrupt, id)
-	}
-	gotKind, sizeStr, found := strings.Cut(string(header), " ")
-	if !found || !validKind(gotKind) {
-		return nil, fmt.Errorf("%w: %s: bad header %q", ErrCorrupt, id, header)
-	}
-	size, convErr := strconv.Atoi(sizeStr)
-	// Require the canonical decimal form, so "blob 05" or "blob +5" cannot be a second ID for the same content.
-	if convErr != nil || size != len(content) || strconv.Itoa(size) != sizeStr {
-		return nil, fmt.Errorf("%w: %s: bad header %q", ErrCorrupt, id, header)
 	}
 	if gotKind != kind {
 		return nil, fmt.Errorf("%w: %s is a %s, not a %s", ErrWrongType, id, gotKind, kind)
 	}
 	return content, nil
+}
+
+// maxHeaderLen is more than the longest header, "commit", a space, 19 digits and a NUL.
+const maxHeaderLen = 32
+
+// readHeader reads "<kind> <size>\0" and returns its parts and its bytes, the NUL included.
+func readHeader(r io.ByteReader) (kind string, size int64, header []byte, err error) {
+	for {
+		b, err := r.ReadByte()
+		if errors.Is(err, io.EOF) || len(header) == maxHeaderLen {
+			return "", 0, nil, errors.New("no header terminator")
+		}
+		if err != nil {
+			return "", 0, nil, err
+		}
+		header = append(header, b)
+		if b == 0 {
+			break
+		}
+	}
+	text := string(header[:len(header)-1])
+	kind, sizeStr, found := strings.Cut(text, " ")
+	size, convErr := strconv.ParseInt(sizeStr, 10, 64) // not Atoi: an int may have 32 bits
+	// Require the canonical decimal form, so "blob 05" or "blob +5" cannot be a second ID for the same content.
+	if !found || !validKind(kind) || convErr != nil || size < 0 || strconv.FormatInt(size, 10) != sizeStr {
+		return "", 0, nil, fmt.Errorf("bad header %q", text)
+	}
+	return kind, size, header, nil
 }
 
 // List returns the IDs of every stored object in sorted order, and the paths (relative to

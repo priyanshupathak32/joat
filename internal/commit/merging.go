@@ -1,6 +1,7 @@
 package commit
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
 	"strings"
@@ -74,9 +75,9 @@ func Unresolved(repoDir string, st *mergestate.State, ix *index.Index, current s
 		if err != nil {
 			return nil, fmt.Errorf("file %s: %w", textsafe.Quote(p), err)
 		}
-		for _, line := range strings.Split(string(content), "\n") {
+		for raw := range bytes.SplitSeq(content, []byte("\n")) { // one line at a time: the file can be large
 			// Spaces around a marker (an editor indenting it) do not make it resolved.
-			if line = strings.TrimSpace(line); line == opening || line == closing {
+			if line := string(bytes.TrimSpace(raw)); line == opening || line == closing {
 				out = append(out, p)
 				break
 			}
