@@ -69,14 +69,22 @@ func Unfinished(repoDir string) (rec *operation.Record, complete bool, err error
 		return nil, false, err
 	}
 	if head != rec.Branch || tip != rec.Commit {
-		was := "without commits"
-		if rec.Commit != "" {
-			was = "at " + rec.Commit
+		at := func(id string) string {
+			if id == "" {
+				return "without commits"
+			}
+			return "at " + id
 		}
-		return nil, false, fmt.Errorf("%w: it went from branch %s (%s) to %s, but HEAD names %s; deleting %s accepts the files as they are now",
-			ErrUnclear, textsafe.Quote(rec.Branch), was, textsafe.Quote(rec.Target), textsafe.Quote(head), operation.Path(repoDir))
+		return nil, false, fmt.Errorf("%w: it went from branch %s (%s) to %s; now HEAD names %s, and %s is %s; %s",
+			ErrUnclear, textsafe.Quote(rec.Branch), at(rec.Commit), textsafe.Quote(rec.Target),
+			textsafe.Quote(head), textsafe.Quote(rec.Branch), at(tip), acceptAdvice(repoDir))
 	}
 	return rec, false, nil
+}
+
+// acceptAdvice is the way out when the undo is impossible.
+func acceptAdvice(repoDir string) string {
+	return "deleting " + operation.Path(repoDir) + " accepts the files as they are now"
 }
 
 // CheckUnfinished returns ErrUnfinished if a checkout was interrupted. The record of a
@@ -144,10 +152,10 @@ func Abort(project string) (AbortResult, error) {
 		return res, err
 	}
 	if u.from, err = filesOf(repoDir, rec.Commit); err != nil {
-		return res, fmt.Errorf("branch %s: %w", rec.Branch, err)
+		return res, fmt.Errorf("nothing was undone; %s: branch %s: %w", acceptAdvice(repoDir), rec.Branch, err)
 	}
 	if u.to, err = filesOf(repoDir, rec.TargetCommit); err != nil {
-		return res, fmt.Errorf("branch %s: %w", rec.Target, err)
+		return res, fmt.Errorf("nothing was undone; %s: branch %s: %w", acceptAdvice(repoDir), rec.Target, err)
 	}
 	for p, id := range u.from {
 		if u.to[p] != id {
@@ -181,7 +189,9 @@ func Abort(project string) (AbortResult, error) {
 	if res.Removed, err = u.removeNewFiles(); err != nil {
 		return res, err
 	}
-	u.removeEmptyFolders()
+	if err := u.removeEmptyFolders(); err != nil {
+		return res, err
+	}
 	if res.Written, err = u.writeOldFiles(); err != nil {
 		return res, err
 	}
@@ -281,7 +291,7 @@ func (u *undo) check() error {
 	newFolders := map[string]bool{}
 	for _, p := range u.changed {
 		if _, ok := u.to[p]; ok {
-			for _, dir := range prefixes(p) {
+			for _, dir := range prefixes(p)[:strings.Count(p, "/")] { // not p itself: that is a file
 				newFolders[u.key(dir)] = true
 			}
 		}
@@ -347,8 +357,22 @@ func (u *undo) check() error {
 	}
 	for _, p := range write {
 		if _, err := store.ReadBlob(u.repoDir, u.from[p]); err != nil {
-			return fmt.Errorf("nothing was undone, because the old version of %s cannot be read (see joat fsck): %w", textsafe.Quote(p), err)
+			return fmt.Errorf("nothing was undone, because the old version of %s cannot be read (see joat fsck); %s: %w", textsafe.Quote(p), acceptAdvice(u.repoDir), err)
 		}
+	}
+	// The new version on disk goes as well, and may be the last copy.
+	var lost []string
+	var cause error
+	for _, stored := range slices.Sorted(maps.Keys(intact)) {
+		if intact[stored] == u.from[stored] {
+			continue // stays
+		}
+		if _, err := store.ReadBlob(u.repoDir, intact[stored]); err != nil {
+			lost, cause = append(lost, stored), err
+		}
+	}
+	if len(lost) > 0 {
+		return fmt.Errorf("%w (%s): the stored copy cannot be read; nothing was undone; move them out of the project, then run joat checkout --abort again: %w", ErrLastCopy, named(lost), cause)
 	}
 	return nil
 }
@@ -469,9 +493,8 @@ func (u *undo) removeNewFiles() (removed int, err error) {
 }
 
 // removeEmptyFolders removes the folders on the new commit's paths that are empty, deepest
-// first. One that cannot be removed only matters if an old file must take its place, and then
-// writing that file reports it.
-func (u *undo) removeEmptyFolders() {
+// first.
+func (u *undo) removeEmptyFolders() error {
 	dirs := map[string]bool{}
 	for _, p := range u.changed {
 		if _, ok := u.to[p]; ok {
@@ -487,8 +510,11 @@ func (u *undo) removeEmptyFolders() {
 			continue
 		}
 		beforeChange()
-		os.Remove(path)
+		if err := retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove the empty folder %s (is it open in another program?): %w", textsafe.Quote(dir), err)
+		}
 	}
+	return nil
 }
 
 // writeOldFiles writes the old version of every changed path that does not have it.

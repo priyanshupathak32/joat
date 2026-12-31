@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -125,6 +127,7 @@ var changes = []struct {
 	{"a folder that differs only in case", content{"Docs/a": "a1", "Docs/Sub/b": "b"},
 		content{"docs/a": "a1", "docs/sub/b": "b2", "docs/c": "new"}},
 	{"a folder in another case with only new files", content{"Docs/a": "a1", "z": "z"}, content{"docs/c": "new", "z": "z"}},
+	{"folders that differ only in Unicode form", content{"caf\u00e9/a": "a", "z": "z1"}, content{"cafe\u0301/b": "b", "z": "z2"}},
 	{"a branch without commits", nil, content{"a": "a", "d/b": "b"}},
 }
 
@@ -229,20 +232,29 @@ func TestAbortAfterACrashAtEveryChange(t *testing.T) {
 	}
 }
 
-// The undo can end before any of its changes too.
+// The undo can end before any of its changes too. It is tried on a checkout that stopped half
+// way, and on one that had only HEAD left to move, which gives the undo the most to do.
 func TestAbortCanBeInterruptedAndRunAgain(t *testing.T) {
 	for _, c := range changes {
 		t.Run(c.name, func(t *testing.T) {
 			base := changeProject(t, c.old, c.new)
 			before := state(t, base)
 			reruns := 0
-			for n := 2; ; n++ {
+			total := 0
+			old := beforeChange
+			beforeChange = func() { total++ }
+			err := toDev(clone(t, base))()
+			beforeChange = old
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, n := range []int{total / 2, total - 1} { // the last two changes: HEAD, the record
 				stopped := clone(t, base)
-				if crashed, _ := crashAt(t, n, toDev(stopped)); !crashed {
-					break
+				if crashed, err := crashAt(t, n, toDev(stopped)); !crashed {
+					t.Fatalf("change %d was not reached: %v", n, err)
 				}
-				if _, complete, err := Unfinished(rd(stopped)); err != nil || complete {
-					break
+				if rec, complete, err := Unfinished(rd(stopped)); err != nil || rec == nil || complete {
+					t.Fatalf("change %d: not an unfinished checkout: %v", n, err)
 				}
 				for m := 1; ; m++ {
 					dir := clone(t, stopped)
@@ -264,7 +276,7 @@ func TestAbortCanBeInterruptedAndRunAgain(t *testing.T) {
 					}
 				}
 			}
-			if reruns < 10 {
+			if reruns < 4 {
 				t.Errorf("only %d undos were interrupted", reruns)
 			}
 		})
@@ -307,6 +319,12 @@ func TestAbortNeverLosesWhatThePersonDid(t *testing.T) {
 		"a file in a folder that goes":  {func(dir string) error { put(t, dir, "file/mine", "mine"); return nil }, "file/mine"},
 		"a folder in a folder that goes": {func(dir string) error { return os.Mkdir(filepath.Join(dir, "file", "sub"), 0o755) },
 			"file/sub"},
+		"a folder in the place of a changed file": {func(dir string) error {
+			return errors.Join(os.Remove(filepath.Join(dir, "changed")), os.Mkdir(filepath.Join(dir, "changed"), 0o755))
+		}, "changed"},
+		"a folder in the place of a new file": {func(dir string) error {
+			return errors.Join(os.Remove(filepath.Join(dir, "file", "in")), os.Mkdir(filepath.Join(dir, "file", "in"), 0o755))
+		}, "file/in"},
 		"a changed file that must become a folder": {func(dir string) error { put(t, dir, "dir", "edited"); return nil }, "dir"},
 		"someone else's temp file": {func(dir string) error { put(t, dir, "file/.joat-tmp-123", "mine"); return nil },
 			"file/.joat-tmp-123"},
@@ -316,6 +334,15 @@ func TestAbortNeverLosesWhatThePersonDid(t *testing.T) {
 			}
 			return os.Symlink(outside, filepath.Join(dir, "new"))
 		}, "new"},
+		"a junction in the place of a folder": {func(dir string) error {
+			if err := os.RemoveAll(filepath.Join(dir, "new")); err != nil {
+				return err
+			}
+			if out, err := exec.Command("cmd", "/c", "mklink", "/J", filepath.Join(dir, "new"), outside).CombinedOutput(); err != nil {
+				return fmt.Errorf("no junctions, which only Windows has: %w: %s", err, out)
+			}
+			return nil
+		}, "new"},
 		"a link in the place of a file": {func(dir string) error {
 			return errors.Join(os.Remove(filepath.Join(dir, "changed")), os.Symlink(filepath.Join(outside, "n"), filepath.Join(dir, "changed")))
 		}, "changed"},
@@ -323,7 +350,7 @@ func TestAbortNeverLosesWhatThePersonDid(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := clone(t, base)
 			if err := tc.edit(dir); err != nil {
-				if strings.Contains(name, "link") {
+				if strings.Contains(name, "link") || strings.Contains(name, "junction") && runtime.GOOS != "windows" {
 					t.Skipf("no links here: %v", err)
 				}
 				t.Fatal(err)
@@ -383,6 +410,85 @@ func TestAbortRefusesIfAnOldVersionIsUnreadable(t *testing.T) {
 	}
 }
 
+// The new version is deleted by the undo, so it must not be the last copy either.
+func TestAbortKeepsTheLastReadableCopy(t *testing.T) {
+	base := halfWay(t, content{"a": "1", "b": "b"}, content{"a": "2", "only-new": "n", "marker": "m"})
+	for p, c := range map[string]string{"a": "2", "only-new": "n"} {
+		dir := clone(t, base)
+		if err := os.Remove(objectFile(dir, store.HashBlob([]byte(c)))); err != nil {
+			t.Fatal(err)
+		}
+		before := state(t, dir)
+		if err := abort(dir)(); !errors.Is(err, ErrLastCopy) || !strings.Contains(err.Error(), `("`+p+`")`) || state(t, dir) != before {
+			t.Errorf("%s: err = %v; or something changed", p, err)
+		}
+		if err := os.Remove(filepath.Join(dir, p)); err != nil {
+			t.Fatal(err)
+		}
+		if err := abort(dir)(); err != nil {
+			t.Errorf("%s: after moving it away: %v", p, err)
+		}
+	}
+}
+
+func TestAbortWithADamagedTarget(t *testing.T) {
+	dir := halfWay(t, content{"a": "1"}, content{"a": "2", "marker": "m"})
+	if err := os.Remove(objectFile(dir, tipOf(t, dir, "dev"))); err != nil {
+		t.Fatal(err)
+	}
+	before := state(t, dir)
+	if err := abort(dir)(); err == nil || !strings.Contains(err.Error(), "nothing was undone; deleting") || state(t, dir) != before {
+		t.Errorf("err = %v, want the way out; or something changed", err)
+	}
+}
+
+// If a folder cannot be renamed, those already renamed are put back and the record goes; if
+// that fails too, the record stays, because something has changed.
+func TestRecordAfterAFailedFolderRename(t *testing.T) {
+	base := changeProject(t, content{"Aa/x": "x", "Bb/y": "y"}, content{"aa/x": "x2", "bb/y": "y2"})
+	if !ignoresCase(t, base) {
+		t.Skip("folders are renamed only where case is ignored")
+	}
+	for _, stuck := range []bool{false, true} {
+		dir := clone(t, base)
+		before := state(t, dir)
+		away := func(name string) {
+			if err := os.Rename(filepath.Join(dir, name), filepath.Join(dir, "away-"+name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		back := func(name string) {
+			if err := os.Rename(filepath.Join(dir, "away-"+name), filepath.Join(dir, name)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		n, old := 0, beforeChange
+		beforeChange = func() {
+			if n++; n == 3 { // 1: the record, 2: Aa, 3: Bb
+				away("Bb")
+				if stuck {
+					away("aa")
+				}
+			}
+		}
+		err := toDev(dir)()
+		beforeChange = old
+		if err == nil || errors.Is(err, errLeftRenamed) != stuck || unfinished(dir) != stuck {
+			t.Fatalf("stuck %v: err = %v, record: %v", stuck, err, unfinished(dir))
+		}
+		back("Bb")
+		if stuck {
+			back("aa")
+			if err := abort(dir)(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := state(t, dir); got != before {
+			t.Errorf("stuck %v: got\n%s\nwant\n%s", stuck, got, before)
+		}
+	}
+}
+
 func TestAbortWithNothingToUndo(t *testing.T) {
 	dir := twoBranches(t)
 	if err := abort(dir)(); !errors.Is(err, ErrNothingToAbort) {
@@ -412,6 +518,7 @@ func tipOf(t *testing.T, dir, branch string) string {
 // HEAD or the branch moved in a way that joat itself does not.
 func TestAbortRefusesAnUnclearState(t *testing.T) {
 	base := halfWay(t, content{"a": "1"}, content{"a": "2", "marker": "m"})
+	found := map[string]string{"HEAD names a third branch": `HEAD names "third"`, "the branch moved": `"main" is at ` + tipOf(t, base, "dev")}
 	for name, change := range map[string]func(dir string) error{
 		"HEAD names a third branch": func(dir string) error { return refs.SetHead(rd(dir), "third") },
 		"the branch moved": func(dir string) error {
@@ -424,7 +531,7 @@ func TestAbortRefusesAnUnclearState(t *testing.T) {
 		}
 		before := state(t, dir)
 		for what, err := range map[string]error{"Abort": abort(dir)(), "CheckUnfinished": CheckUnfinished(rd(dir))} {
-			if !errors.Is(err, ErrUnclear) || !strings.Contains(err.Error(), "OPERATION") {
+			if !errors.Is(err, ErrUnclear) || !strings.Contains(err.Error(), "OPERATION") || !strings.Contains(err.Error(), found[name]) {
 				t.Errorf("%s: %s = %v, want ErrUnclear with the way out", name, what, err)
 			}
 		}

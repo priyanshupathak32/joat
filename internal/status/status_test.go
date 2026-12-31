@@ -288,6 +288,12 @@ func TestHashFileDetectsSwap(t *testing.T) {
 	write(t, project, "a.txt", "original")
 	write(t, project, "b.txt", "replacement")
 	aPath := filepath.Join(project, "a.txt")
+	// Made while a.txt still exists: Linux gives the number of a deleted file to a new one, and
+	// then the two could not be told apart.
+	other := filepath.Join(t.TempDir(), "x.txt")
+	if err := os.WriteFile(other, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	info, err := os.Lstat(aPath)
 	if err != nil {
 		t.Fatal(err)
@@ -305,10 +311,6 @@ func TestHashFileDetectsSwap(t *testing.T) {
 	}
 	// Replace by a link to the original content's twin: opening follows the link, but the
 	// identity differs, so it is still refused.
-	other := filepath.Join(t.TempDir(), "x.txt")
-	if err := os.WriteFile(other, []byte("original"), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	os.Remove(aPath)
 	if err := os.Symlink(other, aPath); err != nil {
 		t.Skipf("cannot create symlinks here: %v", err)

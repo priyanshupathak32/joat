@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/priyanshupathak32/joat/internal/refs"
@@ -63,7 +64,11 @@ func NewToken() string {
 
 // Read returns the record of the repository at repoDir, or nil if there is none.
 func Read(repoDir string) (*Record, error) {
-	data, err := os.ReadFile(Path(repoDir))
+	var data []byte
+	err := retry(func() (err error) { // status reads without the lock, perhaps during a rename
+		data, err = os.ReadFile(Path(repoDir))
+		return err
+	})
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
@@ -147,7 +152,11 @@ func syncFolder(dir string) error {
 	if err != nil {
 		return err
 	}
-	return errors.Join(f.Sync(), f.Close())
+	err = f.Sync()
+	if errors.Is(err, errors.ErrUnsupported) || errors.Is(err, syscall.EINVAL) {
+		err = nil // some network file systems cannot do this for a folder
+	}
+	return errors.Join(err, f.Close())
 }
 
 // Remove deletes the record. No record is not an error.
@@ -159,7 +168,7 @@ func Remove(repoDir string) error {
 }
 
 // retry runs f a few times, 10 ms apart: on Windows a file that another program has open for
-// a moment (a virus scanner) cannot be replaced or deleted.
+// a moment (a virus scanner) cannot be opened, replaced or deleted.
 func retry(f func() error) error {
 	var err error
 	for attempt := 0; attempt < 10; attempt++ {
