@@ -551,7 +551,7 @@ func TestLargeFilesAreRefusedWithoutReadingThem(t *testing.T) {
 	}
 }
 
-func ignore([]checkout.Copy) {}
+func ignore(checkout.Copy) {}
 
 // What abort discards can be read from the repository afterwards (ADR 0039).
 func TestAbortKeepsACopyOfWhatItDiscards(t *testing.T) {
@@ -560,15 +560,13 @@ func TestAbortKeepsACopyOfWhatItDiscards(t *testing.T) {
 	put(t, dir, "new.txt", "edited")
 	want := map[string]string{"f": "half resolved", "new.txt": "edited"}
 	told := 0
-	_, err := Abort(dir, func(kept []checkout.Copy) {
-		for _, c := range kept {
-			told++
-			if read(t, dir, c.Path) != want[c.Path] {
-				t.Errorf("%s was changed before the person is told", c.Path)
-			}
-			if b, err := store.ReadBlob(rd(dir), c.ID); err != nil || string(b) != want[c.Path] {
-				t.Errorf("%s: %q, %v", c.Path, b, err)
-			}
+	_, err := Abort(dir, func(c checkout.Copy) {
+		told++
+		if read(t, dir, c.Path) != want[c.Path] {
+			t.Errorf("%s was changed before the person is told", c.Path)
+		}
+		if b, err := store.ReadBlob(rd(dir), c.ID); err != nil || string(b) != want[c.Path] {
+			t.Errorf("%s: %q, %v", c.Path, b, err)
 		}
 	})
 	if err != nil || told != 2 {
@@ -576,11 +574,7 @@ func TestAbortKeepsACopyOfWhatItDiscards(t *testing.T) {
 	}
 	// What the merge itself wrote is stored already and not worth a word.
 	dir = stopped(t)
-	if _, err := Abort(dir, func(kept []checkout.Copy) {
-		if len(kept) != 0 {
-			t.Errorf("without edits: %v", kept)
-		}
-	}); err != nil {
+	if _, err := Abort(dir, func(c checkout.Copy) { t.Errorf("without edits: %v", c) }); err != nil {
 		t.Error(err)
 	}
 }
@@ -595,7 +589,7 @@ func TestAbortOfAForgedRecordLosesNothing(t *testing.T) {
 	}
 	put(t, dir, "notes.txt", "my notes")
 	var kept []checkout.Copy
-	if _, err := Abort(dir, func(k []checkout.Copy) { kept = k }); err != nil || len(kept) != 1 || kept[0].Path != "notes.txt" {
+	if _, err := Abort(dir, func(c checkout.Copy) { kept = append(kept, c) }); err != nil || len(kept) != 1 || kept[0].Path != "notes.txt" {
 		t.Fatalf("%v, %v; want a copy of notes.txt", kept, err)
 	}
 	if b, err := store.ReadBlob(rd(dir), kept[0].ID); err != nil || string(b) != "my notes" {
@@ -623,11 +617,16 @@ func TestAbortThatCannotKeepACopyChangesNothing(t *testing.T) {
 			if err := c.spoil(dir); err != nil {
 				t.Fatal(err)
 			}
-			marked := read(t, dir, "f")
-			if _, err := Abort(dir, ignore); !errors.Is(err, c.want) {
+			// The copy of f is stored before new.txt fails. A later run cannot name it any more.
+			put(t, dir, "f", "half resolved")
+			var kept []checkout.Copy
+			if _, err := Abort(dir, func(c checkout.Copy) { kept = append(kept, c) }); !errors.Is(err, c.want) {
 				t.Fatalf("err = %v, want %v", err, c.want)
 			}
-			if !exists(dir, "new.txt") || read(t, dir, "f") != marked || pending(t, dir) == nil {
+			if len(kept) != 1 || kept[0].Path != "f" {
+				t.Errorf("told about %v, want f", kept)
+			}
+			if !exists(dir, "new.txt") || read(t, dir, "f") != "half resolved" || pending(t, dir) == nil {
 				t.Error("something changed")
 			}
 			if err := os.Rename(filepath.Join(dir, "new.txt"), filepath.Join(dir, "moved.txt")); err != nil {

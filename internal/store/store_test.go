@@ -559,6 +559,9 @@ func TestWriteReplacesALink(t *testing.T) {
 	if err := os.Symlink(objectPath(other, id), p); err != nil {
 		t.Skip("cannot make a symlink here:", err)
 	}
+	if ok, err := Exists(repo, id); ok || err != nil {
+		t.Errorf("Exists = %v, %v", ok, err)
+	}
 	if _, err := WriteBlob(repo, []byte("x")); err != nil {
 		t.Fatal(err)
 	}

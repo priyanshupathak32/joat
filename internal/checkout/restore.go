@@ -39,10 +39,10 @@ type Copy struct{ Path, ID string }
 // then shows as deleted: refusing would leave no way to undo the merge there (ADR 0034).
 //
 // Nothing is lost for good: before the first change, the content of every file that goes is
-// stored in the repository, if it is not there already (ADR 0039). before gets the files for which
-// that was new. It has to tell the person, because a second run after an error or a crash finds
-// the copies stored and cannot name them again.
-func Restore(project string, paths []string, want map[string]string, before func(kept []Copy) error) (res Restored, err error) {
+// stored in the repository, if it is not there already (ADR 0039). stored is called for each file
+// for which that was new, at once. It has to tell the person, because a second run after an error
+// or a crash finds the copy stored and cannot name it again.
+func Restore(project string, paths []string, want map[string]string, stored func(Copy), before func() error) (res Restored, err error) {
 	repoDir, err := repo.Check(project)
 	if err != nil {
 		return Restored{}, err
@@ -112,15 +112,14 @@ func Restore(project string, paths []string, want map[string]string, before func
 		return Restored{}, fmt.Errorf("%w: move or delete what is there first (%s)", ErrConflict, named(slices.Compact(bad)))
 	}
 	res.Dropped = dropped
-	kept, err := keepCopies(repoDir, root, slices.Concat(write, remove), want)
-	if err != nil {
+	if err := keepCopies(repoDir, root, slices.Concat(write, remove), want, stored); err != nil {
 		return Restored{}, err
 	}
 	ignoresCase, err := caseInsensitive(root)
 	if err != nil {
 		return Restored{}, err
 	}
-	if err := prepare(root, write, ignoresCase, func() error { return before(kept) }); err != nil {
+	if err := prepare(root, write, ignoresCase, before); err != nil {
 		return Restored{}, err
 	}
 
@@ -149,10 +148,10 @@ func Restore(project string, paths []string, want map[string]string, before func
 }
 
 // keepCopies makes sure that the content of every file that Restore is about to replace or delete
-// can still be read from the repository afterwards, and returns the files that it had to store.
+// can still be read from the repository afterwards, and calls stored for each one it had to store.
 // Those hold something that no merge wrote: an edit, or a file of the person's that a forged
 // merge record names (ADR 0039).
-func keepCopies(repoDir, root string, paths []string, want map[string]string) (kept []Copy, err error) {
+func keepCopies(repoDir, root string, paths []string, want map[string]string, stored func(Copy)) error {
 	for _, p := range paths {
 		path := filepath.Join(root, filepath.FromSlash(p))
 		fi, err := os.Lstat(path)
@@ -163,11 +162,11 @@ func keepCopies(repoDir, root string, paths []string, want map[string]string) (k
 			return fmt.Errorf("keep a copy of %s before undoing the merge: %w; move the file away and try again", textsafe.Quote(p), err)
 		}
 		if fi.Size() > store.MaxBlobSize {
-			return nil, fail(store.ErrTooLarge)
+			return fail(store.ErrTooLarge)
 		}
 		content, err := os.ReadFile(path)
 		if err != nil {
-			return nil, fail(err)
+			return fail(err)
 		}
 		id := store.HashBlob(content)
 		if id == want[p] { // readable, Restore checked that
@@ -175,18 +174,18 @@ func keepCopies(repoDir, root string, paths []string, want map[string]string) (k
 		}
 		_, unread := store.ReadBlob(repoDir, id)
 		if _, err := store.WriteBlob(repoDir, content); err != nil { // even if it can be read: perhaps through a link
-			return nil, fail(err)
+			return fail(err)
 		}
 		if unread == nil {
 			continue
 		}
 		// Writing does not replace a damaged loose copy.
 		if _, err := store.ReadBlob(repoDir, id); err != nil {
-			return nil, fail(err)
+			return fail(err)
 		}
-		kept = append(kept, Copy{Path: p, ID: id})
+		stored(Copy{Path: p, ID: id})
 	}
-	return kept, nil
+	return nil
 }
 
 // dropClashes looks for staged entries that are a folder above, or lie inside, one of the
