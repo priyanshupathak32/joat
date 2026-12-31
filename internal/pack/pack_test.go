@@ -312,7 +312,8 @@ func TestHostilePacks(t *testing.T) {
 		"position far away":       forge(id, good, 1<<63+5, 1),
 		"position in the middle":  forge(id, good, at+1, 1),
 		"type 0":                  forge(id, entryBytes(0, 5, n, z), at, 1),
-		"type of a delta":         forge(id, entryBytes(17, 5, n, z), at, 1),
+		"a delta without a base":  forge(id, entryBytes(17, 5, n, z), at, 1),
+		"type 32":                 forge(id, entryBytes(32, 5, n, z), at, 1),
 		"size too small":          forge(id, entryBytes(1, 4, n, z), at, 1),
 		"size too large":          forge(id, entryBytes(1, 6, n, z), at, 1),
 		"size 2^63":               forge(id, entryBytes(1, 1<<63, n, z), at, 1),
@@ -359,9 +360,9 @@ func TestHostilePacks(t *testing.T) {
 	}
 	// Another version is not damage.
 	b = forge(id, good, at, 1)
-	b[len(magic)+3] = 2
-	if _, err := open(b); err == nil || errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "version 2") {
-		t.Errorf("version 2: %v", err)
+	b[len(magic)+3] = 3
+	if _, err := open(b); err == nil || errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "version 3") {
+		t.Errorf("version 3: %v", err)
 	}
 }
 
@@ -556,6 +557,8 @@ func check(t *testing.T, b []byte) {
 func FuzzPack(f *testing.F) {
 	good, _ := build(f, some(4))
 	f.Add(good)
+	deltas, _ := build(f, versions(4))
+	f.Add(deltas)
 	f.Fuzz(func(t *testing.T, b []byte) { check(t, b) })
 }
 

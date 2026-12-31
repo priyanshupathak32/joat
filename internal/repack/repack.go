@@ -63,7 +63,11 @@ func Run(repoDir string) (Result, error) {
 		return res, err
 	}
 	if len(loose) == 0 && len(old) <= 1 {
-		return res, nil
+		// One pack is all there can be, unless it has the older format, without deltas. One that
+		// cannot be opened is a matter for fsck.
+		if len(old) == 0 || !store.OldPack(repoDir, old[0]) {
+			return res, nil
+		}
 	}
 	list, err := store.List(repoDir)
 	if err != nil {
@@ -76,7 +80,7 @@ func Run(repoDir string) (Result, error) {
 		return res, err
 	}
 
-	tmp, sum, err := write(repoDir, dir, list.IDs, &res)
+	tmp, sum, err := write(repoDir, dir, order(repoDir, list.IDs), &res)
 	if err != nil {
 		return res, fmt.Errorf("write the new pack: %w", err)
 	}

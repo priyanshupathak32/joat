@@ -22,7 +22,7 @@ flowchart TD
     index["index<br/>staging file"]
     repo["repo<br/>init, find the root"]
     store["store<br/>blob, tree and commit objects, loose and packed"]
-    pack["pack<br/>format of a pack file"]
+    pack["pack<br/>format of a pack file, deltas"]
     repack["repack<br/>joat repack"]
     textsafe["textsafe<br/>safe printing of names"]
     tree["tree<br/>folder listings, joat write-tree"]
@@ -65,6 +65,7 @@ flowchart TD
     repack --> operation
     repack --> pack
     repack --> store
+    repack --> tree
     store --> pack
     operation --> refs
     operation --> store
