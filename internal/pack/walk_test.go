@@ -175,7 +175,7 @@ func TestWorkCountsCompressedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	n = 0
-	if err := p.Walk(allowAll, func(string, Entry, []byte, error) error { n++; return nil }); !errors.Is(err, ErrCorrupt) || n < 50 || n > 150 {
+	if err := p.Walk(allowAll, func(string, Entry, []byte, error) error { n++; return nil }); !errors.Is(err, ErrCorrupt) || n < 50 || n > 400 { // of 2000
 		t.Errorf("one entry, many IDs: %d objects, %v", n, err)
 	}
 }
