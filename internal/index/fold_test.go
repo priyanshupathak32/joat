@@ -3,6 +3,7 @@ package index
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestFoldAgreesWithEqualFold(t *testing.T) {
@@ -47,5 +48,39 @@ func TestClashDoesNotRecord(t *testing.T) {
 	s.Clash("README")
 	if _, clash := s.Clash("readme"); clash != "" {
 		t.Errorf("clash with %q, which was only asked about", clash)
+	}
+}
+
+// Many spellings of one name must not cost their square: they are looked up, not searched (ADR
+// 0039). Eight times as many take about 8 times as long; a search took 64 times.
+func TestManySpellingsOfOneName(t *testing.T) {
+	const name = "abcdefghijklmnopqrstuvwxyz"
+	var s Spellings
+	took := func(n int) time.Duration {
+		best := time.Hour
+		for range 3 { // the fastest one is the least disturbed one
+			s = Spellings{}
+			start := time.Now()
+			for i := range n {
+				b := []byte(name)
+				for k := range b {
+					if i>>k&1 == 1 {
+						b[k] -= 'a' - 'A'
+					}
+				}
+				s.AddExisting(string(b))
+			}
+			best = min(best, time.Since(start))
+		}
+		return best
+	}
+	if small, large := took(8_000), took(64_000); large > 30*small {
+		t.Errorf("8,000 spellings took %v, 64,000 took %v", small, large)
+	}
+	if part, clash := s.Clash("abcdefghijklmnopqrstuvwxyZ"); part == "" || clash != name {
+		t.Errorf("%q, %q", part, clash)
+	}
+	if _, clash := s.Clash("ABCDEFghijklmnopqrstuvwxyz"); clash != "" {
+		t.Errorf("a recorded spelling clashes with %q", clash)
 	}
 }

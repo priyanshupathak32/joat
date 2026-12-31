@@ -87,7 +87,12 @@ func Branch(repoDir, name string) (id string, found bool, err error) {
 	if err := ValidBranch(name); err != nil {
 		return "", false, err
 	}
-	data, err := readFileRetry(branchPath(repoDir, name))
+	path := branchPath(repoDir, name)
+	// A link could lead to a file without an end, and a pipe never answers (ADR 0039).
+	if fi, err := os.Lstat(path); err == nil && !repo.PlainFile(path, fi) {
+		return "", false, fmt.Errorf("%w: branch %s is not a plain file", ErrCorrupt, name)
+	}
+	data, err := readFileRetry(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", false, nil
 	}

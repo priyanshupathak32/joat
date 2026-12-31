@@ -100,6 +100,7 @@ func Read(repoDir string) (*Record, error) {
 	}
 	r := &Record{Command: values["command"], Branch: values["branch"], Commit: values["commit"],
 		Target: values["target"], TargetCommit: values["target-commit"], Token: values["token"]}
+	validCommit := r.Commit == noCommit || store.ValidID(r.Commit)
 	if r.Commit == noCommit {
 		r.Commit = ""
 	}
@@ -109,7 +110,7 @@ func Read(repoDir string) (*Record, error) {
 		return nil, bad("unknown command")
 	case refs.ValidBranch(r.Branch) != nil || refs.ValidBranch(r.Target) != nil || r.Branch == r.Target:
 		return nil, bad("invalid branch name")
-	case r.Commit != "" && !store.ValidID(r.Commit) || !store.ValidID(r.TargetCommit):
+	case !validCommit || !store.ValidID(r.TargetCommit):
 		return nil, bad("invalid commit ID")
 	case err != nil || len(token) != 16: // it selects the temp files to delete
 		return nil, bad("invalid token")

@@ -169,8 +169,8 @@ func Exists(repo, id string) (bool, error) {
 		return false, fmt.Errorf("invalid object id %q", id)
 	}
 	err := fromCopies(repo, id, func() error {
-		fi, err := os.Stat(objectPath(repo, id))
-		if errors.Is(err, os.ErrNotExist) || err == nil && !fi.Mode().IsRegular() {
+		fi, err := os.Lstat(objectPath(repo, id))
+		if errors.Is(err, os.ErrNotExist) || err == nil && !fi.Mode().IsRegular() { // also a link, see WriteObject
 			return errAbsent
 		}
 		return err
@@ -238,11 +238,13 @@ func WriteObject(repo, kind string, body []byte) (string, error) {
 	id := hashBytes(raw)
 	path := objectPath(repo, id)
 
-	_, err := os.Stat(path)
-	if err == nil || packedGood(repo, id) {
+	// Lstat: a link to an object of another repository does not count, and is replaced (ADR 0039).
+	fi, err := os.Lstat(path)
+	isLink := err == nil && fi.Mode()&os.ModeSymlink != 0
+	if err == nil && !isLink || packedGood(repo, id) {
 		return id, nil // same content, same ID: already stored
 	}
-	if !errors.Is(err, os.ErrNotExist) {
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return "", err
 	}
 
@@ -284,7 +286,7 @@ func WriteObject(repo, kind string, body []byte) (string, error) {
 		os.Remove(tmpName)
 		// On Windows the rename fails if a concurrent writer or reader holds the
 		// target; the object being there is all we wanted. By now it may be in a pack.
-		if fi, serr := os.Stat(path); serr == nil && fi.Mode().IsRegular() || packedGood(repo, id) {
+		if fi, serr := os.Lstat(path); serr == nil && fi.Mode().IsRegular() || packedGood(repo, id) {
 			return id, nil
 		}
 		return "", fmt.Errorf("write object %s: %w", id, err)

@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/priyanshupathak32/joat/internal/textsafe"
 )
@@ -68,17 +69,91 @@ func Init(project string) (string, error) {
 	return root, nil
 }
 
+// ErrUnsafe is returned by Check for a repository with a link, or something else unexpected, where
+// joat keeps its own files.
+var ErrUnsafe = errors.New("the repository folder is not safe to use")
+
+// folders and files are what joat keeps at fixed places in a repository.
+var (
+	folders = []string{"objects", "packs", "refs", "refs/heads"}
+	files   = []string{"HEAD", "index", "lock", "MERGE_STATE", "OPERATION"}
+)
+
 // Check returns the repository directory of project, or ErrNotRepo if there is none.
+//
+// It refuses (ErrUnsafe) a repository folder that is a link, or that has a link in the place of
+// one of joat's own folders or files. A repository can come from someone else, and joat deletes
+// and replaces files in these places: through a link, that would be another project's files (ADR
+// 0039). Anything else that is no plain folder or file is refused too; reading a pipe, for
+// example, would never end.
 func Check(project string) (string, error) {
 	root := filepath.Join(project, DirName)
-	fi, err := os.Stat(root)
-	if errors.Is(err, os.ErrNotExist) || (err == nil && !fi.IsDir()) {
+	fi, err := lstat(root)
+	if errors.Is(err, os.ErrNotExist) || (err == nil && fi.Mode().IsRegular()) {
 		return "", ErrNotRepo
 	}
 	if err != nil {
 		return "", err
 	}
+	// A folder, for Go, is never a link: neither a symlink nor a junction has the bit ModeDir.
+	// A folder that OneDrive manages has it, together with ModeIrregular, and is welcome.
+	if !fi.IsDir() {
+		return "", unsafe(root, "folder")
+	}
+	for _, name := range folders {
+		p := filepath.Join(root, filepath.FromSlash(name))
+		if fi, err := lstat(p); err == nil && !fi.IsDir() {
+			return "", unsafe(p, "folder")
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
+	// The up to 256 folders in objects/. A plain file there is only out of place; fsck names it.
+	entries, err := os.ReadDir(filepath.Join(root, "objects"))
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	for _, e := range entries {
+		if len(e.Name()) == 2 && !e.IsDir() && !e.Type().IsRegular() {
+			return "", unsafe(filepath.Join(root, "objects", e.Name()), "folder")
+		}
+	}
+	for _, name := range files {
+		p := filepath.Join(root, name)
+		if fi, err := lstat(p); err == nil && !PlainFile(p, fi) {
+			return "", unsafe(p, "file")
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+	}
 	return root, nil
+}
+
+// PlainFile reports whether path, for which os.Lstat gave fi, is a file and no link to one.
+func PlainFile(path string, fi fs.FileInfo) bool {
+	if fi.Mode().Type() != fs.ModeIrregular {
+		return fi.Mode().IsRegular()
+	}
+	// Windows: a junction, or a file that OneDrive manages. Stat follows the first and gives the
+	// second as it is.
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().Type() == fs.ModeIrregular
+}
+
+// lstat is os.Lstat, with a few more tries: on Windows a file that another command is replacing
+// at this moment can give "access denied".
+func lstat(path string) (fi fs.FileInfo, err error) {
+	for range 10 {
+		if fi, err = os.Lstat(path); err == nil || errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return fi, err
+}
+
+func unsafe(path, want string) error {
+	return fmt.Errorf("%w: %s is not a plain %s; joat follows no links there, because they can lead to files of another project", ErrUnsafe, textsafe.Quote(path), want)
 }
 
 // ResolveRoot returns the real folder to scan for an absolute project path. Go's directory

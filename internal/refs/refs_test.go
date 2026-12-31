@@ -586,3 +586,18 @@ func TestCreateRefusesNamesThatAreDevicesOnWindows(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// A link could lead to a file without an end (ADR 0039).
+func TestBranchThatIsALinkIsRefused(t *testing.T) {
+	repoDir := t.TempDir()
+	target := filepath.Join(t.TempDir(), "id")
+	if err := errors.Join(os.MkdirAll(filepath.Join(repoDir, "refs", "heads"), 0o755), os.WriteFile(target, []byte(strings.Repeat("a", 64)+"\n"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(repoDir, "refs", "heads", "dev")); err != nil {
+		t.Skip("cannot make a symlink here:", err)
+	}
+	if _, _, err := Branch(repoDir, "dev"); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("err = %v, want ErrCorrupt", err)
+	}
+}

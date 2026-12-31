@@ -543,3 +543,32 @@ func TestReadRefusesAnythingAfterAValidObject(t *testing.T) {
 		t.Errorf("%q, %v", got, err)
 	}
 }
+
+// A link to an object of another repository does not count as stored: it could go at any time
+// (ADR 0039).
+func TestWriteReplacesALink(t *testing.T) {
+	repo, other := t.TempDir(), t.TempDir()
+	id, err := WriteBlob(other, []byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := objectPath(repo, id)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(objectPath(other, id), p); err != nil {
+		t.Skip("cannot make a symlink here:", err)
+	}
+	if ok, err := Exists(repo, id); ok || err != nil {
+		t.Errorf("Exists = %v, %v", ok, err)
+	}
+	if _, err := WriteBlob(repo, []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Lstat(p); err != nil || !fi.Mode().IsRegular() {
+		t.Errorf("%v, %v; want a file", fi, err)
+	}
+	if _, err := ReadBlob(other, id); err != nil {
+		t.Error("the other repository changed:", err)
+	}
+}
