@@ -188,61 +188,45 @@ func TestWriterReportsAFullDisk(t *testing.T) {
 	}
 }
 
-// use does everything a reader can do, and fails if a wrong body comes out unnoticed: the
-// store would catch that by the ID, but this test must know which layer does.
-func use(b []byte, objects []object) (problems int, wrong []string) {
+// use does everything a reader can do, to see that nothing panics, and returns what Open or
+// Verify say.
+func use(b []byte, objects []object) error {
 	p, err := open(b)
 	if err != nil {
-		return 1, nil
+		return err
 	}
-	if _, err := p.Verify(); err != nil {
-		problems++
-	}
-	if _, err := p.IDs(); err != nil {
-		problems++
-	}
+	p.IDs()
 	for _, o := range objects {
-		e, found, err := p.Find(o.id)
-		if err != nil || !found {
-			problems++
-			continue
-		}
-		if e.Size > 1<<20 {
-			problems++
-			continue
-		}
-		body, err := p.Read(e)
-		if err != nil {
-			problems++
-		} else if !bytes.Equal(body, o.body) || e.Kind != o.kind {
-			wrong = append(wrong, o.id)
+		if e, found, err := p.Find(o.id); err == nil && found && e.Size < 1<<20 {
+			p.Read(e)
 		}
 	}
-	return problems, wrong
+	_, err = p.Verify()
+	return err
 }
 
-// Every damaged byte and every shorter file is noticed by Verify, and nothing panics.
+// Every damaged byte and every shorter file is noticed by Open or Verify, and nothing panics.
 func TestDamageIsNoticed(t *testing.T) {
 	objects := some(6)
 	good, _ := build(t, objects)
-	if n, wrong := use(good, objects); n != 0 || wrong != nil {
-		t.Fatalf("the undamaged pack: %d problems", n)
+	if err := use(good, objects); err != nil {
+		t.Fatalf("the undamaged pack: %v", err)
 	}
 	for i := range good {
 		for _, bit := range []byte{1, 0x80, 0xff} {
 			b := bytes.Clone(good)
 			b[i] ^= bit
-			if n, _ := use(b, objects); n == 0 {
+			if use(b, objects) == nil {
 				t.Errorf("byte %d changed: not noticed", i)
 			}
 		}
 	}
 	for n := range good {
-		if k, _ := use(good[:n], objects); k == 0 {
+		if use(good[:n], objects) == nil {
 			t.Errorf("cut to %d bytes: not noticed", n)
 		}
 	}
-	if n, _ := use(append(bytes.Clone(good), 0), objects); n == 0 {
+	if use(append(bytes.Clone(good), 0), objects) == nil {
 		t.Error("one byte more: not noticed")
 	}
 }
@@ -258,22 +242,46 @@ func deflate(t testing.TB, b []byte) []byte {
 	return buf.Bytes()
 }
 
-// forge makes a pack with one entry of our choice and a valid checksum.
-func forge(id rawID, entry []byte, pos uint64, count uint32) []byte {
-	b := binary.BigEndian.AppendUint32([]byte(magic), version)
-	b = append(b, entry...)
-	for i := range 256 {
-		n := uint32(0)
-		if i >= int(id[0]) {
-			n = 1
+// row is one line of an index.
+type row struct {
+	id  rawID
+	pos uint64
+}
+
+// honest is the fan-out that belongs to rows.
+func honest(rows []row) (out [256]uint32) {
+	for i := range out {
+		for _, r := range rows {
+			if int(r.id[0]) <= i {
+				out[i]++
+			}
 		}
+	}
+	return out
+}
+
+// forgeIndex makes a pack with entries and an index of our choice and a valid checksum.
+func forgeIndex(entries []byte, fanout [256]uint32, rows []row, count uint32) []byte {
+	b := binary.BigEndian.AppendUint32([]byte(magic), version)
+	b = append(b, entries...)
+	for _, n := range fanout {
 		b = binary.BigEndian.AppendUint32(b, n)
 	}
-	b = append(b, id[:]...)
-	b = binary.BigEndian.AppendUint64(b, pos)
+	for _, r := range rows {
+		b = append(b, r.id[:]...)
+	}
+	for _, r := range rows {
+		b = binary.BigEndian.AppendUint64(b, r.pos)
+	}
 	b = binary.BigEndian.AppendUint32(b, count)
 	sum := sha256.Sum256(b)
 	return append(b, sum[:]...)
+}
+
+// forge makes a pack with one entry of our choice.
+func forge(id rawID, entry []byte, pos uint64, count uint32) []byte {
+	rows := []row{{id, pos}}
+	return forgeIndex(entry, honest(rows), rows, count)
 }
 
 func entryBytes(t byte, size, packed uint64, data []byte) []byte {
@@ -332,6 +340,16 @@ func TestHostilePacks(t *testing.T) {
 		}
 	}
 
+	// Data that would run into the index is refused before it is read.
+	for _, packed := range []uint64{n + 1, 1 << 62} {
+		p, err := open(forge(id, entryBytes(1, 5, packed, z), at, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := p.Find(hexID); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("compressed size %d: Find = %v", packed, err)
+		}
+	}
 	// Gaps are harmless for reading, but Verify reports them.
 	b := forge(id, append(bytes.Clone(good), "hidden"...), at, 1)
 	if p, err := open(b); err != nil {
@@ -344,6 +362,91 @@ func TestHostilePacks(t *testing.T) {
 	b[len(magic)+3] = 2
 	if _, err := open(b); err == nil || errors.Is(err, ErrCorrupt) || !strings.Contains(err.Error(), "version 2") {
 		t.Errorf("version 2: %v", err)
+	}
+}
+
+// repack deletes old packs because Verify vouches for their list of IDs, so each of its checks
+// must hold by itself, also when the checksum is right.
+func TestVerifyChecksTheIndex(t *testing.T) {
+	entry := func(text string) []byte {
+		z := deflate(t, []byte(text))
+		return entryBytes(1, uint64(len(text)), uint64(len(z)), z)
+	}
+	one, two := entry("one"), entry("two!")
+	entries := slices.Concat(one, two)
+	first, second := uint64(headerSize), uint64(headerSize)+uint64(len(one))
+	a, b := rawID{3, 1}, rawID{9, 1}
+	rows := []row{{a, first}, {b, second}}
+	change := func(at int, n uint32) [256]uint32 {
+		f := honest(rows)
+		f[at] = n
+		return f
+	}
+	inside := entryBytes(1, 3, uint64(len(two)), two) // an entry whose data is an entry
+
+	for name, tc := range map[string]struct {
+		entries []byte
+		fanout  [256]uint32
+		rows    []row
+		ok      bool
+	}{
+		"honest":                  {entries, honest(rows), rows, true},
+		"honest, other positions": {entries, honest(rows), []row{{a, second}, {b, first}}, true},
+		"not sorted":              {entries, honest([]row{{b, 0}, {b, 0}}), []row{{rawID{9, 2}, first}, {rawID{9, 1}, second}}, false},
+		"the same ID twice":       {entries, honest([]row{{a, 0}, {a, 0}}), []row{{a, first}, {a, second}}, false},
+		"two IDs, one entry":      {entry("long enough that two objects could fit"), honest(rows), []row{{a, first}, {b, first}}, false},
+		"one entry not listed":    {entries, honest(rows[:1]), rows[:1], false},
+		"entries overlap":         {slices.Concat(inside, one), honest(rows), []row{{a, first}, {b, first + 3}}, false},
+		"fan-out: last too small": {entries, change(255, 1), rows, false},
+		"fan-out: last too large": {entries, change(255, 3), rows, false},
+		"fan-out: going down":     {entries, change(5, 0), rows, false},
+		"fan-out: one too early":  {entries, change(2, 1), rows, false},
+	} {
+		p, err := open(forgeIndex(tc.entries, tc.fanout, tc.rows, uint32(len(tc.rows))))
+		if err != nil {
+			t.Errorf("%s: Open: %v", name, err)
+			continue
+		}
+		if _, err := p.Verify(); tc.ok != (err == nil) || err != nil && !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: Verify = %v", name, err)
+		}
+	}
+
+	// A lookup checks only the two values it needs.
+	down, high := honest(rows), honest(rows)
+	down[8], down[9] = 2, 1
+	high[9] = 1 << 31
+	for name, fanout := range map[string][256]uint32{"going down": down, "above the count": high} {
+		p, err := open(forgeIndex(entries, fanout, rows, 2))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := p.Find(hex.EncodeToString(b[:])); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("fan-out %s: Find = %v", name, err)
+		}
+	}
+}
+
+func TestLimitOfObjects(t *testing.T) {
+	old := MaxObjects
+	defer func() { MaxObjects = old }()
+	MaxObjects = 3
+	three, _ := build(t, some(3))
+	if _, err := open(three); err != nil {
+		t.Errorf("as many as allowed: %v", err)
+	}
+	w, err := NewWriter(&bytes.Buffer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, o := range some(4) {
+		if err := w.Add(o.id, o.kind, o.body); (err != nil) != (i == 3) {
+			t.Errorf("object %d: Add = %v", i, err)
+		}
+	}
+	MaxObjects = 2
+	if _, err := open(three); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("one more than allowed: Open = %v", err)
 	}
 }
 

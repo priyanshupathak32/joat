@@ -67,7 +67,7 @@ The rule behind steps 6 and 7: **a copy is deleted only after another copy, whic
 - The count must fit the file size before anything is allocated for it. A lookup reads the index by position and does not load it.
 - Fan-out values must be in order and within the count, or the lookup reports damage. A position must point between header and index, and the compressed data must end before the index.
 - Body sizes have the limits of ADR 0032, checked before unpacking; unpacking stops one byte after the declared size.
-- An object in a pack costs its maker only some 50 bytes, not a file. So the argument of ADR 0033, that a problem about a damaged object may be listed because it costs a file, does not hold here: `fsck` lists at most 1,000 problems about packed objects and counts the rest. What it keeps for each object (150 to 200 bytes, ADR 0033) still grows with their number, so one pack may hold at most 5 million objects: about 1 GB for `fsck` in the worst case. (Estimated; to be measured in M002-P6.)
+- An object in a pack costs its maker only some 50 bytes, not a file. So the argument of ADR 0033, that a problem about a damaged object may be listed because it costs a file, does not hold here: `fsck` lists at most 1,000 problems about packed objects and counts the rest. What it keeps for each object (150 to 200 bytes, ADR 0033) still grows with their number, so one pack may hold at most 5 million objects: about 1 GB for `fsck` for each such pack. (Estimated; to be measured in M002-P6.)
 
 ## Consequences
 - `fsck` has to look at every copy of an object, not only at the first good one (M002-P6).
@@ -77,6 +77,7 @@ The rule behind steps 6 and 7: **a copy is deleted only after another copy, whic
 ## Known gaps
 - After a power failure the promise needs the new name of step 5 to reach the disk before the deletions of step 6. Linux and macOS: the folder is synced. Windows: Go's standard library offers neither that nor a rename that waits for the disk, so there it depends on the file system. The stake is higher than in ADR 0036: every packed object. To be looked at again before a first release.
 - A damaged pack, or a loose object without a good copy, is never deleted. As long as it is there, every `repack` does all its work again, and `fsck` fails. `repack` names the file, and says whether all objects that it lists are safe elsewhere; then the person can move it out of `.joat`.
+- A repository with more than 5 million objects cannot be repacked. `repack` counts first and says so before it writes anything.
 - Nothing is ever deleted, so a repository with abandoned large files stays large.
 
 ## How it will be tested

@@ -7,8 +7,9 @@
 //	index    256 x uint32 (IDs whose first byte is <= i), count x ID, count x uint64 position
 //	trailer  count uint32, sha256 of everything before the hash
 //
-// Numbers are big endian. Nothing in a file is trusted: every size and position is checked
-// against the size of the file before it is used, and before memory is reserved for it.
+// Numbers are big endian. Nothing in a file is trusted: every position, the count, and the size
+// of compressed data are checked against the size of the file before they are used. The size of
+// a body cannot be checked that way: the caller of Read must compare it with a limit of its own.
 package pack
 
 import (
@@ -41,8 +42,9 @@ const (
 )
 
 // MaxObjects is the largest number of objects in one pack. fsck keeps something for each, and an
-// object costs whoever makes the file only some 50 bytes (ADR 0038).
-const MaxObjects = 5_000_000
+// object costs whoever makes the file only some 50 bytes (ADR 0038). It is a variable so that a
+// test can lower it.
+var MaxObjects = 5_000_000
 
 // ErrCorrupt means that the file is not a valid pack, or that a part of it is damaged.
 var ErrCorrupt = errors.New("pack is corrupt")
@@ -200,7 +202,7 @@ func Open(r io.ReaderAt, size int64) (*Pack, error) {
 		return nil, err
 	}
 	p.count = int64(binary.BigEndian.Uint32(tail))
-	if p.count > MaxObjects {
+	if p.count > int64(MaxObjects) {
 		return nil, corrupt("%d objects, the limit is %d", p.count, MaxObjects)
 	}
 	p.index = size - trailerSize - p.count*perObject - fanoutSize
@@ -238,6 +240,10 @@ func (p *Pack) positionAt(i int64) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
+	return p.position(b)
+}
+
+func (p *Pack) position(b []byte) (int64, error) {
 	pos := binary.BigEndian.Uint64(b)
 	if pos < uint64(headerSize) || pos >= uint64(p.index) {
 		return 0, corrupt("position %d of an object is outside the entries", pos)
@@ -420,7 +426,7 @@ func (p *Pack) Verify() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	fanout, ids := index[:fanoutSize], index[fanoutSize:fanoutSize+p.count*idSize]
+	fanout, ids, rows := index[:fanoutSize], index[fanoutSize:fanoutSize+p.count*idSize], index[fanoutSize+p.count*idSize:]
 	n := int64(0)
 	for i := range 256 {
 		for n < p.count && int(ids[n*idSize]) <= i {
@@ -435,7 +441,7 @@ func (p *Pack) Verify() (string, error) {
 		if i > 0 && bytes.Compare(ids[(i-1)*idSize:i*idSize], ids[i*idSize:(i+1)*idSize]) >= 0 {
 			return "", corrupt("the index is not in order")
 		}
-		if positions[i], err = p.positionAt(i); err != nil {
+		if positions[i], err = p.position(rows[i*8:]); err != nil {
 			return "", err
 		}
 	}
