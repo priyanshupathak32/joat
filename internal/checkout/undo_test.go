@@ -576,3 +576,28 @@ func TestRecordAfterAFailedCheckout(t *testing.T) {
 		t.Errorf("the project is not usable afterwards: %v", err)
 	}
 }
+
+// Something appears in an emptied folder just before the undo removes it: the undo stops,
+// keeps the file and the record, and can be run again.
+func TestAbortReportsAFolderItCannotRemove(t *testing.T) {
+	dir := halfWay(t, content{"a": "1"}, content{"a": "2", "new/n": "n", "marker": "m"})
+	folder := filepath.Join(dir, "new")
+	old := beforeChange
+	defer func() { beforeChange = old }()
+	beforeChange = func() {
+		if entries, err := os.ReadDir(folder); err == nil && len(entries) == 0 {
+			put(t, dir, "new/late", "mine")
+		}
+	}
+	err := abort(dir)()
+	beforeChange = old
+	if err == nil || !strings.Contains(err.Error(), `folder "new"`) || !unfinished(dir) || read(t, dir, "new/late") != "mine" {
+		t.Fatalf("err = %v, record: %v", err, unfinished(dir))
+	}
+	if err := os.Remove(filepath.Join(folder, "late")); err != nil {
+		t.Fatal(err)
+	}
+	if err := abort(dir)(); err != nil || exists(dir, "new") || read(t, dir, "a") != "1" {
+		t.Errorf("the second undo: %v", err)
+	}
+}
