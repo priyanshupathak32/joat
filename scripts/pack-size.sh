@@ -7,15 +7,17 @@ export JOAT_AUTHOR_NAME=Size JOAT_AUTHOR_EMAIL=size@example.com
 export GIT_AUTHOR_NAME=Size GIT_AUTHOR_EMAIL=size@example.com GIT_COMMITTER_NAME=Size GIT_COMMITTER_EMAIL=size@example.com
 git config --global --add safe.directory '*'
 cd /src && go build -buildvcs=false -o /tmp/joat ./cmd/joat
+from=$(git -C /repo rev-parse --absolute-git-dir)
 mkdir -p /tmp/p && cd /tmp/p
 /tmp/joat init >/dev/null
+# Outside the project, or joat would store it too.
+export GIT_DIR=/tmp/git GIT_WORK_TREE=/tmp/p
 git init -q
-printf '.joat/\n' > .git/info/exclude
 n=0
-for c in $(git -C /repo rev-list --reverse "${REV:-HEAD}"); do
+for c in $(git --git-dir="$from" rev-list --reverse "${REV:-HEAD}"); do
   # A fresh copy of the commit; without the index, joat forgets deleted files.
-  find . -mindepth 1 -maxdepth 1 ! -name .git ! -name .joat -exec rm -rf {} +
-  git -C /repo archive "$c" | tar x
+  find . -mindepth 1 -maxdepth 1 ! -name .joat -exec rm -rf {} +
+  git --git-dir="$from" archive "$c" | tar x
   rm -f .joat/index
   /tmp/joat add . >/dev/null
   /tmp/joat commit -m "$c" >/dev/null 2>&1 || continue # nothing changed
@@ -30,9 +32,9 @@ show() {
 }
 echo "$n commits, $(git ls-files | wc -l) files in the last one"
 show 'joat, loose' .joat/objects
-show 'git, loose' .git/objects
+show 'git, loose' /tmp/git/objects
 s=$(date +%s%N); /tmp/joat repack; echo "joat repack: $(( ($(date +%s%N) - s) / 1000000 )) ms"
 show 'joat, packed' .joat/packs
 git repack -a -d -q
-show 'git, packed' .git/objects/pack
+show 'git, packed' /tmp/git/objects/pack
 /tmp/joat fsck
