@@ -45,6 +45,9 @@ jobs:
           go test -race -count=1 -v ./... 2>&1 | tee test.log
           echo "== skipped tests on this OS"
           grep -E -- '--- SKIP' test.log || echo "(none)"
+      - name: demo from start to end
+        if: steps.has_go.outputs.present == 'true'
+        run: bash scripts/demo.sh
 
   rust:
     # Every crate under rust/ (ADR 0009, ADR 0021): format, lint (warnings are errors), build, test.
