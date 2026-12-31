@@ -375,14 +375,14 @@ type lostCopy struct {
 
 // lastCopyError names the files (never none) and says how to store them again. It is for a
 // clean tree, where the file in the working folder still has exactly the lost content.
-// "joat add" writes a missing object, but takes one that is there for good, so a damaged one
-// has to be deleted first.
+// "joat add" writes an object that is missing or only damaged in a pack, but takes a loose file
+// that is there for good, so a damaged one has to be deleted first.
 func lastCopyError(lost []lostCopy) error {
 	var missing, damaged, tooLarge, paths, objects []string
 	for _, l := range lost {
 		paths = append(paths, l.path)
 		switch {
-		case errors.Is(l.err, store.ErrNotFound):
+		case !store.LooseDamaged(l.err) && !errors.Is(l.err, store.ErrPacksChanging): // or damaged in a pack
 			missing = append(missing, l.path)
 		case errors.Is(l.err, store.ErrCorrupt):
 			damaged = append(damaged, l.path)
