@@ -5,7 +5,7 @@ Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the brow
 ## Built
 
 ### 1. Packages and who imports whom
-Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5; `remove` added 2026-12-28, `operation` 2026-12-31). There are no cycles. `store`, `textsafe`, `diff` and `oplock` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `operation` is the record of a running checkout or merge, from which an interrupted one is undone (ADR 0036); `crashtest` (not shown) is used only by tests; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
+Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5; `remove` added 2026-12-28, `operation`, `pack` and `repack` 2026-12-31). There are no cycles. `pack`, `textsafe`, `diff` and `oplock` import no other JoAT package, and `store` only `pack`; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `operation` is the record of a running checkout or merge, from which an interrupted one is undone (ADR 0036); `crashtest` and `packtest` (not shown) are used only by tests; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
 
 ```mermaid
 flowchart TD
@@ -21,7 +21,9 @@ flowchart TD
     diff["diff<br/>line diff for joat diff"]
     index["index<br/>staging file"]
     repo["repo<br/>init, find the root"]
-    store["store<br/>blob, tree and commit objects"]
+    store["store<br/>blob, tree and commit objects, loose and packed"]
+    pack["pack<br/>format of a pack file"]
+    repack["repack<br/>joat repack"]
     textsafe["textsafe<br/>safe printing of names"]
     tree["tree<br/>folder listings, joat write-tree"]
     commit["commit<br/>commit objects, joat commit, graph, merge base, log walk"]
@@ -59,6 +61,11 @@ flowchart TD
     checkout --> mergestate
     checkout --> operation
     cli --> operation
+    cli --> repack
+    repack --> operation
+    repack --> pack
+    repack --> store
+    store --> pack
     operation --> refs
     operation --> store
     commit --> mergestate
@@ -116,7 +123,7 @@ flowchart TD
 ```
 
 ### 2. What is on disk
-`joat init` creates `.joat/` with `objects/`, `refs/heads/` and a `HEAD` file ([repo.Init](../internal/repo/repo.go)). `objects/` fills when you `add`, `hash-object -w`, `write-tree` or `commit` ([ADR 0005](decisions/0005-blob-object-format.md)); `index` appears on the first `add` ([ADR 0006](decisions/0006-index-format.md)). `HEAD` names the current branch ([ADR 0014](decisions/0014-commit-object-refs-and-head.md)); `refs/heads/main` appears with the first commit.
+`joat init` creates `.joat/` with `objects/`, `refs/heads/` and a `HEAD` file ([repo.Init](../internal/repo/repo.go)). `objects/` fills when you `add`, `hash-object -w`, `write-tree` or `commit` ([ADR 0005](decisions/0005-blob-object-format.md)); `index` appears on the first `add` ([ADR 0006](decisions/0006-index-format.md)). `HEAD` names the current branch ([ADR 0014](decisions/0014-commit-object-refs-and-head.md)); `refs/heads/main` appears with the first commit. `packs/` appears with the first `joat repack`, which moves every object into one pack and then deletes the other copies ([ADR 0038](decisions/0038-packs.md)); reading looks for a loose file first, then in the packs.
 
 ```mermaid
 flowchart LR
@@ -124,6 +131,7 @@ flowchart LR
     work["your files<br/>working folder"]
     joat[".joat/"]
     objects["objects/<br/>ab/cdef... one file per object<br/>zlib of 'kind size NUL bytes'<br/>named by SHA-256"]
+    packs["packs/<br/>pack-CHECKSUM.pack<br/>many objects in one file"]
     index["index<br/>joat-index 1<br/>mode id path, sorted"]
     head["HEAD<br/>ref: refs/heads/main"]
     refs["refs/heads/main<br/>newest commit ID<br/>main.lock only while committing"]
@@ -132,6 +140,7 @@ flowchart LR
     project --> work
     project --> joat
     joat --> objects
+    joat --> packs
     joat --> index
     joat --> head
     joat --> refs
