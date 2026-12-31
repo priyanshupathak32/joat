@@ -446,8 +446,15 @@ func TestCompleteCheckoutWithADamagedOldBranch(t *testing.T) {
 	if err := errors.Join(rec.Write(rd(dir)), os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "main"), []byte("junk"), 0o644)); err != nil {
 		t.Fatal(err)
 	}
-	if err := CheckUnfinished(rd(dir)); err == nil || !strings.Contains(err.Error(), "deleting") {
-		t.Errorf("CheckUnfinished = %v, want the way out", err)
+	if err := CheckUnfinished(rd(dir)); err == nil || !strings.Contains(err.Error(), "was at commit "+rec.Commit) || !strings.Contains(err.Error(), "deleting") {
+		t.Errorf("CheckUnfinished = %v, want both ways out", err)
+	}
+	// Following the first one: repair the branch, then undo.
+	if err := os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "main"), []byte(rec.Commit+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := abort(dir)(); err != nil || unfinished(dir) {
+		t.Errorf("undo after the repair: %v", err)
 	}
 }
 

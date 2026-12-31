@@ -67,8 +67,12 @@ func Unfinished(repoDir string) (rec *operation.Record, complete bool, err error
 	}
 	tip, _, err := refs.Branch(repoDir, rec.Branch) // "" if it has no commits
 	if err != nil {
-		return nil, false, fmt.Errorf("a command was interrupted (joat %s %s); %s: %w",
-			rec.Command, textsafe.Quote(rec.Target), acceptAdvice(repoDir), err)
+		was := "it had no commits, so there was no such file"
+		if rec.Commit != "" {
+			was = "it was at commit " + rec.Commit
+		}
+		return nil, false, fmt.Errorf("a command was interrupted (joat %s %s), and to undo it branch %s must be readable (%s): make it readable and try again; or, without the undo, %s: %w",
+			rec.Command, textsafe.Quote(rec.Target), textsafe.Quote(rec.Branch), was, acceptAdvice(repoDir), err)
 	}
 	if rec.Command == operation.Merge && head == rec.Branch && tip == rec.TargetCommit {
 		return rec, true, nil
