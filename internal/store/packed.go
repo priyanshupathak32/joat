@@ -116,6 +116,10 @@ func readPacked(p *pack.Pack, id string, limit func(kind string) int64) (kind st
 	if !found {
 		return "", nil, errAbsent
 	}
+	return readEntry(p, id, e, limit)
+}
+
+func readEntry(p *pack.Pack, id string, e pack.Entry, limit func(kind string) int64) (kind string, body []byte, err error) {
 	if err := checkSizes(id, e.Kind, e.Size, limit); err != nil {
 		return "", nil, err
 	}
@@ -278,14 +282,14 @@ func CheckPack(repo, name string, objects bool) (info PackInfo, err error) {
 		if !objects {
 			return nil
 		}
-		return walk(p, func(_, _ string, err error) error { return err })
+		return walk(p, func(_ string, _ pack.Entry, err error) error { return err })
 	})
 	return info, err
 }
 
 // walk reads and verifies every object of a pack and calls f with the ID and kind of each, or
 // with what is wrong with it. It ends if f returns an error.
-func walk(p *pack.Pack, f func(id, kind string, err error) error) error {
+func walk(p *pack.Pack, f func(id string, e pack.Entry, err error) error) error {
 	return p.Walk(func(id string, e pack.Entry) error {
 		return checkSizes(id, e.Kind, e.Size, maxSize)
 	}, func(id string, e pack.Entry, body []byte, err error) error {
@@ -294,29 +298,37 @@ func walk(p *pack.Pack, f func(id, kind string, err error) error) error {
 		} else if err == nil {
 			err = checkHash(id, e.Kind, body)
 		}
-		return f(id, e.Kind, err)
+		return f(id, e, err)
 	})
 }
 
 // WalkPack checks the copy of every object in one pack, whether or not there are other copies,
-// and calls f for each. It works also if the pack does not pass CheckPack. An error is about the
-// whole pack: then f was not called for all objects.
-func WalkPack(repo, name string, f func(id, kind string, err error)) error {
+// and calls f for each; pos is for ReadCopy. It works also if the pack does not pass CheckPack.
+// An error is about the whole pack: then f was not called for all objects. ErrTooMuchWork means
+// that the pack was made to waste time.
+func WalkPack(repo, name string, f func(id, kind string, pos int64, err error)) error {
 	return withPack(repo, name, func(p *pack.Pack) error {
-		return walk(p, func(id, kind string, err error) error {
-			f(id, kind, err)
+		return walk(p, func(id string, e pack.Entry, err error) error {
+			f(id, e.Kind, e.Pos, err)
 			return nil
 		})
 	})
 }
 
-// ReadCopy is Read for one copy: the one in the pack called name, or the loose one if name is "".
-func ReadCopy(repo, name, id string) (kind string, body []byte, err error) {
+// ErrTooMuchWork is what WalkPack returns for a pack whose objects unfold to far too much.
+var ErrTooMuchWork = pack.ErrWork
+
+// ReadCopy is Read for one copy: the loose one if name is "", else the one at pos in the pack
+// called name. It does not search the pack, because a broken index can have an ID twice.
+func ReadCopy(repo, name string, pos int64, id string) (kind string, body []byte, err error) {
 	if name == "" {
 		kind, body, err = readLoose(repo, id, maxSize)
 	} else {
 		err = withPack(repo, name, func(p *pack.Pack) (err error) {
-			kind, body, err = readPacked(p, id, maxSize)
+			e, err := p.At(pos)
+			if err == nil {
+				kind, body, err = readEntry(p, id, e, maxSize)
+			}
 			return err
 		})
 	}
@@ -329,7 +341,7 @@ func ReadCopy(repo, name, id string) (kind string, body []byte, err error) {
 // CheckLoose verifies the loose copy of an object and returns its kind. Without one the error
 // wraps ErrNotFound.
 func CheckLoose(repo, id string) (kind string, err error) {
-	kind, _, err = ReadCopy(repo, "", id)
+	kind, _, err = ReadCopy(repo, "", 0, id)
 	return kind, err
 }
 

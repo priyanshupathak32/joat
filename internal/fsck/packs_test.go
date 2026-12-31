@@ -1,6 +1,9 @@
 package fsck
 
 import (
+	"bytes"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -187,7 +190,7 @@ func during(t *testing.T, at string, f func()) {
 
 // Other commands may run next to fsck. What they move or add is not damage.
 func TestCheckNextToOtherCommands(t *testing.T) {
-	for _, at := range []string{"listed", "checked"} {
+	for _, at := range []string{"listed", "checked", "read"} {
 		_, rd := healthy(t)
 		want := fmt.Sprintf("%+v", check(t, rd))
 		path := packtest.All(t, rd)
@@ -203,12 +206,19 @@ func TestCheckNextToOtherCommands(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-		if got := fmt.Sprintf("%+v", check(t, rd)); got != want && at == "checked" {
+		if got := fmt.Sprintf("%+v", check(t, rd)); got != want {
 			t.Errorf("a pack replaced when %s:\n%s\nwant %s", at, got, want)
-		} else if r := check(t, rd); at == "listed" && len(r.Problems) != 0 {
-			t.Errorf("a pack replaced when %s: %+v", at, r)
 		}
 	}
+	t.Run("next to a junk pack", func(t *testing.T) {
+		_, rd := healthy(t)
+		junk := filepath.Join(rd, store.PacksDir, store.PackName(strings.Repeat("0", 64)))
+		if err := errors.Join(os.Mkdir(filepath.Dir(junk), 0o755), os.WriteFile(junk, []byte("junk"), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		during(t, "listed", func() { packtest.All(t, rd) })
+		only(t, "junk", check(t, rd), 0, "too short")
+	})
 	t.Run("loose objects move into a pack", func(t *testing.T) {
 		_, rd := healthy(t)
 		want := fmt.Sprintf("%+v", check(t, rd))
@@ -270,6 +280,48 @@ func TestCheckNextToOtherCommands(t *testing.T) {
 		during(t, "listed", func() { remove(t, rd, id) })
 		only(t, "gone", check(t, rd), 1, id, "not found")
 	})
+}
+
+// A broken index can have an ID twice, once for a good entry and once for a bad one. The
+// second reading uses the one that was good.
+func TestAnIDTwiceInAPack(t *testing.T) {
+	_, rd := healthy(t)
+	tree := firstOf(t, rd, store.KindTree)
+	path := packtest.Some(t, rd, []string{tree, firstOf(t, rd, store.KindBlob)})
+	change(t, path, func(b []byte) []byte {
+		// Both rows of the index name the tree; the first one points into the middle of nowhere.
+		n := 2
+		ids := len(b) - 36 - n*8 - n*32
+		raw, err := hex.DecodeString(tree)
+		if err != nil {
+			t.Fatal(err)
+		}
+		at := binary.BigEndian.Uint64(b[ids+n*32:])
+		if !bytes.Equal(b[ids:ids+32], raw) {
+			at = binary.BigEndian.Uint64(b[ids+n*32+8:])
+		}
+		copy(b[ids:], raw)
+		copy(b[ids+32:], raw)
+		binary.BigEndian.PutUint64(b[ids+n*32:], at+1)
+		binary.BigEndian.PutUint64(b[ids+n*32+8:], at)
+		for i := range 256 { // the fan-out: both have its first byte
+			v := uint32(0)
+			if i >= int(raw[0]) {
+				v = 2
+			}
+			binary.BigEndian.PutUint32(b[ids-1024+i*4:], v)
+		}
+		return b
+	})
+	r := check(t, rd)
+	for _, p := range r.Problems {
+		if strings.HasPrefix(p, "tree "+tree) {
+			t.Error(p)
+		}
+	}
+	if r.Trees != 3 {
+		t.Errorf("%+v", r)
+	}
 }
 
 // Pointers that are not kept are read again, with the same result.

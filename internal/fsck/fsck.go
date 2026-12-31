@@ -148,12 +148,13 @@ func Check(repoDir string) (Report, error) {
 	// source is where the good copy is: 0 for loose, else the position in packs + 1. Pass 2 reads
 	// that copy again and no other, so it costs no more than pass 1, which is limited.
 	source := make([]int32, len(ids))
-	note := func(id, kind string, err error, from int) {
+	place := make([]int64, len(ids)) // and where it is in that pack
+	note := func(id, kind string, err error, from int, pos int64) {
 		i, ok := slices.BinarySearch(ids, id)
 		switch {
 		case !ok: // it came after the listing
 		case err == nil:
-			kinds[i], source[i] = kind, int32(from)
+			kinds[i], source[i], place[i] = kind, int32(from), pos
 		default:
 			isBad[i] = true
 			if from == 0 || !hide() {
@@ -162,14 +163,14 @@ func Check(repoDir string) (Report, error) {
 		}
 	}
 	moved := false   // something went away meanwhile: "joat repack" is running
-	stopped := false // a pack was not read to its end, and that is a problem already
+	stopped := false // a pack was too much work to read, and that is a problem already
 	for _, id := range list.Loose {
 		kind, err := store.CheckLoose(repoDir, id)
 		if errors.Is(err, store.ErrNotFound) {
 			moved = true
 			continue
 		}
-		note(id, kind, err, 0)
+		note(id, kind, err, 0, 0)
 	}
 	for k, name := range packs {
 		info, err := store.CheckPack(repoDir, name, false)
@@ -183,16 +184,16 @@ func Check(repoDir string) (Report, error) {
 			problem("%s/%s: the name does not match the checksum; rename it to %s", store.PacksDir, name, store.PackName(info.Checksum))
 		}
 		step("checked " + name)
-		werr := store.WalkPack(repoDir, name, func(id, kind string, err error) {
+		werr := store.WalkPack(repoDir, name, func(id, kind string, pos int64, err error) {
 			if err != nil {
 				err = fmt.Errorf("%s/%s: %w", store.PacksDir, name, err)
 			}
-			note(id, kind, err, k+1)
+			note(id, kind, err, k+1, pos)
 		})
 		if errors.Is(werr, os.ErrNotExist) {
 			moved = true
 		} else if werr != nil {
-			stopped = true
+			stopped = stopped || errors.Is(werr, store.ErrTooMuchWork)
 			if err == nil { // otherwise the pack has its problem already
 				problem("%v", werr)
 			}
@@ -230,7 +231,7 @@ func Check(repoDir string) (Report, error) {
 			if k > 0 {
 				name = packs[k-1]
 			}
-			_, body, err = store.ReadCopy(repoDir, name, ids[i])
+			_, body, err = store.ReadCopy(repoDir, name, place[i], ids[i])
 			if err == nil || !errors.Is(err, store.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
 				return body, err
 			}
@@ -239,6 +240,7 @@ func Check(repoDir string) (Report, error) {
 		return body, err
 	}
 
+	step("read")
 	// Pass 2: trees and commits are decoded, and what they point at is compared with pass 1.
 	// children[i] holds what ids[i] points at, as positions in ids: 4 bytes for each entry of a
 	// tree, where a copy of the ID takes 80. Something missing is a problem, not a child. In a pack
@@ -309,8 +311,9 @@ func Check(repoDir string) (Report, error) {
 			return children[i]
 		}
 		body, err := read(i)
-		if err != nil {
-			return nil // it was good a moment ago; then what it points at counts as unreachable
+		if err != nil { // it was good a moment ago
+			about(ids[i], "%s %s: %v", kinds[i], ids[i], err)
+			return nil
 		}
 		var points []string
 		if kinds[i] == store.KindTree {

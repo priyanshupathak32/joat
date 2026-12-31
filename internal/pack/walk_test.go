@@ -116,7 +116,7 @@ func TestTooMuchWork(t *testing.T) {
 	}
 
 	objects := versions(50)
-	lowerWork(t, int64(20*len(objects[0].body)))
+	lowerWork(t, 3_000_000)
 	b, _ = build(t, objects)
 	if p, err = open(b); err != nil {
 		t.Fatal(err)
@@ -137,7 +137,7 @@ func TestWorkCountsCompressedBytes(t *testing.T) {
 	const blocks = 20_000
 	long := append([]byte{0x78, 0x9c}, bytes.Repeat([]byte{0, 0, 0, 0xff, 0xff}, blocks)...)
 	z := append(long, deflate(t, []byte("tiny"))[2:]...) // its end has "tiny" and the checksum
-	lowerWork(t, 8*20*int64(len(z)))
+	lowerWork(t, 20*packedWeight*int64(len(z)))
 
 	// It is the base of many deltas, each valid.
 	d := cp(0, 4)
@@ -175,8 +175,62 @@ func TestWorkCountsCompressedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	n = 0
-	if err := p.Walk(allowAll, func(string, Entry, []byte, error) error { n++; return nil }); !errors.Is(err, ErrCorrupt) || n < 50 || n > 400 { // of 2000
+	if err := p.Walk(allowAll, func(string, Entry, []byte, error) error { n++; return nil }); !errors.Is(err, ErrCorrupt) || n < 5 || n > 50 { // of 2000
 		t.Errorf("one entry, many IDs: %d objects, %v", n, err)
+	}
+}
+
+// The size of a whole object is only declared. If it is damaged, the other objects must not
+// suffer: they are still read.
+func TestAFalseSizeCostsOnlyItsObject(t *testing.T) {
+	z := deflate(t, []byte("tiny"))
+	entries := [][]byte{entryBytes(1, 500<<20, uint64(len(z)), z)}
+	for i := range 5 {
+		z := deflate(t, []byte{byte(i)})
+		entries = append(entries, entryBytes(1, 1, uint64(len(z)), z))
+	}
+	p, err := open(packOf(entries...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	good, bad := 0, 0
+	err = p.Walk(allowAll, func(_ string, _ Entry, _ []byte, err error) error {
+		if err != nil {
+			bad++
+		} else {
+			good++
+		}
+		return nil
+	})
+	if err != nil || good != 5 || bad != 1 {
+		t.Errorf("%d good, %d bad, %v", good, bad, err)
+	}
+}
+
+// Walk names the place of each object, and At finds it again, also if a broken index has the
+// same ID twice.
+func TestAt(t *testing.T) {
+	objects := versions(20)
+	b, _ := build(t, objects)
+	p, err := open(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = p.Walk(allowAll, func(id string, e Entry, body []byte, err error) error {
+		again, aerr := p.At(e.Pos)
+		got, rerr := p.Read(again)
+		if err != nil || aerr != nil || rerr != nil || !bytes.Equal(got, body) {
+			t.Errorf("%s: %v, %v, %v", id, err, aerr, rerr)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Error(err)
+	}
+	for _, pos := range []int64{-1, 0, headerSize - 1, p.index, 1 << 62} {
+		if _, err := p.At(pos); !errors.Is(err, ErrCorrupt) {
+			t.Errorf("At(%d) = %v", pos, err)
+		}
 	}
 }
 

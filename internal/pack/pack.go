@@ -56,7 +56,7 @@ var MaxObjects = 5_000_000
 // unfold to nothing. The writer stores objects whole when it is used up. Whole objects need no
 // such limit, as each is read once: zlib data unfolds at most some 1,000 times. It is a variable
 // so that a test can lower it.
-var maxWork int64 = 256 << 30
+var maxWork int64 = 1 << 40
 
 // ErrCorrupt means that the file is not a valid pack, or that a part of it is damaged.
 var ErrCorrupt = errors.New("pack is corrupt")
@@ -119,9 +119,12 @@ type chain struct {
 	packed int64 // the same, compressed
 }
 
-// work is what maxWork limits. A compressed byte counts eight times: data made of empty blocks is
-// some 20 times slower to unpack than copies of a delta are to make.
-func (c chain) work() int64 { return c.bytes + 8*c.packed }
+// packedWeight is what a compressed byte counts in work. Data made of nothing but empty blocks
+// with code tables was measured at 70 ns for each byte, a copy of a delta at 0.45 ns.
+const packedWeight = 128
+
+// work is what maxWork limits.
+func (c chain) work() int64 { return c.bytes + packedWeight*c.packed }
 
 // ok reports whether a reader accepts it.
 func (c chain) ok() bool { return c.deltas <= maxChain && (c.deltas == 0 || c.bytes <= maxChainBytes) }
@@ -391,6 +394,8 @@ type Entry struct {
 	Kind string
 	Size int64 // of the body, as the file declares it
 
+	Pos int64 // where the entry starts
+
 	data, packed int64 // where the compressed data starts, and its size
 	base         int64 // position of the entry of the base, or 0 if this is no delta
 	delta        int64 // size of the instructions
@@ -465,7 +470,7 @@ func (p *Pack) entry(pos int64) (Entry, error) {
 	if !ok || !ok2 {
 		return Entry{}, corrupt("bad size of an entry")
 	}
-	e := Entry{Kind: kind, Size: size, packed: packed}
+	e := Entry{Kind: kind, Size: size, Pos: pos, packed: packed}
 	head := 1 + n + m
 	if isDelta {
 		back, n, ok := number(b[head:])
@@ -516,8 +521,14 @@ func (p *Pack) baseOf(e Entry) (Entry, error) {
 
 var (
 	errChain = corrupt("a chain of deltas is too long")
-	errWork  = corrupt("reading all its objects would take too much work")
 )
+
+// ErrWork means that reading all objects of a pack would take too much work. It wraps ErrCorrupt,
+// because no Writer makes such a pack.
+var ErrWork = corrupt("reading all its objects would take too much work")
+
+// maxUnfold is more than how many bytes zlib can make of one.
+const maxUnfold = 1100
 
 // Read returns the body of an entry. The caller must have checked e.Size against its own
 // limit: at most e.Size bytes, and one more, are unpacked, and for a delta at most
@@ -558,6 +569,14 @@ func (p *Pack) chainOf(e Entry) (deltas []Entry, whole Entry, cost chain, err er
 	return deltas, e, cost, nil
 }
 
+// At returns the entry at a position that Walk gave.
+func (p *Pack) At(pos int64) (Entry, error) {
+	if pos < headerSize || pos >= p.index {
+		return Entry{}, corrupt("position %d of an object is outside the entries", pos)
+	}
+	return p.entry(pos)
+}
+
 // apply makes the body of the delta e from the body of its base.
 func (p *Pack) apply(base []byte, e Entry) ([]byte, error) {
 	delta, err := p.unfold(e, e.delta)
@@ -585,7 +604,7 @@ func (p *Pack) Walk(allow func(id string, e Entry) error, f func(id string, e En
 
 	// Entries of a broken index may overlap, so whole objects have a limit here too: more than
 	// zlib data as long as the file can cost.
-	deltas, whole := maxWork, 1100*p.size
+	deltas, whole := maxWork, (maxUnfold+packedWeight)*p.size
 	stop := false
 	var recent []candidate
 	read := func(id string, row int32) (e Entry, body []byte, err error) {
@@ -599,9 +618,14 @@ func (p *Pack) Walk(allow func(id string, e Entry) error, f func(id string, e En
 		if err := allow(id, e); err != nil {
 			return e, nil, err
 		}
-		_, _, cost, err := p.chainOf(e)
+		_, base, cost, err := p.chainOf(e)
 		if err != nil {
 			return e, nil, err
+		}
+		// Nothing has checked the declared size of the whole body. If it is damaged, it must not
+		// use up what the other objects need, so it counts as what its data can give at most.
+		if base.packed < base.Size/maxUnfold {
+			cost.bytes -= base.Size - maxUnfold*base.packed
 		}
 		budget := &whole
 		if e.base != 0 {
@@ -626,7 +650,7 @@ func (p *Pack) Walk(allow func(id string, e Entry) error, f func(id string, e En
 		id := hex.EncodeToString(index[int64(row)*idSize:][:idSize])
 		e, body, err := read(id, row)
 		if stop {
-			return errWork
+			return ErrWork
 		}
 		if err := f(id, e, body, err); err != nil {
 			return err
@@ -769,7 +793,7 @@ func (p *Pack) Verify() (string, error) {
 			return "", errChain
 		}
 		if work += chains[i].work(); work > maxWork {
-			return "", errWork
+			return "", ErrWork
 		}
 	}
 	if next != p.index {
