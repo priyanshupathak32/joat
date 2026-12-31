@@ -333,6 +333,60 @@ func TestLongChains(t *testing.T) {
 	}
 }
 
+type countReads struct {
+	*bytes.Reader
+	n int
+}
+
+func (c *countReads) ReadAt(p []byte, off int64) (int, error) {
+	c.n++
+	return c.Reader.ReadAt(p, off)
+}
+
+// A chain of a million deltas must not be followed to its end for each of them.
+func TestALongChainIsNotFollowed(t *testing.T) {
+	b := chainOf(t, 1000, 100)
+	r := &countReads{Reader: bytes.NewReader(b)}
+	p, err := Open(r, int64(len(b)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := rawID{1000 >> 8, 1000 & 0xff, 1}
+	e := entryOf(t, p, hex.EncodeToString(id[:]))
+	r.n = 0
+	if _, err := p.Read(e); !errors.Is(err, ErrCorrupt) || r.n > maxChain+2 {
+		t.Errorf("%d reads, %v", r.n, err)
+	}
+}
+
+// A few bytes of instructions that copy far more than they declare must not cost the memory.
+func TestCopiesStopAtTheDeclaredSize(t *testing.T) {
+	base := make([]byte, 1<<20)
+	d := bytes.Repeat(cp(0, 1<<20), 100)
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	_, err := applyDelta(base, d, 1000)
+	runtime.ReadMemStats(&after)
+	if used := after.TotalAlloc - before.TotalAlloc; !errors.Is(err, ErrCorrupt) || used > 1<<20 {
+		t.Errorf("%d bytes allocated, %v", used, err)
+	}
+}
+
+// One byte over the limit for deltas, and nearly the same as the object before it.
+func TestLargeObjectsAreWhole(t *testing.T) {
+	big := make([]byte, maxDeltaBody+1)
+	rand.New(rand.NewSource(6)).Read(big)
+	objects := []object{obj("blob", big[:maxDeltaBody]), obj("blob", big)}
+	b, _ := build(t, objects)
+	p, err := open(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body, err := p.Read(entryOf(t, p, objects[1].id)); err != nil || !bytes.Equal(body, big) {
+		t.Errorf("%d bytes, %v", len(body), err)
+	}
+}
+
 func FuzzDeltaEntry(f *testing.F) {
 	z := deflate(f, []byte("some text that is the base"))
 	base := entryBytes(1, 26, uint64(len(z)), z)
