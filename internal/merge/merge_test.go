@@ -379,3 +379,92 @@ func rootCommit(t *testing.T, dir string) string {
 	}
 	return id
 }
+
+// A file whose stored copy is lost is not deleted or replaced by any kind of merge; a refused
+// merge leaves no record, and the advice in the message works (M001-H1c1).
+func TestMergeKeepsTheLastReadableCopy(t *testing.T) {
+	// clean.txt is replaced, f is changed on both sides, copy.txt is a new copy of keep.txt.
+	forked := func(ours, theirs string) func(t *testing.T) string {
+		return func(t *testing.T) string {
+			return fork(t, files{"f": lines, "clean.txt": "base", "keep.txt": "keep"},
+				files{"f": ours}, files{"f": theirs, "clean.txt": "theirs", "copy.txt": "keep"})
+		}
+	}
+	const oursApart, oursClash = "ONE\n2\n3\n4\n5\n", "1\n2\nours\n4\n5\n"
+	apart := forked(oursApart, "1\n2\n3\n4\nFIVE\n")
+	clash := forked(oursClash, "1\n2\ntheirs\n4\n5\n")
+	for name, tc := range map[string]struct {
+		make    func(t *testing.T) string
+		path    string // the file whose stored copy is lost
+		content string
+		stops   bool // the merge ends in conflicts once the copy is back
+	}{
+		"fast-forward, deleted":           {ahead, "sub/b.txt", "main b", false},
+		"fast-forward, replaced":          {ahead, "a.txt", "main a", false},
+		"merge commit, replaced":          {apart, "clean.txt", "base", false},
+		"merge commit, changed on both":   {apart, "f", oursApart, false},
+		"merge commit, kept and copied":   {apart, "keep.txt", "keep", false},
+		"conflicts, replaced":             {clash, "clean.txt", "base", true},
+		"conflicts, changed on both":      {clash, "f", oursClash, true},
+		"conflicts, copied to a new file": {clash, "keep.txt", "keep", true},
+	} {
+		for _, damage := range []string{"missing", "corrupt"} {
+			t.Run(name+", "+damage, func(t *testing.T) {
+				dir := tc.make(t)
+				id := store.HashBlob([]byte(tc.content))
+				object := filepath.Join(rd(dir), "objects", id[:2], id[2:])
+				if err := os.Remove(object); err != nil {
+					t.Fatal(err)
+				}
+				if damage == "corrupt" {
+					if err := os.WriteFile(object, []byte("junk"), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				before, tipBefore := snapshot(t, dir), tip(t, dir, "main")
+				_, err := Merge(dir, "feature", opts(""))
+				if !errors.Is(err, checkout.ErrLastCopy) || !strings.Contains(err.Error(), "joat add on \""+tc.path+"\"") {
+					t.Fatalf("err = %v, want ErrLastCopy with advice for %s", err, tc.path)
+				}
+				if snapshot(t, dir) != before || tip(t, dir, "main") != tipBefore || exists(dir, ".joat/MERGE_STATE") {
+					t.Error("a refused merge changed something")
+				}
+
+				if damage == "corrupt" {
+					if err := os.Remove(object); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if _, err := stage.Add(dir, []string{tc.path}); err != nil {
+					t.Fatal(err)
+				}
+				_, err = Merge(dir, "feature", opts(""))
+				if tc.stops != errors.Is(err, ErrConflicts) || (!tc.stops && err != nil) {
+					t.Fatalf("after storing the file again: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// A merge commit cannot name a missing blob, so a file the merge leaves alone matters too.
+func TestMergeCommitNeedsTheFilesItKeeps(t *testing.T) {
+	dir := fork(t, files{"f": lines, "keep.txt": "keep"}, files{"ours.txt": "o"}, files{"theirs.txt": "t"})
+	id := store.HashBlob([]byte("keep"))
+	if err := os.Remove(filepath.Join(rd(dir), "objects", id[:2], id[2:])); err != nil {
+		t.Fatal(err)
+	}
+	before := snapshot(t, dir)
+	if _, err := Merge(dir, "feature", opts("")); !errors.Is(err, checkout.ErrLastCopy) || !strings.Contains(err.Error(), "keep.txt") {
+		t.Fatalf("err = %v, want ErrLastCopy naming keep.txt", err)
+	}
+	if snapshot(t, dir) != before {
+		t.Error("a refused merge changed something")
+	}
+	if _, err := stage.Add(dir, []string{"keep.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Merge(dir, "feature", opts("")); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -256,6 +256,12 @@ func mergeThreeWay(project, repoDir string, g *commit.Graph, tip commit.Tip, the
 
 	ix := index.New()
 	for _, p := range slices.Sorted(maps.Keys(merged)) {
+		// A commit must not name a blob that is missing, even for a file the merge leaves alone.
+		// tree.Build refuses that too, but cannot say that the working folder has the content.
+		if ok, err := store.Exists(repoDir, merged[p]); err == nil && !ok {
+			err = checkout.ExplainUnreadable(ours, merged[p], fmt.Errorf("%w: %s", store.ErrNotFound, merged[p]))
+			return res, fmt.Errorf("the merge of branch %s: file %s: %w", branch, textsafe.Quote(p), err)
+		}
 		if err := ix.Set(index.Entry{Path: p, Mode: index.ModeFile, ID: merged[p]}); err != nil {
 			return res, err
 		}
@@ -311,7 +317,7 @@ func mergeLines(repoDir string, base, ours, theirs, merged map[string]string, co
 				return nil, conflictError(conflicts)
 			}
 			if err != nil {
-				return nil, fmt.Errorf("file %s: %w", textsafe.Quote(c.Path), err)
+				return nil, fmt.Errorf("file %s: %w", textsafe.Quote(c.Path), checkout.ExplainUnreadable(ours, id, err))
 			}
 			texts[j] = t
 		}
