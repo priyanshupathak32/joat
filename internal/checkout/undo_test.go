@@ -429,6 +429,28 @@ func TestAbortWithNothingToUndo(t *testing.T) {
 	}
 }
 
+// The branch that a complete checkout came from no longer matters, even if it is damaged.
+func TestCompleteCheckoutWithADamagedOldBranch(t *testing.T) {
+	dir := twoBranches(t)
+	rec := operation.Record{Command: operation.Checkout, Branch: "dev", Target: "main",
+		Commit: tipOf(t, dir, "dev"), TargetCommit: tipOf(t, dir, "main"), Token: operation.NewToken()}
+	if err := errors.Join(rec.Write(rd(dir)), os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "dev"), []byte("junk"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckUnfinished(rd(dir)); err != nil || unfinished(dir) {
+		t.Errorf("CheckUnfinished = %v, record left: %v", err, unfinished(dir))
+	}
+	// An unfinished one needs that branch, and says how to go on without it.
+	rec.Target, rec.Branch = "dev", "main"
+	rec.Commit, rec.TargetCommit = rec.TargetCommit, rec.Commit
+	if err := errors.Join(rec.Write(rd(dir)), os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "main"), []byte("junk"), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckUnfinished(rd(dir)); err == nil || !strings.Contains(err.Error(), "deleting") {
+		t.Errorf("CheckUnfinished = %v, want the way out", err)
+	}
+}
+
 func tipOf(t *testing.T, dir, branch string) string {
 	t.Helper()
 	id, _, err := refs.Branch(rd(dir), branch)

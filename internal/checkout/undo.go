@@ -12,6 +12,7 @@ import (
 
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/mergestate"
 	"github.com/priyanshupathak32/joat/internal/operation"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
@@ -31,7 +32,7 @@ var ErrUnfinished = errors.New("a command was interrupted")
 var ErrUnclear = errors.New("a command was interrupted, and HEAD or the branch was changed since")
 
 // ErrNothingToAbort is returned by Abort when nothing is unfinished.
-var ErrNothingToAbort = errors.New("there is no interrupted command to undo")
+var ErrNothingToAbort = errors.New("there is nothing for this command to undo")
 
 // ErrEdited is returned by Abort when it would have to delete or replace something that is
 // not a version of the file from either commit.
@@ -60,13 +61,16 @@ func Unfinished(repoDir string) (rec *operation.Record, complete bool, err error
 	if err != nil {
 		return nil, false, err
 	}
+	// The last thing to move is HEAD for a checkout, and the current branch for a merge.
+	if rec.Command == operation.Checkout && head == rec.Target {
+		return rec, true, nil // whatever became of the branch it came from
+	}
 	tip, _, err := refs.Branch(repoDir, rec.Branch) // "" if it has no commits
 	if err != nil {
-		return nil, false, err
+		return nil, false, fmt.Errorf("a command was interrupted (joat %s %s); %s: %w",
+			rec.Command, textsafe.Quote(rec.Target), acceptAdvice(repoDir), err)
 	}
-	// The last thing to move is HEAD for a checkout, and the current branch for a merge.
-	if rec.Command == operation.Checkout && head == rec.Target ||
-		rec.Command == operation.Merge && head == rec.Branch && tip == rec.TargetCommit {
+	if rec.Command == operation.Merge && head == rec.Branch && tip == rec.TargetCommit {
 		return rec, true, nil
 	}
 	if head != rec.Branch || tip != rec.Commit {
@@ -144,6 +148,12 @@ func Abort(project, command string) (AbortResult, error) {
 		return res, err
 	}
 	if rec == nil {
+		// A merge that stopped on conflicts has a record of its own.
+		if st, err := commit.ReadPendingMerge(repoDir); err != nil {
+			return res, err
+		} else if st != nil {
+			return res, fmt.Errorf("%w: %w", ErrNothingToAbort, mergestate.ErrInProgress)
+		}
 		return res, ErrNothingToAbort
 	}
 	if complete {
@@ -164,10 +174,10 @@ func Abort(project, command string) (AbortResult, error) {
 		return res, err
 	}
 	if u.from, err = filesOf(repoDir, rec.Commit); err != nil {
-		return res, fmt.Errorf("nothing was undone; %s: branch %s: %w", acceptAdvice(repoDir), rec.Branch, err)
+		return res, fmt.Errorf("nothing was undone; %s: commit %s: %w", acceptAdvice(repoDir), rec.Commit, err)
 	}
 	if u.to, err = filesOf(repoDir, rec.TargetCommit); err != nil {
-		return res, fmt.Errorf("nothing was undone; %s: branch %s: %w", acceptAdvice(repoDir), rec.Target, err)
+		return res, fmt.Errorf("nothing was undone; %s: commit %s: %w", acceptAdvice(repoDir), rec.TargetCommit, err)
 	}
 	for p, id := range u.from {
 		if u.to[p] != id {

@@ -216,11 +216,34 @@ func TestAMergeWithConflictsHasOneRecord(t *testing.T) {
 	if recorded(dir) || !exists(dir, repo.DirName+"/MERGE_STATE") {
 		t.Fatal("a merge with conflicts must have MERGE_STATE only")
 	}
+	if _, err := checkout.Abort(dir, operation.Checkout); !errors.Is(err, checkout.ErrNothingToAbort) || !strings.Contains(err.Error(), "joat merge --abort") {
+		t.Errorf("checkout --abort: %v, want the right command", err)
+	}
 	put(t, dir, "f", "an edit, which is discarded")
 	if err := abortMerge(dir)(); err != nil {
 		t.Fatal(err)
 	}
 	if got := read(t, dir, "f"); got != "1\n2\nours\n4\n5\n" {
 		t.Errorf("f = %q", got)
+	}
+}
+
+// Something that ignores the operation lock moves the branch at the last moment: the merge
+// cannot know what to go back to, and says how to go on.
+func TestMergeWhoseBranchWasMovedMeanwhile(t *testing.T) {
+	dir := interrupted["merge commit"](t)
+	other := tip(t, dir, "feature")
+	old := checkout.BeforeChange
+	checkout.BeforeChange = func() {
+		if err := os.WriteFile(filepath.Join(rd(dir), "refs", "heads", "main"), []byte(other+"\n"), 0o644); err != nil {
+			t.Error(err)
+		}
+	}
+	err := mergeFeature(dir)()
+	checkout.BeforeChange = old
+	for _, want := range []error{refs.ErrMoved, checkout.ErrUnclear} {
+		if !errors.Is(err, want) || !strings.Contains(err.Error(), "OPERATION") {
+			t.Errorf("err = %v, want %v and the way out", err, want)
+		}
 	}
 }

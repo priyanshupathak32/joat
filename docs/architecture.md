@@ -186,14 +186,14 @@ sequenceDiagram
 Commands that write take the operation lock `.joat/lock` first; a second one fails at once instead of waiting (ADR 0029).
 
 ### 3b. What `joat merge` does (Sprints 4 and 5)
-`merge` decides from the commit graph (ADR 0022), then either does nothing, moves the branch forward (ADR 0023) or combines two lines of work file by file (ADR 0024), and line by line inside a text file both sides changed (ADR 0025). Where the lines overlap it stops with conflict markers, to be finished with `joat commit` or undone with `joat merge --abort` (ADR 0026). Refusals are checked before the first file changes; the branch pointer always moves last.
+`merge` decides from the commit graph (ADR 0022), then either does nothing, moves the branch forward (ADR 0023) or combines two lines of work file by file (ADR 0024), and line by line inside a text file both sides changed (ADR 0025). Where the lines overlap it stops with conflict markers, to be finished with `joat commit` or undone with `joat merge --abort` (ADR 0026). Refusals are checked before the first file changes; the branch pointer always moves last. A merge without conflicts that is interrupted before that is undone with the same `joat merge --abort`, from its record in `.joat/OPERATION` (ADR 0036).
 
 ```mermaid
 flowchart TD
     start["joat merge branch"] --> q1{"is the branch's commit<br/>the current commit or one of its ancestors?"}
     q1 -- yes --> up["Already up to date<br/>nothing is written"]
     q1 -- no --> q2{"is the current commit<br/>an ancestor of the branch?"}
-    q2 -- yes --> ff["fast-forward<br/>clean tree and branch preflight,<br/>then files and index (MoveTo),<br/>then the branch moves"]
+    q2 -- yes --> ff["fast-forward<br/>clean tree and branch preflight,<br/>then the record OPERATION,<br/>files and index (checkout.Change),<br/>then the branch moves"]
     q2 -- no --> q3{"merge base"}
     q3 -- "none, or two equally good" --> refuse1["refuse<br/>nothing changes"]
     q3 -- "one" --> combine["combine base, ours and theirs<br/>one path at a time (merge.Combine)"]
@@ -204,7 +204,7 @@ flowchart TD
     marks --> del["delete the file, joat rm, joat commit<br/>(resolve by deleting)"]
     marks --> abort["joat merge --abort<br/>restore what the merge changed"]
     lines -- no --> mc
-    combine -- "no conflicts" --> mc["write the trees and a merge commit<br/>(two parents, ours first),<br/>then files and index (MoveTo),<br/>then the branch moves to the merge commit"]
+    combine -- "no conflicts" --> mc["write the trees and a merge commit<br/>(two parents, ours first),<br/>then the record OPERATION,<br/>files and index (checkout.Change),<br/>then the branch moves to the merge commit"]
 ```
 
 ### 4. The states a file moves through

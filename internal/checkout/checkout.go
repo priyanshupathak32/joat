@@ -125,7 +125,11 @@ func Switch(project, branch string) (Result, error) {
 
 // partWay adds to err how to go back, if the command had already begun to change something.
 func partWay(repoDir string, err error) error {
-	if rec, complete, rerr := Unfinished(repoDir); rerr == nil && rec != nil && !complete {
+	rec, complete, rerr := Unfinished(repoDir)
+	if errors.Is(rerr, ErrUnclear) { // HEAD or the branch was moved by something that ignores the lock
+		return fmt.Errorf("%w; %w", err, rerr)
+	}
+	if rerr == nil && rec != nil && !complete {
 		return fmt.Errorf("the %s stopped part way; undo it with %s: %w", rec.Command, rec.AbortCommand(), err)
 	}
 	return err
