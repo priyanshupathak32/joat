@@ -5,7 +5,7 @@ Diagrams are [Mermaid](https://mermaid.js.org/); GitHub renders them in the brow
 ## Built
 
 ### 1. Packages and who imports whom
-Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5; `remove` added 2026-12-28). There are no cycles. `store`, `textsafe`, `diff` and `oplock` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
+Arrows point from the importer to the package it uses (generated from `go list` on 2026-12-23, Sprint 5; `remove` added 2026-12-28, `operation` 2026-12-31). There are no cycles. `store`, `textsafe`, `diff` and `oplock` import no other JoAT package; `mergestate` (the record of an unfinished merge) is separate so that `commit` and `checkout` can respect it without importing `merge`; `operation` is the record of a running checkout, from which an interrupted one is undone (ADR 0036); `tree` sits on top of `index` and `store`, `commit` on top of `tree` and `refs`, `checkout` on top of `commit` and `status`, and `merge` on top of `checkout` (it reuses checkout's safety code) and `commit` (the graph and the merge base).
 
 ```mermaid
 flowchart TD
@@ -27,6 +27,7 @@ flowchart TD
     commit["commit<br/>commit objects, joat commit, graph, merge base, log walk"]
     refs["refs<br/>HEAD and branch files, lock"]
     mergestate["mergestate<br/>MERGE_STATE file"]
+    operation["operation<br/>OPERATION file"]
 
     cli --> stage
     cli --> oplock
@@ -55,6 +56,10 @@ flowchart TD
     merge --> store
     merge --> mergestate
     checkout --> mergestate
+    checkout --> operation
+    cli --> operation
+    operation --> refs
+    operation --> store
     commit --> mergestate
     commit --> diff
     commit --> textsafe
@@ -175,7 +180,7 @@ sequenceDiagram
 ```
 
 ### 3a. Branches, checkout, diff, fsck, viz (Sprint 3)
-`branch` creates a second file under `refs/heads/` holding the same commit ID (ADR 0016). `checkout` refuses unless the tree is clean, then changes the working folder, then the index, and writes `HEAD` last (ADR 0017). `diff` compares working files with the index, or with `--staged` the index with the last commit, with a tested line-diff package (ADR 0018). `fsck` only reads: it checks every object's hash, every pointer and the index, and reports damage as problems and oddities as notes (ADR 0019). `viz` prints the commit graph, and with `--objects` the trees, blobs and index, as Mermaid text (ADR 0020).
+`branch` creates a second file under `refs/heads/` holding the same commit ID (ADR 0016). `checkout` refuses unless the tree is clean, then changes the working folder, then the index, and writes `HEAD` last (ADR 0017). Before the first change it records what it is doing in `.joat/OPERATION` and deletes that at the end, so an interrupted checkout can be undone with `joat checkout --abort` (ADR 0036). `diff` compares working files with the index, or with `--staged` the index with the last commit, with a tested line-diff package (ADR 0018). `fsck` only reads: it checks every object's hash, every pointer and the index, and reports damage as problems and oddities as notes (ADR 0019). `viz` prints the commit graph, and with `--objects` the trees, blobs and index, as Mermaid text (ADR 0020).
 
 Commands that write take the operation lock `.joat/lock` first; a second one fails at once instead of waiting (ADR 0029).
 

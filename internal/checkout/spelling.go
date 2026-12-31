@@ -173,6 +173,9 @@ func (c folders) storedPath(root, p string) (stored string, found bool, err erro
 	return strings.Join(parts, "/"), true, nil
 }
 
+// errLeftRenamed is part of the error if folders could not be put back.
+var errLeftRenamed = errors.New("a folder was left renamed")
+
 // respellFolders renames each existing folder above the paths in write whose name differs
 // from the wanted one only in letter case. Files written into Dir while the index says dir
 // would look deleted and untracked. It must be the first change: a folder that is in use
@@ -186,7 +189,7 @@ func respellFolders(root string, write []string) (undo func(error) error, err er
 	undo = func(err error) error {
 		for _, m := range slices.Backward(done) {
 			if uerr := retry(func() error { return os.Rename(m.to, m.from) }); uerr != nil {
-				err = fmt.Errorf("%w; also, a folder was left renamed: %w", err, uerr)
+				err = fmt.Errorf("%w; also, %w: %w", err, errLeftRenamed, uerr)
 			}
 		}
 		return err
@@ -211,6 +214,7 @@ func respellFolders(root string, write []string) (undo func(error) error, err er
 					if fi, err := os.Lstat(old); err != nil || !fi.IsDir() {
 						break // a file that is about to go
 					}
+					beforeChange()
 					if err := retry(func() error { return os.Rename(old, path) }); err != nil {
 						return nil, undo(fmt.Errorf("rename folder %s to %s (is it open in another program?): %w", textsafe.Quote(stored), textsafe.Quote(part), err))
 					}

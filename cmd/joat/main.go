@@ -21,6 +21,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/fsck"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/merge"
+	"github.com/priyanshupathak32/joat/internal/operation"
 	"github.com/priyanshupathak32/joat/internal/oplock"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/remove"
@@ -54,6 +55,7 @@ const usage = `usage:
   joat merge-base <branch> <branch>  print the best common ancestor commit of two branches
   joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
   joat checkout -b <name>        create a branch at the current commit and switch to it, keeping uncommitted changes
+  joat checkout --abort          undo a checkout that was interrupted (a crash, a full disk)
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
 
 func main() {
@@ -99,6 +101,12 @@ func run(args []string, stdout io.Writer) error {
 				return err
 			}
 			defer release()
+			// After an interrupted checkout only its undo may change anything (ADR 0036).
+			if !slices.Equal(args, []string{"checkout", "--abort"}) {
+				if err := checkout.CheckUnfinished(root); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	switch args[0] {
@@ -278,6 +286,9 @@ func showStatus(args []string, stdout io.Writer) error {
 	if len(args) != 0 {
 		return usageError(usage)
 	}
+	if err := showUnfinished(stdout); err != nil {
+		return err
+	}
 	res, err := status.Compute(".")
 	if err != nil {
 		return err
@@ -326,6 +337,26 @@ func showStatus(args []string, stdout io.Writer) error {
 	group("Untracked", label(res.Untracked, ""))
 	if res.Skipped > 0 {
 		fmt.Fprintf(stdout, "(%d items skipped: links, special files or names that cannot be staged)\n", res.Skipped)
+	}
+	return nil
+}
+
+// showUnfinished tells status readers about an interrupted checkout (ADR 0036). status holds no
+// lock, so the checkout may also be running right now. A record that makes no sense is shown,
+// but does not stop status, which is needed to see what state the files are in.
+func showUnfinished(stdout io.Writer) error {
+	root, err := repo.Check(".")
+	if err != nil {
+		return err
+	}
+	rec, complete, err := checkout.Unfinished(root)
+	switch {
+	case errors.Is(err, operation.ErrCorrupt) || errors.Is(err, checkout.ErrUnclear):
+		fmt.Fprintf(stdout, "Warning: %s\n", sanitize(err.Error()))
+	case err != nil:
+		return err
+	case rec != nil && !complete:
+		fmt.Fprintf(stdout, "A checkout of '%s' did not finish: undo it with joat checkout --abort (unless it is still running).\n", display(rec.Target))
 	}
 	return nil
 }
@@ -770,7 +801,15 @@ func checkoutCmd(args []string, stdout io.Writer) error {
 		fmt.Fprintf(stdout, "Switched to a new branch '%s'\n", display(args[1]))
 		return nil
 	}
-	if len(args) != 1 || args[0] == "-b" {
+	if len(args) == 1 && args[0] == "--abort" {
+		res, err := checkout.Abort(".")
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Checkout of '%s' undone, still on '%s' (%d restored, %d removed)\n", display(res.Target), display(res.Branch), res.Written, res.Removed)
+		return nil
+	}
+	if len(args) != 1 || strings.HasPrefix(args[0], "-") {
 		return usageError(usage)
 	}
 	res, err := checkout.Switch(".", args[0])

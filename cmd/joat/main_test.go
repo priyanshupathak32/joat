@@ -18,11 +18,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/priyanshupathak32/joat/internal/checkout"
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/fsck"
 	"github.com/priyanshupathak32/joat/internal/index"
 	"github.com/priyanshupathak32/joat/internal/merge"
 	"github.com/priyanshupathak32/joat/internal/mergestate"
+	"github.com/priyanshupathak32/joat/internal/operation"
 	"github.com/priyanshupathak32/joat/internal/oplock"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/remove"
@@ -2190,5 +2192,89 @@ func TestRenamingOnlyTheCase(t *testing.T) {
 	}
 	if got, err := os.ReadFile("readme"); err != nil || string(got) != "text" {
 		t.Errorf("the file is %q, %v", got, err)
+	}
+}
+
+// While an interrupted checkout is recorded, only its undo may change anything (ADR 0036).
+func TestCommandsAfterAnInterruptedCheckout(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	runOK(t, "checkout", "-b", "dev")
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile("hello.txt", []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("on dev")
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "second")
+	dev, _, err := refs.Branch(".joat", "dev")
+	if err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "checkout", "main")
+	main, _, err := refs.Branch(".joat", "main")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rec := operation.Record{Command: operation.Checkout, Branch: "main", Commit: main, Target: "dev", TargetCommit: dev, Token: operation.NewToken()}
+	if err := rec.Write(".joat"); err != nil {
+		t.Fatal(err)
+	}
+	write("on dev") // as if the checkout had got this far
+	for _, args := range [][]string{{"add", "."}, {"rm", "hello.txt"}, {"commit", "-m", "x"}, {"checkout", "dev"},
+		{"checkout", "-b", "new"}, {"merge", "dev"}, {"merge", "--abort"}, {"branch", "new"}, {"branch", "-d", "dev"}} {
+		if err := run(args, &bytes.Buffer{}); !errors.Is(err, checkout.ErrUnfinished) || !strings.Contains(err.Error(), "joat checkout --abort") {
+			t.Errorf("run(%q) = %v, want ErrUnfinished", args, err)
+		}
+	}
+	for _, args := range [][]string{{"log"}, {"diff"}, {"branch"}, {"ls-files"}, {"fsck"}} {
+		runOK(t, args...)
+	}
+	if got := runOK(t, "status"); !strings.HasPrefix(got, "A checkout of 'dev' did not finish: undo it with joat checkout --abort") {
+		t.Errorf("status = %q", got)
+	}
+	if got := runOK(t, "checkout", "--abort"); got != "Checkout of 'dev' undone, still on 'main' (1 restored, 0 removed)\n" {
+		t.Errorf("abort = %q", got)
+	}
+	if b, err := os.ReadFile("hello.txt"); err != nil || string(b) != "hello" {
+		t.Errorf("hello.txt = %q, %v", b, err)
+	}
+	if err := run([]string{"checkout", "--abort"}, &bytes.Buffer{}); !errors.Is(err, checkout.ErrNothingToAbort) {
+		t.Errorf("a second abort: %v", err)
+	}
+
+	// A complete checkout whose record was left: status is silent, the next command cleans up.
+	rec.Branch, rec.Commit, rec.Target, rec.TargetCommit = "dev", dev, "main", main
+	if err := rec.Write(".joat"); err != nil {
+		t.Fatal(err)
+	}
+	if got := runOK(t, "status"); !strings.HasPrefix(got, "On branch main") {
+		t.Errorf("status = %q", got)
+	}
+	if _, err := os.Stat(operation.Path(".joat")); err != nil {
+		t.Error("status deleted the record without holding the lock")
+	}
+	runOK(t, "add", "hello.txt")
+	if _, err := os.Stat(operation.Path(".joat")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the record of a complete checkout is still there: %v", err)
+	}
+
+	// A damaged record: status warns and still works, the others refuse and say what to do.
+	if err := os.WriteFile(operation.Path(".joat"), []byte("junk"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := runOK(t, "status"); !strings.HasPrefix(got, "Warning: ") || !strings.Contains(got, "On branch main") {
+		t.Errorf("status = %q", got)
+	}
+	for _, args := range [][]string{{"add", "."}, {"checkout", "--abort"}} {
+		if err := run(args, &bytes.Buffer{}); !errors.Is(err, operation.ErrCorrupt) || !strings.Contains(err.Error(), "deleting") {
+			t.Errorf("run(%q) = %v, want ErrCorrupt with the way out", args, err)
+		}
 	}
 }

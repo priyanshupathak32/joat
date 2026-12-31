@@ -796,7 +796,7 @@ func TestWriteFileKeepsWhatItDidNotExpect(t *testing.T) {
 		t.Fatal(err)
 	}
 	put(t, dir, "a.txt", "already here")
-	if err := writeFile(rd(dir), dir, "a.txt", id, false); err == nil {
+	if err := writeFile(rd(dir), dir, "a.txt", id, false, ""); err == nil {
 		t.Error("want a refusal")
 	}
 	if got := read(t, dir, "a.txt"); got != "already here" {
@@ -805,7 +805,7 @@ func TestWriteFileKeepsWhatItDidNotExpect(t *testing.T) {
 	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 2 { // .joat and a.txt
 		t.Errorf("a temp file was left: %v, %v", entries, err)
 	}
-	if err := writeFile(rd(dir), dir, "a.txt", id, true); err != nil || read(t, dir, "a.txt") != "from the commit" {
+	if err := writeFile(rd(dir), dir, "a.txt", id, true, ""); err != nil || read(t, dir, "a.txt") != "from the commit" {
 		t.Errorf("replace: %v", err)
 	}
 }

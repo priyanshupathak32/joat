@@ -1,0 +1,550 @@
+package checkout
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/priyanshupathak32/joat/internal/commit"
+	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/operation"
+	"github.com/priyanshupathak32/joat/internal/refs"
+	"github.com/priyanshupathak32/joat/internal/repo"
+	"github.com/priyanshupathak32/joat/internal/store"
+	"github.com/priyanshupathak32/joat/internal/textsafe"
+	"github.com/priyanshupathak32/joat/internal/tree"
+)
+
+// This file undoes a checkout that was interrupted (ADR 0036).
+
+// ErrUnfinished is returned for every command that would change a repository in which a
+// checkout was interrupted.
+var ErrUnfinished = errors.New("a checkout was interrupted")
+
+// ErrUnclear is returned when HEAD and the branch are neither as before the recorded command
+// nor as after it.
+var ErrUnclear = errors.New("a checkout was interrupted, and HEAD or the branch was changed since")
+
+// ErrNothingToAbort is returned by Abort when no checkout is unfinished.
+var ErrNothingToAbort = errors.New("there is no interrupted checkout to undo")
+
+// ErrEdited is returned by Abort when it would have to delete or replace something that is
+// not a version of the file from either commit.
+var ErrEdited = errors.New("these were changed after the checkout was interrupted, or are in the way")
+
+// beforeChange is called before every change that a checkout or its undo makes to the disk.
+// It is a variable so that tests can end the command at any of them.
+var beforeChange = func() {}
+
+// tempPrefix starts the name of the temp files of the command with this token.
+func tempPrefix(token string) string {
+	if token == "" {
+		return ".joat-tmp-"
+	}
+	return ".joat-tmp-" + token + "-"
+}
+
+// Unfinished returns the record of an interrupted checkout of the repository at repoDir, or
+// nil. complete means that the checkout had done everything except delete its record. It only
+// reads.
+func Unfinished(repoDir string) (rec *operation.Record, complete bool, err error) {
+	rec, err = operation.Read(repoDir)
+	if err != nil || rec == nil {
+		return nil, false, err
+	}
+	head, err := refs.Head(repoDir)
+	if err != nil {
+		return nil, false, err
+	}
+	if head == rec.Target {
+		return rec, true, nil
+	}
+	tip, _, err := refs.Branch(repoDir, rec.Branch) // "" if it has no commits
+	if err != nil {
+		return nil, false, err
+	}
+	if head != rec.Branch || tip != rec.Commit {
+		at := func(id string) string {
+			if id == "" {
+				return "without commits"
+			}
+			return "at " + id
+		}
+		return nil, false, fmt.Errorf("%w: it went from branch %s (%s) to %s; now HEAD names %s, and %s is %s; %s",
+			ErrUnclear, textsafe.Quote(rec.Branch), at(rec.Commit), textsafe.Quote(rec.Target),
+			textsafe.Quote(head), textsafe.Quote(rec.Branch), at(tip), acceptAdvice(repoDir))
+	}
+	return rec, false, nil
+}
+
+// acceptAdvice is the way out when the undo is impossible.
+func acceptAdvice(repoDir string) string {
+	return "deleting " + operation.Path(repoDir) + " accepts the files as they are now"
+}
+
+// CheckUnfinished returns ErrUnfinished if a checkout was interrupted. The record of a
+// complete one is deleted; if that fails it is an error, because after a later switch back the
+// record would look unfinished. The caller must hold the operation lock (ADR 0029).
+func CheckUnfinished(repoDir string) error {
+	rec, complete, err := Unfinished(repoDir)
+	switch {
+	case err != nil:
+		return err
+	case rec == nil:
+		return nil
+	case complete:
+		return operation.Remove(repoDir)
+	}
+	return fmt.Errorf("%w (to branch %s): undo it with joat checkout --abort, then run your command again", ErrUnfinished, textsafe.Quote(rec.Target))
+}
+
+// AbortResult says what Abort did.
+type AbortResult struct {
+	Branch  string // the current branch, as before the checkout
+	Target  string // the branch the interrupted checkout went to
+	Written int    // files given their old content back
+	Removed int    // files deleted that only the new commit has
+}
+
+// undo is what the steps of Abort share.
+type undo struct {
+	repoDir, root string
+	token         string
+	from, to      map[string]string // the old and the new commit: path to blob ID
+	changed       []string          // the paths that differ, sorted
+	ignoresCase   bool
+}
+
+// Abort puts the working folder and the index back to the state before the interrupted
+// checkout. It first checks everything, and changes nothing if a file holds something that
+// neither commit has for it. It can be interrupted as well, and run again. Order (ADR 0036):
+// temp files, folder names, new files, empty folders, old files, index, record.
+func Abort(project string) (AbortResult, error) {
+	var res AbortResult
+	repoDir, err := repo.Check(project)
+	if err != nil {
+		return res, err
+	}
+	rec, complete, err := Unfinished(repoDir)
+	if err != nil {
+		return res, err
+	}
+	if rec == nil {
+		return res, ErrNothingToAbort
+	}
+	if complete {
+		if err := operation.Remove(repoDir); err != nil {
+			return res, err
+		}
+		return res, fmt.Errorf("%w: the switch to branch %s was complete", ErrNothingToAbort, textsafe.Quote(rec.Target))
+	}
+	res.Branch, res.Target = rec.Branch, rec.Target
+	u := undo{repoDir: repoDir, token: rec.Token}
+	if u.root, err = filepath.Abs(project); err != nil {
+		return res, err
+	}
+	if u.ignoresCase, err = caseInsensitive(u.root); err != nil {
+		return res, err
+	}
+	if u.from, err = filesOf(repoDir, rec.Commit); err != nil {
+		return res, fmt.Errorf("nothing was undone; %s: branch %s: %w", acceptAdvice(repoDir), rec.Branch, err)
+	}
+	if u.to, err = filesOf(repoDir, rec.TargetCommit); err != nil {
+		return res, fmt.Errorf("nothing was undone; %s: branch %s: %w", acceptAdvice(repoDir), rec.Target, err)
+	}
+	for p, id := range u.from {
+		if u.to[p] != id {
+			u.changed = append(u.changed, p)
+		}
+	}
+	for p := range u.to {
+		if _, both := u.from[p]; !both {
+			u.changed = append(u.changed, p)
+		}
+	}
+	slices.Sort(u.changed)
+
+	if err := u.check(); err != nil {
+		return res, err
+	}
+	if err := u.removeTempFiles(); err != nil {
+		return res, err
+	}
+	if u.ignoresCase {
+		var old []string
+		for _, p := range u.changed {
+			if _, ok := u.from[p]; ok {
+				old = append(old, p)
+			}
+		}
+		if _, err := respellFolders(u.root, old); err != nil {
+			return res, err
+		}
+	}
+	if res.Removed, err = u.removeNewFiles(); err != nil {
+		return res, err
+	}
+	if err := u.removeEmptyFolders(); err != nil {
+		return res, err
+	}
+	if res.Written, err = u.writeOldFiles(); err != nil {
+		return res, err
+	}
+	ix := index.New()
+	for p, id := range u.from {
+		if err := ix.Set(index.Entry{Path: p, Mode: index.ModeFile, ID: id}); err != nil {
+			return res, err
+		}
+	}
+	beforeChange()
+	if err := ix.Write(repoDir); err != nil {
+		return res, err
+	}
+	beforeChange()
+	return res, operation.Remove(repoDir)
+}
+
+// filesOf returns the files of a commit, or none for the ID "".
+func filesOf(repoDir, id string) (map[string]string, error) {
+	if id == "" {
+		return nil, nil
+	}
+	c, err := commit.Read(repoDir, id)
+	if err != nil {
+		return nil, err
+	}
+	return tree.Flatten(repoDir, c.Tree)
+}
+
+func (u *undo) path(p string) string { return filepath.Join(u.root, filepath.FromSlash(p)) }
+
+// check refuses if undoing would lose something that is not in the store, write through a
+// link, or fail for a reason that can be seen now. A missing file is fine.
+func (u *undo) check() error {
+	disk := folders{}
+	// What each file on disk may hold: the versions of every path that leads to it. Where case
+	// is ignored, README and readme are one file. A path that both commits share counts too.
+	versions := map[string][]string{} // path as the disk spells it -> blob IDs
+	bad := map[string]bool{}
+	var occupied []string // old files where there is a folder now
+	for _, p := range u.changed {
+		blocked, err := u.linkAbove(p)
+		if err != nil {
+			return fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
+		}
+		if blocked != "" {
+			bad[blocked] = true
+			continue
+		}
+		stored, found, err := disk.storedPath(u.root, p)
+		if err != nil {
+			return fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
+		}
+		if !found {
+			continue
+		}
+		fi, err := os.Lstat(u.path(stored))
+		if err != nil {
+			return fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
+		}
+		switch {
+		case fi.IsDir():
+			if _, old := u.from[p]; old {
+				occupied = append(occupied, stored)
+			}
+		case !fi.Mode().IsRegular():
+			bad[stored] = true
+		default:
+			for _, name := range []string{p, stored} {
+				for _, side := range []map[string]string{u.from, u.to} {
+					if id, ok := side[name]; ok {
+						versions[stored] = append(versions[stored], id)
+					}
+				}
+			}
+		}
+	}
+	goes := map[string]bool{} // files that removeNewFiles deletes
+	intact := map[string]string{}
+	for _, stored := range slices.Sorted(maps.Keys(versions)) {
+		id, err := u.hash(stored)
+		if err != nil {
+			return err
+		}
+		if !slices.Contains(versions[stored], id) {
+			bad[stored] = true
+			continue
+		}
+		intact[stored] = id
+		if _, old := u.from[stored]; !old {
+			goes[stored] = true
+		}
+	}
+
+	// A folder in the place of an old file must become empty: it may hold only files that go,
+	// temp files of the interrupted checkout, and folders that the new commit has.
+	newFolders := map[string]bool{}
+	for _, p := range u.changed {
+		if _, ok := u.to[p]; ok {
+			for _, dir := range prefixes(p)[:strings.Count(p, "/")] { // not p itself: that is a file
+				newFolders[u.key(dir)] = true
+			}
+		}
+	}
+	for _, dir := range occupied {
+		err := filepath.WalkDir(u.path(dir), func(path string, d fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(u.root, path)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			switch {
+			case d.IsDir() && newFolders[u.key(rel)], goes[rel], u.isTemp(d):
+			default:
+				bad[rel] = true
+				if d.IsDir() {
+					return filepath.SkipDir
+				}
+			}
+			return nil
+		})
+		if err != nil {
+			return fmt.Errorf("check %s: %w", textsafe.Quote(dir), err)
+		}
+	}
+	var write []string
+	for _, p := range u.changed {
+		id, old := u.from[p]
+		if !old {
+			continue
+		}
+		// A plain file above an old file has to go too.
+		for _, above := range prefixes(p)[:strings.Count(p, "/")] {
+			stored, found, err := disk.storedPath(u.root, above)
+			if err != nil {
+				return fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
+			}
+			if !found {
+				break
+			}
+			if fi, err := os.Lstat(u.path(stored)); err != nil {
+				return fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
+			} else if !fi.IsDir() {
+				if !goes[stored] {
+					bad[stored] = true
+				}
+				break
+			}
+		}
+		if intact[p] != id {
+			write = append(write, p)
+		}
+	}
+	if len(bad) > 0 {
+		return fmt.Errorf("%w (%s): nothing was undone; move them out of the project, then run joat checkout --abort again",
+			ErrEdited, named(slices.Sorted(maps.Keys(bad))))
+	}
+	if err := checkReserved(write, "the commit before the checkout"); err != nil {
+		return err
+	}
+	for _, p := range write {
+		if _, err := store.ReadBlob(u.repoDir, u.from[p]); err != nil {
+			return fmt.Errorf("nothing was undone, because the old version of %s cannot be read (see joat fsck); %s: %w", textsafe.Quote(p), acceptAdvice(u.repoDir), err)
+		}
+	}
+	// The new version on disk goes as well, and may be the last copy.
+	var lost []string
+	var cause error
+	for _, stored := range slices.Sorted(maps.Keys(intact)) {
+		if intact[stored] == u.from[stored] {
+			continue // stays
+		}
+		if _, err := store.ReadBlob(u.repoDir, intact[stored]); err != nil {
+			lost, cause = append(lost, stored), err
+		}
+	}
+	if len(lost) > 0 {
+		return fmt.Errorf("%w (%s): the stored copy cannot be read; nothing was undone; move them out of the project, then run joat checkout --abort again: %w", ErrLastCopy, named(lost), cause)
+	}
+	return nil
+}
+
+// key is p in the form under which the file system finds it.
+func (u *undo) key(p string) string {
+	if u.ignoresCase {
+		return index.Fold(p)
+	}
+	return p
+}
+
+// linkAbove returns the first part of p, not counting p itself, that is neither a folder nor
+// a plain file: a link or junction may lead out of the project. "" means there is none.
+func (u *undo) linkAbove(p string) (string, error) {
+	for _, above := range prefixes(p)[:strings.Count(p, "/")] {
+		if CannotExist(above) {
+			return "", nil
+		}
+		fi, err := os.Lstat(u.path(above))
+		if errors.Is(err, fs.ErrNotExist) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		if fi.Mode().IsRegular() {
+			return "", nil // nothing is below a file
+		}
+		if fi.Mode().Type() != fs.ModeDir {
+			return above, nil
+		}
+	}
+	return "", nil
+}
+
+// hash returns the blob ID of the file at p, or "" if it is larger than any stored file.
+func (u *undo) hash(p string) (string, error) {
+	fi, err := os.Lstat(u.path(p))
+	if err == nil && fi.Size() > store.MaxBlobSize {
+		return "", nil
+	}
+	content, err := os.ReadFile(u.path(p))
+	if err != nil {
+		return "", fmt.Errorf("check %s: %w", textsafe.Quote(p), err)
+	}
+	return store.HashBlob(content), nil
+}
+
+func (u *undo) isTemp(d fs.DirEntry) bool {
+	return d.Type().IsRegular() && strings.HasPrefix(d.Name(), tempPrefix(u.token))
+}
+
+// removeTempFiles deletes the temp files of the interrupted checkout, and of an interrupted
+// undo of it, from the folders in which either writes.
+func (u *undo) removeTempFiles() error {
+	seen := map[string]bool{}
+	for _, p := range u.changed {
+		dir := filepath.Dir(u.path(p))
+		if seen[dir] {
+			continue
+		}
+		seen[dir] = true
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+			continue // not there, or a file: then there is nothing below it
+		}
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return fmt.Errorf("look for temp files: %w", err)
+		}
+		for _, e := range entries {
+			if !u.isTemp(e) {
+				continue
+			}
+			beforeChange()
+			if err := retry(func() error { return os.Remove(filepath.Join(dir, e.Name())) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return fmt.Errorf("delete a temp file: %w", err)
+			}
+		}
+	}
+	return nil
+}
+
+// find looks at the disk again for a plain file at p, because the steps before may have
+// changed how it is spelled.
+func (u *undo) find(disk folders, p string) (stored string, found bool, err error) {
+	stored, found, err = disk.storedPath(u.root, p)
+	if err != nil || !found {
+		return "", false, err
+	}
+	fi, err := os.Lstat(u.path(stored))
+	if err != nil {
+		return "", false, err
+	}
+	return stored, fi.Mode().IsRegular(), nil
+}
+
+// removeNewFiles deletes the files at changed paths whose spelling on disk is not a path of
+// the old commit.
+func (u *undo) removeNewFiles() (removed int, err error) {
+	disk := folders{}
+	for _, p := range u.changed {
+		stored, found, err := u.find(disk, p)
+		if err != nil {
+			return removed, fmt.Errorf("remove %s: %w", textsafe.Quote(p), err)
+		}
+		if _, old := u.from[stored]; !found || old {
+			continue
+		}
+		beforeChange()
+		path := u.path(stored)
+		if err := retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return removed, fmt.Errorf("remove %s: %w", textsafe.Quote(stored), err)
+		}
+		removed++
+	}
+	return removed, nil
+}
+
+// removeEmptyFolders removes the folders on the new commit's paths that are empty, deepest
+// first.
+func (u *undo) removeEmptyFolders() error {
+	dirs := map[string]bool{}
+	for _, p := range u.changed {
+		if _, ok := u.to[p]; ok {
+			for _, dir := range prefixes(p)[:strings.Count(p, "/")] {
+				dirs[dir] = true
+			}
+		}
+	}
+	sorted := slices.Sorted(maps.Keys(dirs)) // a folder sorts before what is in it
+	for _, dir := range slices.Backward(sorted) {
+		path := u.path(dir)
+		if entries, err := os.ReadDir(path); err != nil || len(entries) > 0 { // also: not a folder
+			continue
+		}
+		beforeChange()
+		if err := retry(func() error { return os.Remove(path) }); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("remove the empty folder %s (is it open in another program?): %w", textsafe.Quote(dir), err)
+		}
+	}
+	return nil
+}
+
+// writeOldFiles writes the old version of every changed path that does not have it.
+func (u *undo) writeOldFiles() (written int, err error) {
+	disk := folders{}
+	for _, p := range u.changed {
+		id, old := u.from[p]
+		if !old {
+			continue
+		}
+		stored, found, err := u.find(disk, p)
+		if err != nil {
+			return written, fmt.Errorf("write %s: %w", textsafe.Quote(p), err)
+		}
+		if found && stored == p {
+			now, err := u.hash(p)
+			if err != nil {
+				return written, err
+			}
+			if now == id {
+				continue
+			}
+		}
+		if _, err := os.Lstat(filepath.Dir(u.path(p))); err != nil {
+			clear(disk) // a folder is about to be made, which the listings do not have
+		}
+		if err := writeFile(u.repoDir, u.root, p, id, true, u.token); err != nil {
+			return written, err
+		}
+		written++
+	}
+	return written, nil
+}
