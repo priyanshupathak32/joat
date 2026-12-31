@@ -14,6 +14,7 @@ import (
 
 	"github.com/priyanshupathak32/joat/internal/commit"
 	"github.com/priyanshupathak32/joat/internal/index"
+	"github.com/priyanshupathak32/joat/internal/packtest"
 	"github.com/priyanshupathak32/joat/internal/refs"
 	"github.com/priyanshupathak32/joat/internal/repo"
 	"github.com/priyanshupathak32/joat/internal/stage"
@@ -295,6 +296,29 @@ func TestUnknownAndInvalidBranchesAndOutsideARepository(t *testing.T) {
 	}
 	if _, err := Switch(t.TempDir(), "main"); !errors.Is(err, repo.ErrNotRepo) {
 		t.Errorf("outside a repository: %v", err)
+	}
+}
+
+// A damaged copy in a pack: nothing may tell a person to delete the pack, which holds
+// everything else, or a loose file that does not exist. The advice is only "joat add", and it
+// works.
+func TestAdviceForADamagedPackedCopy(t *testing.T) {
+	dir := twoBranches(t)
+	id := blobID(t, dir, "main", "a.txt")
+	packtest.All(t, rd(dir), id)
+	before := snapshot(t, dir)
+	_, err := Switch(dir, "dev")
+	if !errors.Is(err, ErrLastCopy) || !strings.Contains(err.Error(), `run joat add on "a.txt"`) || strings.Contains(err.Error(), "delete") {
+		t.Fatalf("err = %v", err)
+	}
+	if snapshot(t, dir) != before {
+		t.Error("the refused switch changed something")
+	}
+	if _, err := stage.Add(dir, []string{"a.txt"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Switch(dir, "dev"); err != nil {
+		t.Errorf("after following the advice: %v", err)
 	}
 }
 
