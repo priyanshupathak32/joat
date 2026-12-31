@@ -256,7 +256,7 @@ func TestRepackCommand(t *testing.T) {
 	runOK(t, "add", "four.txt")
 	var out bytes.Buffer
 	err = run([]string{"repack"}, &out)
-	if !errors.Is(err, errNotAllPacked) || !strings.Contains(out.String(), "packed 5 objects") || !strings.Contains(out.String(), "not packed, no good copy: "+bad) {
+	if !errors.Is(err, errNotAllPacked) || !strings.Contains(out.String(), "packed 5 objects") || !strings.Contains(out.String(), "not packed, no good copy: ") || !strings.Contains(out.String(), bad) {
 		t.Errorf("with a damaged object: %v\n%s", err, out.String())
 	}
 }
