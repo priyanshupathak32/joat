@@ -201,22 +201,36 @@ func Build(repo string, ix *index.Index) (string, error) {
 			return "", fmt.Errorf("%q: object %s is not in the store", e.Path, e.ID)
 		}
 	}
-	return writeNode(repo, root)
+	return writeNode(repo, root, "")
 }
 
-func writeNode(repo string, n *node) (string, error) {
+// writeNode writes the folder n and everything below it. path is where n is in the project
+// ("" for the top folder), so that a folder with too many files can be named in the error.
+func writeNode(repo string, n *node, path string) (string, error) {
 	entries := make([]Entry, 0, len(n.files)+len(n.dirs))
 	for name, id := range n.files {
 		entries = append(entries, Entry{Mode: ModeFile, ID: id, Name: name})
 	}
 	for name, sub := range n.dirs {
-		id, err := writeNode(repo, sub)
+		subPath := name
+		if path != "" {
+			subPath = path + "/" + name
+		}
+		id, err := writeNode(repo, sub, subPath)
 		if err != nil {
 			return "", err
 		}
 		entries = append(entries, Entry{Mode: ModeDir, ID: id, Name: name})
 	}
-	return Write(repo, entries)
+	id, err := Write(repo, entries)
+	if errors.Is(err, store.ErrTooLarge) {
+		where := "the top folder"
+		if path != "" {
+			where = fmt.Sprintf("folder %q", path)
+		}
+		return "", fmt.Errorf("%s has too many files: %w", where, err)
+	}
+	return id, err
 }
 
 // maxFlatEntries bounds the number of tree entries Flatten will visit. A tree object can name

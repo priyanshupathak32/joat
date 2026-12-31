@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"errors"
 	"fmt"
@@ -1484,6 +1485,35 @@ func TestDiffIsTerminalSafeAndHandlesBinaryAndBadArguments(t *testing.T) {
 		if err := run(args, &bytes.Buffer{}); !errors.As(err, &ue) {
 			t.Errorf("run(%q): err = %v, want usage error", args, err)
 		}
+	}
+}
+
+// The stored side of a diff is refused after its header. Its body is cut short here, so
+// reading all of it would report damage instead of the size.
+func TestDiffDoesNotReadALargeStoredFile(t *testing.T) {
+	inTempDir(t)
+	setAuthor(t)
+	runOK(t, "init")
+	big := bytes.Repeat([]byte("line\n"), 300_000) // over 1 MiB
+	if err := os.WriteFile("hello.txt", big, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runOK(t, "add", "hello.txt")
+	runOK(t, "commit", "-m", "first")
+	id := store.HashBlob(big)
+	path := filepath.Join(repo.DirName, "objects", id[:2], id[2:])
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	fmt.Fprintf(zw, "blob %d\x00short", len(big))
+	// Objects are read-only files, so the old one is removed first.
+	if err := errors.Join(zw.Close(), os.Remove(path), os.WriteFile(path, buf.Bytes(), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile("hello.txt", []byte("small"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := runOK(t, "diff"); !strings.Contains(got, "cannot show changes: too large to diff") {
+		t.Errorf("large stored file:\n%s", got)
 	}
 }
 

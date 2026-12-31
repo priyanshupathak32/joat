@@ -1,7 +1,10 @@
 package merge
 
 import (
+	"bytes"
+	"compress/zlib"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -18,6 +21,7 @@ import (
 	"github.com/priyanshupathak32/joat/internal/refs"
 	rm "github.com/priyanshupathak32/joat/internal/remove"
 	"github.com/priyanshupathak32/joat/internal/stage"
+	"github.com/priyanshupathak32/joat/internal/store"
 )
 
 // fork commits base on main, then feature's changes on feature and main's on main.
@@ -525,5 +529,24 @@ func TestLargeFilesChangedOnBothSidesConflict(t *testing.T) {
 	}
 	if snapshot(t, dir) != before || pending(t, dir) != nil {
 		t.Error("a refused merge changed something")
+	}
+}
+
+// A stored file over the limit is refused after its header. Its body is cut short here, so
+// reading all of it would give another error (damaged) instead of a conflict.
+func TestLargeFilesAreRefusedWithoutReadingThem(t *testing.T) {
+	big := strings.Repeat("x\n", diff.MaxMergeBytes/2) + "theirs"
+	dir := fork(t, files{"f": "base"}, files{"f": "ours"}, files{"f": big})
+	id := store.HashBlob([]byte(big))
+	path := filepath.Join(rd(dir), "objects", id[:2], id[2:])
+	var buf bytes.Buffer
+	zw := zlib.NewWriter(&buf)
+	fmt.Fprintf(zw, "blob %d\x00short", len(big))
+	// Objects are read-only files, so the old one is removed first.
+	if err := errors.Join(zw.Close(), os.Remove(path), os.WriteFile(path, buf.Bytes(), 0o644)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Merge(dir, "feature", opts("")); !errors.Is(err, ErrConflicts) || !strings.Contains(err.Error(), "too large to diff") {
+		t.Errorf("%v, want ErrConflicts with the reason", err)
 	}
 }

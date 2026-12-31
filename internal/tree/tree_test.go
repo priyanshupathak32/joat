@@ -2,6 +2,7 @@ package tree
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -691,5 +692,28 @@ func TestDecodeStopsAtTheFirstBadLine(t *testing.T) {
 	}
 	if used := after.TotalAlloc - before.TotalAlloc; used > 2*uint64(len(body)) {
 		t.Errorf("decoding %d bytes allocated %d", len(body), used)
+	}
+}
+
+// The limit is on one folder's list of names, so the error has to say which folder.
+func TestBuildNamesTheFolderThatIsTooLarge(t *testing.T) {
+	repo := t.TempDir()
+	id := blob(t, repo, "x")
+	for _, c := range []struct{ folder, want string }{
+		{"", "the top folder"},
+		{"docs/big/", `folder "docs/big"`},
+	} {
+		ix := index.New()
+		pad := strings.Repeat("n", 1000)
+		for i := range 32_000 { // about 1,080 bytes each: over 32 MiB together
+			setFile(t, ix, fmt.Sprintf("%s%05d%s", c.folder, i, pad), id)
+		}
+		_, err := Build(repo, ix)
+		if !errors.Is(err, store.ErrTooLarge) || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("Build = %v, want ErrTooLarge naming %s", err, c.want)
+		}
+	}
+	if n := countObjects(t, repo); n != 1 {
+		t.Errorf("%d objects, want only the blob", n)
 	}
 }

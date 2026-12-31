@@ -15,9 +15,9 @@
   - **Writing** uses the same limits, so nothing can be stored that cannot be read back.
   - **`add`** looks at the size of every file before it reads or stores any, and refuses the whole command if one is too large. A file that grows in between is caught when it is opened or read.
   - **`fsck`** reports an object over the limit as a problem and goes on with the others.
-- **Consequences:** files over 512 MiB cannot be stored, and an object over the limit in an old repository can no longer be read. Reading a blob near the limit still takes that much memory and more, because the buffer is copied as it grows.
+- **Consequences:** files over 512 MiB cannot be stored. A folder whose list of names is over 32 MiB is refused only by `commit` or `write-tree`, after `add` has accepted its files; the error names the folder. An object over the limit in an old repository can no longer be read. Reading a blob near the limit still takes that much memory and more, because the buffer is copied as it grows.
 - **Known gaps:**
   - `status` and `hash-object` still read a working file completely, whatever its size.
-  - The limit is per object. Many objects just under it can still fill a disk; a server needs a quota as well.
+  - The limit is per object. Many objects just under it can still fill a disk, and also memory: walking a tree keeps the decoded list of every folder above the current one, and `fsck` keeps the child IDs and problems it has found. Measured on 2026-12-31: a chain of 30 nested folders near the limit takes 9 MB on disk, and walking it (as `status`, `checkout` and `merge` do) used about 1.4 GB of heap at its peak. The cost of `fsck` was not measured. The code is older than this story; a total budget for a walk is a separate story (M001-H1h), needed before objects come from other people. A server needs a quota as well.
   - The index, `HEAD`, branch files and the merge record are read without a limit.
 - **Revisit if:** people need larger files (then stream them, option 3), or objects arrive over a network (M003).
