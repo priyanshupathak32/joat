@@ -65,7 +65,9 @@ func corrupt(format string, args ...any) error {
 	return fmt.Errorf("%w: "+format, append([]any{ErrCorrupt}, args...)...)
 }
 
-var kinds = map[byte]string{1: "blob", 2: "tree", 3: "commit"}
+const typeCommit = 3
+
+var kinds = map[byte]string{1: "blob", 2: "tree", typeCommit: "commit"}
 
 func typeOf(kind string) (byte, bool) {
 	for t, k := range kinds {
@@ -226,7 +228,9 @@ func (c chain) add(bytes, packed int64) chain {
 // findBase returns the recent object from which body has the shortest delta, and the delta.
 // Both are nil if none is worth it.
 func (p *Writer) findBase(kind byte, body []byte) (best *candidate, delta []byte) {
-	if p.Whole || len(body) > maxDeltaBody {
+	// Commits stay whole. They are small, so little is saved, and "joat log" reads all of them:
+	// with deltas it took ten times as long (docs/benchmarks).
+	if p.Whole || kind == typeCommit || len(body) > maxDeltaBody {
 		return nil, nil
 	}
 	limit := len(body) // instructions as long as the body are useless, and readers refuse them
@@ -246,7 +250,7 @@ func (p *Writer) findBase(kind byte, body []byte) (best *candidate, delta []byte
 }
 
 func (p *Writer) remember(c candidate) {
-	if p.Whole || len(c.body) < blockSize || len(c.body) > maxDeltaBody {
+	if p.Whole || c.kind == typeCommit || len(c.body) < blockSize || len(c.body) > maxDeltaBody {
 		return
 	}
 	p.recent = keep(p.recent, c)
