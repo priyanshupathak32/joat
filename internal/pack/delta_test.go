@@ -2,6 +2,7 @@ package pack
 
 import (
 	"bytes"
+	"compress/zlib"
 	"encoding/binary"
 	"encoding/hex"
 	"errors"
@@ -254,6 +255,25 @@ func TestHostileDeltas(t *testing.T) {
 	if body, rerr, verr := readLast(t, packOf(base, good), 2); rerr != nil || verr != nil || string(body) != string(text[:20]) {
 		t.Fatalf("honest: %q, %v, %v", body, rerr, verr)
 	}
+	// An entry whose data has another whole entry in it, stored without compression.
+	var stored bytes.Buffer
+	zw, err := zlib.NewWriterLevel(&stored, zlib.NoCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw.Write(base)
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	outer := entryBytes(1, uint64(len(base)), uint64(stored.Len()), stored.Bytes())
+	toInner := uint64(len(outer) - bytes.Index(outer, base))
+	if body, rerr, _ := readLast(t, packOf(outer, deltaEntry(1, 20, toInner, 2, zd)), 2); rerr != nil || string(body) != string(text[:20]) {
+		t.Fatalf("the entry inside: %q, %v", body, rerr) // a lookup cannot notice it, and the ID decides
+	}
+	if _, _, verr := readLast(t, packOf(outer, deltaEntry(1, 20, toInner, 2, zd)), 2); !errors.Is(verr, ErrCorrupt) {
+		t.Errorf("a base inside another entry: Verify = %v", verr)
+	}
+
 	large := z(make([]byte, maxDeltaBody+1))
 	hugeBase := entryBytes(1, maxDeltaBody+1, uint64(len(large)), large)
 	for name, tc := range map[string]struct {
