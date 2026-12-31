@@ -55,7 +55,7 @@ const usage = `usage:
   joat merge-base <branch> <branch>  print the best common ancestor commit of two branches
   joat checkout <branch>         switch to a branch (refuses if you have uncommitted changes or untracked files in the way)
   joat checkout -b <name>        create a branch at the current commit and switch to it, keeping uncommitted changes
-  joat checkout --abort          undo a checkout that was interrupted (a crash, a full disk)
+  joat checkout --abort          undo a checkout that was interrupted (for example by a crash)
   joat cat-file <id>             print a stored blob, list a stored tree, or show a stored commit`
 
 func main() {

@@ -162,14 +162,12 @@ func Merge(project, branch string, opt Options) (Result, error) {
 	}
 	// The branch moves last: it is what makes the merge official. A stale lock or a moved
 	// branch was ruled out above. If the lock file appears in the few milliseconds since, this
-	// fails and joat merge --abort undoes the files. If something that ignores the operation
+	// fails and Change puts the files back. If something that ignores the operation
 	// lock moved the branch, it is unclear what to go back to, and the error says so (ADR 0036).
 	rec := operation.Record{Command: operation.Merge, Branch: cur, Commit: tip.Commit, Target: branch, TargetCommit: targetID}
 	res.Written, res.Removed, err = checkout.Change(project, rec, from, to, "branch "+branch, func() error {
 		if err := refs.Update(repoDir, cur, tip.Commit, targetID); err != nil {
-			// Update's own text talks about committing; say what state the repository is in now.
-			return fmt.Errorf("the working folder and index now hold the files of %s, but branch %s was not updated: %w",
-				textsafe.Quote(branch), textsafe.Quote(cur), err)
+			return fmt.Errorf("branch %s was not updated: %w", textsafe.Quote(cur), err)
 		}
 		return nil
 	})
@@ -286,7 +284,7 @@ func mergeThreeWay(project, repoDir string, g *commit.Graph, tip commit.Tip, the
 	rec := operation.Record{Command: operation.Merge, Branch: cur, Commit: tip.Commit, Target: branch, TargetCommit: mergeID}
 	res.Written, res.Removed, err = checkout.Change(project, rec, ours, merged, "the merge of branch "+branch, func() error {
 		if err := refs.Update(repoDir, cur, tip.Commit, mergeID); err != nil {
-			return fmt.Errorf("the working folder and index now hold the merged files, but branch %s was not updated: %w", textsafe.Quote(cur), err)
+			return fmt.Errorf("branch %s was not updated: %w", textsafe.Quote(cur), err)
 		}
 		return nil
 	})

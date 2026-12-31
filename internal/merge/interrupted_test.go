@@ -184,8 +184,8 @@ func TestAbortOfAnInterruptedMergeKeepsEdits(t *testing.T) {
 	}
 }
 
-// The branch cannot move at the very end: the merge says how to go back, and that works.
-func TestMergeWhoseBranchCannotMoveCanBeUndone(t *testing.T) {
+// The branch cannot move at the very end: the merge puts everything back at once.
+func TestMergeWhoseBranchCannotMoveIsPutBack(t *testing.T) {
 	for _, name := range []string{"fast-forward", "merge commit"} {
 		dir := interrupted[name](t)
 		before := crashtest.State(t, dir)
@@ -198,11 +198,11 @@ func TestMergeWhoseBranchCannotMoveCanBeUndone(t *testing.T) {
 		}
 		err := mergeFeature(dir)()
 		checkout.BeforeChange = old
-		if !errors.Is(err, refs.ErrLocked) || !strings.Contains(err.Error(), "undo it with joat merge --abort") {
-			t.Fatalf("%s: err = %v, want ErrLocked and the way back", name, err)
+		if !errors.Is(err, refs.ErrLocked) || !strings.Contains(err.Error(), "the merge failed, and everything was put back") || recorded(dir) {
+			t.Fatalf("%s: err = %v, record: %v", name, err, recorded(dir))
 		}
-		if err := errors.Join(os.Remove(lock), abortMerge(dir)()); err != nil {
-			t.Fatalf("%s: %v", name, err)
+		if err := os.Remove(lock); err != nil {
+			t.Fatal(err)
 		}
 		if got := crashtest.State(t, dir); got != before {
 			t.Errorf("%s: got\n%s\nwant\n%s", name, got, before)

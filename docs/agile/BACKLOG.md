@@ -43,8 +43,8 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-H1c | Undo a `checkout` or `merge` that was interrupted (ADR 0036); split into H1c1 to H1c4. `rm` needs nothing: running it again finishes it | L (split) | Design accepted |
 | M001-H1c1 | `checkout` and `merge` refuse before any change if the stored copy of a file they replace or delete cannot be read | S | Done (merged #46); learner defend pending |
 | M001-H1c2 | Record of a running `checkout`, and `joat checkout --abort` | M | Done (merged #47); learner defend pending |
-| M001-H1c3 | The same for merges without conflicts, through `joat merge --abort` | S | In review (#48) |
-| M001-H1c4 | A command that fails part way undoes itself; a test that kills a process | S | Todo |
+| M001-H1c3 | The same for merges without conflicts, through `joat merge --abort` | S | Done (merged #48); learner defend pending |
+| M001-H1c4 | A command that fails part way undoes itself; a test that kills a process | S | In review |
 | M001-P1 | Benchmarks for `fsck`, `status`, `add`, `checkout` and the text comparison inside `diff` (not the whole command), also against an older commit (ADR 0035) | S | Done (merged #44, ADR 0035); learner defend pending |
 | M001-G4 | Sprint 6 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-6.md`, `sprint-6.pdf`); read by the learner |
 | M001-G5 | Sprint 7 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-7.md`, `sprint-7.pdf`); awaiting learner read |

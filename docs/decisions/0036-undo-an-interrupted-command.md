@@ -18,7 +18,7 @@
      - *Both:* twice the cases to test, for little more.
   2. **By itself or on request?**
      - *By itself, at the next command:* nobody has to know about it, but `joat add` would suddenly rewrite files, and the person may have edited some since.
-     - *On request (chosen):* `joat checkout --abort` and `joat merge --abort`, as for conflicts.
+     - *On request (chosen):* `joat checkout --abort` and `joat merge --abort`, as for conflicts. The exception is a command that fails while it is still running: nobody can have worked on the files since, so it undoes itself at once, with the same checks.
   3. **What is recorded?**
      - *Every changed path with its old content:* a true journal, large and slow to write.
      - *The two commits (chosen):* all contents are in the store already, and comparing two trees gives the paths. The record has the same small size for every project.
