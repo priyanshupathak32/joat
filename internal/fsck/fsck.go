@@ -45,6 +45,13 @@ func (r Report) Found() int { return len(r.Problems) + r.Hidden }
 // a test can lower it.
 var maxCheapProblems = 1000
 
+// maxChildren bounds how many pointers between objects are kept in memory, 4 bytes each.
+var maxChildren = 50_000_000
+
+// step is called between the parts of Check. Tests change the repository here, as "joat repack"
+// or "joat add" can.
+var step = func(string) {}
+
 // Check inspects the repository at repoDir (the .joat folder). It returns an error only
 // when the checking itself cannot run (for example the objects folder cannot be listed);
 // damage in the repository is reported in Problems.
@@ -94,16 +101,13 @@ func Check(repoDir string) (Report, error) {
 		}
 	}
 
-	loose, strays, err := store.Loose(repoDir)
-	if err != nil {
-		return r, fmt.Errorf("list objects: %w", err)
-	}
-	r.Strays = strays
 	list, err := store.List(repoDir)
 	if err != nil {
 		return r, fmt.Errorf("list objects: %w", err)
 	}
-	ids := list.IDs
+	ids := list.IDs // sorted, so a position in it can stand for an object
+	r.Strays = list.Strays
+	step("listed")
 	packs, err := store.Packs(repoDir)
 	if err != nil {
 		return r, fmt.Errorf("list packs: %w", err)
@@ -117,7 +121,7 @@ func Check(repoDir string) (Report, error) {
 		return false
 	}
 	isLoose := func(id string) bool {
-		_, ok := slices.BinarySearch(loose, id)
+		_, ok := slices.BinarySearch(list.Loose, id)
 		return ok
 	}
 	about := func(id, format string, a ...any) { // a problem with the content of object id
@@ -128,33 +132,46 @@ func Check(repoDir string) (Report, error) {
 
 	// Pass 1: every copy of every object is read and verified (hash, header, size). Any other
 	// command is content with one good copy; this is where a person learns that another is damaged.
-	kinds := make(map[string]string, len(ids))
-	// children[i] holds what ids[i] points at, as positions in ids: 4 bytes for each entry of a
-	// tree, where a copy of the ID takes 80. Something missing is a problem, not a child.
-	children := make([][]int32, len(ids))
-	child := func(i int, id string) {
-		if j, ok := slices.BinarySearch(ids, id); ok { // List sorts them
-			children[i] = append(children[i], int32(j))
+	kinds := make([]string, len(ids)) // "" without a good copy
+	kindOf := func(id string) string {
+		if i, ok := slices.BinarySearch(ids, id); ok {
+			return kinds[i]
 		}
+		return ""
 	}
 	type badCopy struct {
 		id  string
 		err error
 	}
 	var bad []badCopy
-	moved := false // something went away meanwhile: "joat repack" is running
-	for _, id := range loose {
-		kind, err := store.CheckLoose(repoDir, id)
+	isBad := make([]bool, len(ids)) // also those that bad has no room for
+	// source is where the good copy is: 0 for loose, else the position in packs + 1. Pass 2 reads
+	// that copy again and no other, so it costs no more than pass 1, which is limited.
+	source := make([]int32, len(ids))
+	note := func(id, kind string, err error, from int) {
+		i, ok := slices.BinarySearch(ids, id)
 		switch {
-		case errors.Is(err, store.ErrNotFound):
-			moved = true
-		case err != nil:
-			bad = append(bad, badCopy{id, err})
+		case !ok: // it came after the listing
+		case err == nil:
+			kinds[i], source[i] = kind, int32(from)
 		default:
-			kinds[id] = kind
+			isBad[i] = true
+			if from == 0 || !hide() {
+				bad = append(bad, badCopy{id, err})
+			}
 		}
 	}
-	for _, name := range packs {
+	moved := false   // something went away meanwhile: "joat repack" is running
+	stopped := false // a pack was not read to its end, and that is a problem already
+	for _, id := range list.Loose {
+		kind, err := store.CheckLoose(repoDir, id)
+		if errors.Is(err, store.ErrNotFound) {
+			moved = true
+			continue
+		}
+		note(id, kind, err, 0)
+	}
+	for k, name := range packs {
 		info, err := store.CheckPack(repoDir, name, false)
 		if errors.Is(err, os.ErrNotExist) {
 			moved = true
@@ -165,83 +182,149 @@ func Check(repoDir string) (Report, error) {
 		} else if name != store.PackName(info.Checksum) {
 			problem("%s/%s: the name does not match the checksum; rename it to %s", store.PacksDir, name, store.PackName(info.Checksum))
 		}
+		step("checked " + name)
 		werr := store.WalkPack(repoDir, name, func(id, kind string, err error) {
-			if err == nil {
-				kinds[id] = kind
-			} else if !hide() {
-				bad = append(bad, badCopy{id, fmt.Errorf("%s/%s: %w", store.PacksDir, name, err)})
+			if err != nil {
+				err = fmt.Errorf("%s/%s: %w", store.PacksDir, name, err)
 			}
+			note(id, kind, err, k+1)
 		})
 		if errors.Is(werr, os.ErrNotExist) {
 			moved = true
-		} else if werr != nil && err == nil { // otherwise the pack has its problem already
-			problem("%v", werr)
-		}
-	}
-	for _, id := range ids {
-		if kinds[id] != "" {
-			continue
-		}
-		if moved { // it may be somewhere else by now
-			if kind, err := store.KindOf(repoDir, id); err == nil {
-				kinds[id] = kind
-				continue
+		} else if werr != nil {
+			stopped = true
+			if err == nil { // otherwise the pack has its problem already
+				problem("%v", werr)
 			}
 		}
-		r.Damaged++ // the reason is in bad, or it is a problem of the whole pack
+	}
+	const elsewhere = -1 // a source that pass 2 has to look for
+	for i, id := range ids {
+		if kinds[i] != "" {
+			continue
+		}
+		// It moved, or it was written while the packs were listed. Not after a pack that was too much
+		// work: looking up its objects one by one would be the same work without a limit.
+		if !stopped && (moved || !isBad[i]) {
+			kind, _, err := store.Read(repoDir, id)
+			if err == nil {
+				kinds[i], source[i] = kind, elsewhere
+				continue
+			}
+			if !isBad[i] {
+				about(id, "object %s: %v", id, err)
+			}
+		}
+		r.Damaged++ // bad has the reason, or it is a problem of the whole pack
 	}
 	for _, b := range bad {
-		if kinds[b.id] != "" {
+		if kindOf(b.id) != "" {
 			problem("object %s: %v (another copy is good)", b.id, b.err)
 		} else {
 			problem("object %s: %v", b.id, b.err)
 		}
 	}
+	read := func(i int32) (body []byte, err error) { // the good copy of ids[i]
+		if k := source[i]; k != elsewhere {
+			name := ""
+			if k > 0 {
+				name = packs[k-1]
+			}
+			_, body, err = store.ReadCopy(repoDir, name, ids[i])
+			if err == nil || !errors.Is(err, store.ErrNotFound) && !errors.Is(err, os.ErrNotExist) {
+				return body, err
+			}
+		}
+		_, body, err = store.Read(repoDir, ids[i]) // it moved
+		return body, err
+	}
+
+	// Pass 2: trees and commits are decoded, and what they point at is compared with pass 1.
+	// children[i] holds what ids[i] points at, as positions in ids: 4 bytes for each entry of a
+	// tree, where a copy of the ID takes 80. Something missing is a problem, not a child. In a pack
+	// even that is much, because a tree of 200,000 entries can be a delta of 40 bytes. So only the
+	// first maxChildren are kept, and pass 4 reads the other objects again.
+	children := make([][]int32, len(ids))
+	forgotten := make([]bool, len(ids))
+	kept := 0
+	keep := func(i int, points []string) {
+		if kept += len(points); kept > maxChildren {
+			kept -= len(points)
+			forgotten[i] = true
+			return
+		}
+		children[i] = positions(ids, points)
+	}
 	for i, id := range ids {
-		switch kinds[id] {
+		switch kinds[i] {
 		case store.KindBlob:
 			r.Blobs++
 		case store.KindTree:
 			r.Trees++
-			entries, err := tree.Read(repoDir, id)
+			body, err := read(int32(i))
+			var entries []tree.Entry
+			if err == nil {
+				entries, err = tree.Decode(body)
+			}
 			if err != nil {
 				about(id, "tree %s: %v", id, err)
 				continue
 			}
-			for _, e := range entries {
+			points := make([]string, len(entries))
+			for k, e := range entries {
 				want := store.KindBlob
 				if e.Mode == tree.ModeDir {
 					want = store.KindTree
 				}
-				child(i, e.ID) // also if it has the wrong kind: something does point at it
-				if kinds[e.ID] == want {
-					continue
-				}
-				if !hide() {
-					expect(&r, kinds, id, "tree", e.ID, want, textsafe.Quote(e.Name))
+				points[k] = e.ID // also if it has the wrong kind: something does point at it
+				if got := kindOf(e.ID); got != want && !hide() {
+					expect(&r, got, "tree "+id, e.ID, want, textsafe.Quote(e.Name))
 				}
 			}
+			keep(i, points)
 		case store.KindCommit:
 			r.Commits++
-			c, err := commit.Read(repoDir, id)
+			body, err := read(int32(i))
+			var c commit.Commit
+			if err == nil {
+				c, err = commit.Decode(body)
+			}
 			if err != nil {
 				about(id, "commit %s: %v", id, err)
 				continue
 			}
-			if kinds[c.Tree] != store.KindTree && (isLoose(id) || !hide()) {
-				expect(&r, kinds, id, "commit", c.Tree, store.KindTree, "its tree")
+			if got := kindOf(c.Tree); got != store.KindTree && (isLoose(id) || !hide()) {
+				expect(&r, got, "commit "+id, c.Tree, store.KindTree, "its tree")
 			}
-			child(i, c.Tree)
 			for _, p := range c.Parents {
-				if kinds[p] != store.KindCommit && (isLoose(id) || !hide()) {
-					expect(&r, kinds, id, "commit", p, store.KindCommit, "a parent")
+				if got := kindOf(p); got != store.KindCommit && (isLoose(id) || !hide()) {
+					expect(&r, got, "commit "+id, p, store.KindCommit, "a parent")
 				}
-				child(i, p)
 			}
+			keep(i, append([]string{c.Tree}, c.Parents...))
 		}
 	}
+	childrenOf := func(i int32) []int32 {
+		if !forgotten[i] {
+			return children[i]
+		}
+		body, err := read(i)
+		if err != nil {
+			return nil // it was good a moment ago; then what it points at counts as unreachable
+		}
+		var points []string
+		if kinds[i] == store.KindTree {
+			entries, _ := tree.Decode(body)
+			for _, e := range entries {
+				points = append(points, e.ID)
+			}
+		} else if c, err := commit.Decode(body); err == nil {
+			points = append([]string{c.Tree}, c.Parents...)
+		}
+		return positions(ids, points)
+	}
 
-	// Pass 2: what the branches and the index point at (read above).
+	// Pass 3: what the branches and the index point at (read above).
 	seen := make([]bool, len(ids))
 	var stack []int32
 	visit := func(i int32) { // marked when pushed, so the stack never holds an object twice
@@ -251,22 +334,22 @@ func Check(repoDir string) (Report, error) {
 		}
 	}
 	for _, p := range pointers {
-		expect(&r, kinds, p.from, "", p.id, p.want, p.what)
+		expect(&r, kindOf(p.id), p.from, p.id, p.want, p.what)
 		if i, ok := slices.BinarySearch(ids, p.id); ok {
 			visit(int32(i))
 		}
 	}
 
-	// Pass 3: what can be reached from the roots; the rest is unreachable.
+	// Pass 4: what can be reached from the roots; the rest is unreachable.
 	for len(stack) > 0 {
 		i := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		for _, c := range children[i] {
+		for _, c := range childrenOf(i) {
 			visit(c)
 		}
 	}
-	for i, id := range ids {
-		if !seen[i] && kinds[id] != "" { // a damaged object is a problem already
+	for i := range ids {
+		if !seen[i] && kinds[i] != "" { // a damaged object is a problem already
 			r.Unreachable++
 		}
 	}
@@ -274,17 +357,25 @@ func Check(repoDir string) (Report, error) {
 	return r, nil
 }
 
-// expect records a problem unless object id exists and has the wanted kind. from names the
-// thing that points at it.
-func expect(r *Report, kinds map[string]string, from, fromKind, id, want, what string) {
-	if fromKind != "" {
-		from = fromKind + " " + from
+// positions returns where the given IDs stand in ids, without those that are not there.
+func positions(ids, points []string) []int32 {
+	out := make([]int32, 0, len(points))
+	for _, id := range points {
+		if i, ok := slices.BinarySearch(ids, id); ok {
+			out = append(out, int32(i))
+		}
 	}
-	got, ok := kinds[id]
-	switch {
-	case !ok:
+	return out
+}
+
+// expect records a problem unless object id, whose good copy has the kind got ("" without one),
+// has the wanted kind. from names the thing that points at it.
+func expect(r *Report, got, from, id, want, what string) {
+	switch got {
+	case want:
+	case "":
 		r.Problems = append(r.Problems, fmt.Sprintf("%s: %s points at %s, which is missing or damaged", from, what, id))
-	case got != want:
+	default:
 		r.Problems = append(r.Problems, fmt.Sprintf("%s: %s points at %s, a %s, not a %s", from, what, id, got, want))
 	}
 }

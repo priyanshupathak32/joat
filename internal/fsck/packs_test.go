@@ -171,3 +171,101 @@ func TestProblemsInPacksAreCapped(t *testing.T) {
 		}
 	}
 }
+
+// during calls f once when Check reaches the first step whose name starts with at.
+func during(t *testing.T, at string, f func()) {
+	was := step
+	t.Cleanup(func() { step = was })
+	step = func(name string) {
+		if f != nil && strings.HasPrefix(name, at) {
+			g := f
+			f = nil
+			g()
+		}
+	}
+}
+
+// Other commands may run next to fsck. What they move or add is not damage.
+func TestCheckNextToOtherCommands(t *testing.T) {
+	for _, at := range []string{"listed", "checked"} {
+		_, rd := healthy(t)
+		want := fmt.Sprintf("%+v", check(t, rd))
+		path := packtest.All(t, rd)
+		// As "joat repack" does: a new pack with everything, then the old one goes.
+		during(t, at, func() {
+			if _, err := store.WriteObject(rd, store.KindBlob, []byte("one more")); err != nil {
+				t.Fatal(err)
+			}
+			if next := packtest.All(t, rd); next == path {
+				t.Fatal("the same pack")
+			}
+			if err := errors.Join(os.Chmod(path, 0o644), os.Remove(path)); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if got := fmt.Sprintf("%+v", check(t, rd)); got != want && at == "checked" {
+			t.Errorf("a pack replaced when %s:\n%s\nwant %s", at, got, want)
+		} else if r := check(t, rd); at == "listed" && len(r.Problems) != 0 {
+			t.Errorf("a pack replaced when %s: %+v", at, r)
+		}
+	}
+	t.Run("loose objects move into a pack", func(t *testing.T) {
+		_, rd := healthy(t)
+		want := fmt.Sprintf("%+v", check(t, rd))
+		during(t, "listed", func() { packtest.All(t, rd) })
+		if got := fmt.Sprintf("%+v", check(t, rd)); got != want {
+			t.Errorf("got %s\nwant %s", got, want)
+		}
+	})
+	t.Run("a damaged object while others move", func(t *testing.T) {
+		_, rd := healthy(t)
+		bad := firstOf(t, rd, store.KindBlob)
+		list, err := store.List(rd)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var others []string
+		for _, id := range list.IDs {
+			if id != bad {
+				others = append(others, id)
+			}
+		}
+		change(t, objectFile(rd, bad), func(b []byte) []byte { b[len(b)-1] ^= 1; return b })
+		during(t, "listed", func() { packtest.Some(t, rd, others) })
+		r := check(t, rd)
+		if r.Damaged != 1 {
+			t.Errorf("%+v", r)
+		}
+		for _, p := range r.Problems {
+			if strings.Contains(p, "another copy") {
+				t.Error(p)
+			}
+		}
+	})
+	t.Run("an object without any trace is told", func(t *testing.T) {
+		_, rd := healthy(t)
+		id, err := store.WriteObject(rd, store.KindBlob, []byte("nothing points at this"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		during(t, "listed", func() { remove(t, rd, id) })
+		only(t, "gone", check(t, rd), 1, id, "not found")
+	})
+}
+
+// Pointers that are not kept are read again, with the same result.
+func TestFewPointersInMemory(t *testing.T) {
+	_, rd := healthy(t)
+	if _, err := store.WriteObject(rd, store.KindBlob, []byte("unreachable")); err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%+v", check(t, rd))
+	was := maxChildren
+	defer func() { maxChildren = was }()
+	for _, n := range []int{0, 1, 3} {
+		maxChildren = n
+		if got := fmt.Sprintf("%+v", check(t, rd)); got != want {
+			t.Errorf("%d kept: %s\nwant %s", n, got, want)
+		}
+	}
+}

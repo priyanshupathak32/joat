@@ -52,9 +52,10 @@ var MaxObjects = 5_000_000
 
 // maxWork is the largest total of what all deltas of one pack unfold, each with its whole chain.
 // Without it a pack of a few megabytes could keep "joat fsck" busy for days, because an entry of
-// 20 bytes may cost maxChainBytes. The writer stores objects whole when it is used up. Whole
-// objects need no such limit: zlib data unfolds at most some 1,000 times. It is a variable so that
-// a test can lower it.
+// 20 bytes may cost maxChainBytes. Compressed bytes count too, because zlib data can be long and
+// unfold to nothing. The writer stores objects whole when it is used up. Whole objects need no
+// such limit, as each is read once: zlib data unfolds at most some 1,000 times. It is a variable
+// so that a test can lower it.
 var maxWork int64 = 256 << 30
 
 // ErrCorrupt means that the file is not a valid pack, or that a part of it is damaged.
@@ -115,7 +116,12 @@ type candidate struct {
 type chain struct {
 	deltas int
 	bytes  int64 // all results and instructions
+	packed int64 // the same, compressed
 }
+
+// work is what maxWork limits. A compressed byte counts eight times: data made of empty blocks is
+// some 20 times slower to unpack than copies of a delta are to make.
+func (c chain) work() int64 { return c.bytes + 8*c.packed }
 
 // ok reports whether a reader accepts it.
 func (c chain) ok() bool { return c.deltas <= maxChain && (c.deltas == 0 || c.bytes <= maxChainBytes) }
@@ -170,7 +176,7 @@ func (p *Writer) Add(id, kind string, body []byte) error {
 	if err != nil {
 		return err
 	}
-	cost := chain{0, int64(len(body))}
+	cost := chain{0, int64(len(body)), int64(len(data))}
 	if base, delta := p.findBase(t, body); base != nil {
 		small, err := p.deflate(delta)
 		if err != nil {
@@ -178,11 +184,11 @@ func (p *Writer) Add(id, kind string, body []byte) error {
 		}
 		// Up to 8 bytes more for the two numbers. If it is close, whole is better: it is faster
 		// to read.
-		with := base.chain.add(len(body), len(delta))
-		if len(small)+8 < len(data) && p.work+with.bytes <= maxWork {
+		with := base.chain.add(int64(len(body)+len(delta)), int64(len(small)))
+		if len(small)+8 < len(data) && p.work+with.work() <= maxWork {
 			head[0] |= deltaBit
 			cost = with
-			p.work += with.bytes
+			p.work += with.work()
 			data = small
 			head = binary.AppendUvarint(head, uint64(len(data)))
 			head = binary.AppendUvarint(head, uint64(p.pos-base.pos))
@@ -209,8 +215,9 @@ func (p *Writer) deflate(b []byte) ([]byte, error) {
 	return data.Bytes(), err
 }
 
-func (c chain) add(body, delta int) chain {
-	return chain{c.deltas + 1, c.bytes + int64(body) + int64(delta)}
+// add is the chain with one more delta.
+func (c chain) add(bytes, packed int64) chain {
+	return chain{c.deltas + 1, c.bytes + bytes, c.packed + packed}
 }
 
 // findBase returns the recent object from which body has the shortest delta, and the delta.
@@ -222,13 +229,13 @@ func (p *Writer) findBase(kind byte, body []byte) (best *candidate, delta []byte
 	limit := len(body) // instructions as long as the body are useless, and readers refuse them
 	for i := len(p.recent) - 1; i >= 0; i-- {
 		c := &p.recent[i]
-		if c.kind != kind || !c.chain.add(len(body), 0).ok() {
+		if c.kind != kind || !c.chain.add(int64(len(body)), 0).ok() {
 			continue
 		}
 		if c.index == nil {
 			c.index = indexBase(c.body)
 		}
-		if d := makeDelta(c.body, c.index, body, limit); d != nil && c.chain.add(len(body), len(d)).ok() {
+		if d := makeDelta(c.body, c.index, body, limit); d != nil && c.chain.add(int64(len(body)+len(d)), 0).ok() {
 			best, delta, limit = c, d, len(d)
 		}
 	}
@@ -509,7 +516,7 @@ func (p *Pack) baseOf(e Entry) (Entry, error) {
 
 var (
 	errChain = corrupt("a chain of deltas is too long")
-	errWork  = corrupt("its objects unfold to too much data")
+	errWork  = corrupt("reading all its objects would take too much work")
 )
 
 // Read returns the body of an entry. The caller must have checked e.Size against its own
@@ -534,7 +541,7 @@ func (p *Pack) Read(e Entry) ([]byte, error) {
 // that is too long is refused before anything is unpacked. deltas[0] is e itself if e is a delta.
 func (p *Pack) chainOf(e Entry) (deltas []Entry, whole Entry, cost chain, err error) {
 	for e.base != 0 {
-		cost = cost.add(int(e.Size), int(e.delta))
+		cost = cost.add(e.Size+e.delta, e.packed)
 		if !cost.ok() {
 			return nil, Entry{}, cost, errChain
 		}
@@ -544,6 +551,7 @@ func (p *Pack) chainOf(e Entry) (deltas []Entry, whole Entry, cost chain, err er
 		}
 	}
 	cost.bytes += e.Size
+	cost.packed += e.packed
 	if !cost.ok() {
 		return nil, Entry{}, cost, errChain
 	}
@@ -561,8 +569,8 @@ func (p *Pack) apply(base []byte, e Entry) ([]byte, error) {
 
 // Walk reads every object, in the order of the file, and calls f for each ID in the index. It
 // needs no Verify before it: what cannot be read is reported to f, and the walk goes on. It ends
-// if f returns an error, or with ErrCorrupt if the objects unfold to more than any pack from a
-// Writer can. allow is asked before a body is unpacked and may refuse its size.
+// if f returns an error, or with ErrCorrupt if that takes more work than for any pack from a
+// Writer. allow is asked before a body is unpacked and may refuse its size.
 func (p *Pack) Walk(allow func(id string, e Entry) error, f func(id string, e Entry, body []byte, err error) error) error {
 	index, err := p.bytes(p.index+fanoutSize, p.count*perObject)
 	if err != nil {
@@ -575,8 +583,10 @@ func (p *Pack) Walk(allow func(id string, e Entry) error, f func(id string, e En
 	}
 	slices.SortFunc(rows, func(a, b int32) int { return bytes.Compare(position(a), position(b)) })
 
-	// Entries of a broken index may overlap, so whole objects are counted here too.
-	budget := maxWork + 1100*p.size
+	// Entries of a broken index may overlap, so whole objects have a limit here too: more than
+	// zlib data as long as the file can cost.
+	deltas, whole := maxWork, 1100*p.size
+	stop := false
 	var recent []candidate
 	read := func(id string, row int32) (e Entry, body []byte, err error) {
 		pos, err := p.position(position(row))
@@ -593,7 +603,12 @@ func (p *Pack) Walk(allow func(id string, e Entry) error, f func(id string, e En
 		if err != nil {
 			return e, nil, err
 		}
-		if budget -= cost.bytes; budget < 0 {
+		budget := &whole
+		if e.base != 0 {
+			budget = &deltas
+		}
+		if *budget -= cost.work(); *budget < 0 {
+			stop = true
 			return e, nil, nil
 		}
 		i := slices.IndexFunc(recent, func(c candidate) bool { return e.base != 0 && c.pos == e.base })
@@ -610,7 +625,7 @@ func (p *Pack) Walk(allow func(id string, e Entry) error, f func(id string, e En
 	for _, row := range rows {
 		id := hex.EncodeToString(index[int64(row)*idSize:][:idSize])
 		e, body, err := read(id, row)
-		if budget < 0 {
+		if stop {
 			return errWork
 		}
 		if err := f(id, e, body, err); err != nil {
@@ -739,7 +754,7 @@ func (p *Pack) Verify() (string, error) {
 			return "", err
 		}
 		next = e.data + e.packed
-		chains[i] = chain{0, e.Size}
+		chains[i] = chain{0, e.Size, e.packed}
 		if e.base == 0 {
 			continue
 		}
@@ -750,10 +765,10 @@ func (p *Pack) Verify() (string, error) {
 		if _, err := p.baseOf(e); err != nil {
 			return "", err
 		}
-		if chains[i] = chains[k].add(int(e.Size), int(e.delta)); !chains[i].ok() {
+		if chains[i] = chains[k].add(e.Size+e.delta, e.packed); !chains[i].ok() {
 			return "", errChain
 		}
-		if work += chains[i].bytes; work > maxWork {
+		if work += chains[i].work(); work > maxWork {
 			return "", errWork
 		}
 	}

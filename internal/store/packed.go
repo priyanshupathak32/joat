@@ -310,13 +310,26 @@ func WalkPack(repo, name string, f func(id, kind string, err error)) error {
 	})
 }
 
+// ReadCopy is Read for one copy: the one in the pack called name, or the loose one if name is "".
+func ReadCopy(repo, name, id string) (kind string, body []byte, err error) {
+	if name == "" {
+		kind, body, err = readLoose(repo, id, maxSize)
+	} else {
+		err = withPack(repo, name, func(p *pack.Pack) (err error) {
+			kind, body, err = readPacked(p, id, maxSize)
+			return err
+		})
+	}
+	if errors.Is(err, errAbsent) {
+		err = fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	return kind, body, err
+}
+
 // CheckLoose verifies the loose copy of an object and returns its kind. Without one the error
 // wraps ErrNotFound.
 func CheckLoose(repo, id string) (kind string, err error) {
-	kind, _, err = readLoose(repo, id, maxSize)
-	if errors.Is(err, errAbsent) {
-		return "", fmt.Errorf("%w: %s", ErrNotFound, id)
-	}
+	kind, _, err = ReadCopy(repo, "", id)
 	return kind, err
 }
 

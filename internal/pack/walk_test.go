@@ -3,7 +3,6 @@ package pack
 import (
 	"bytes"
 	"errors"
-	"fmt"
 	"runtime"
 	"slices"
 	"testing"
@@ -116,24 +115,6 @@ func TestTooMuchWork(t *testing.T) {
 		t.Errorf("Verify = %v", err)
 	}
 
-	// An index in which all rows name one large whole entry.
-	z := deflate(t, make([]byte, size))
-	var rows []row
-	for i := range 100 {
-		rows = append(rows, row{rawID{byte(i)}, uint64(headerSize)})
-	}
-	lowerWork(t, 5*size)
-	if p, err = open(forgeIndex(entryBytes(1, size, uint64(len(z)), z), honest(rows), rows, 100)); err != nil {
-		// It must have the length for 100 entries to be opened.
-		pad := slices.Concat(entryBytes(1, size, uint64(len(z)), z), make([]byte, 2000))
-		if p, err = open(forgeIndex(pad, honest(rows), rows, 100)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if n, err := walk(p); !errors.Is(err, ErrCorrupt) || n > 20 {
-		t.Errorf("one entry, 100 IDs: %d objects, %v", n, err)
-	}
-
 	objects := versions(50)
 	lowerWork(t, int64(20*len(objects[0].body)))
 	b, _ = build(t, objects)
@@ -151,19 +132,76 @@ func TestTooMuchWork(t *testing.T) {
 	}
 }
 
-// A walk keeps some objects, not all.
-func TestWalkMemory(t *testing.T) {
-	var objects []object
-	for i := range 40 {
-		body := bytes.Repeat(fmt.Appendf(nil, "%d ", i), 1<<20)
-		objects = append(objects, obj("blob", body))
+// Compressed data can be long and unfold to nothing: a stored block without bytes takes five.
+func TestWorkCountsCompressedBytes(t *testing.T) {
+	const blocks = 20_000
+	long := append([]byte{0x78, 0x9c}, bytes.Repeat([]byte{0, 0, 0, 0xff, 0xff}, blocks)...)
+	z := append(long, deflate(t, []byte("tiny"))[2:]...) // its end has "tiny" and the checksum
+	lowerWork(t, 8*20*int64(len(z)))
+
+	// It is the base of many deltas, each valid.
+	d := cp(0, 4)
+	d = append(d, cp(0, 4)...)
+	entries := [][]byte{entryBytes(1, 4, uint64(len(z)), z)}
+	pos := len(entries[0])
+	for range 200 {
+		e := deltaEntry(1, 8, uint64(pos), uint64(len(d)), deflate(t, d))
+		pos += len(e)
+		entries = append(entries, e)
 	}
-	b, _ := build(t, objects)
-	p, err := open(b)
+	if body, err, _ := readLast(t, packOf(entries[:2]...), 2); err != nil || string(body) != "tinytiny" {
+		t.Fatalf("honest: %q, %v", body, err)
+	}
+	p, err := open(packOf(entries...))
 	if err != nil {
 		t.Fatal(err)
 	}
-	objects = nil
+	n := 0
+	err = p.Walk(allowAll, func(string, Entry, []byte, error) error { n++; return nil })
+	if !errors.Is(err, ErrCorrupt) || n < 10 || n > 25 {
+		t.Errorf("Walk: %d objects, %v", n, err)
+	}
+	if _, err := p.Verify(); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Verify = %v", err)
+	}
+
+	// Many IDs name it, which only a broken index does.
+	var rows []row
+	for i := range 2000 {
+		rows = append(rows, row{rawID{byte(i >> 8), byte(i)}, uint64(headerSize)})
+	}
+	pad := slices.Concat(entries[0], make([]byte, 2000*int(minEntry)))
+	if p, err = open(forgeIndex(pad, honest(rows), rows, 2000)); err != nil {
+		t.Fatal(err)
+	}
+	n = 0
+	if err := p.Walk(allowAll, func(string, Entry, []byte, error) error { n++; return nil }); !errors.Is(err, ErrCorrupt) || n < 50 || n > 150 {
+		t.Errorf("one entry, many IDs: %d objects, %v", n, err)
+	}
+}
+
+// A walk keeps some objects, not all.
+func TestWalkMemory(t *testing.T) {
+	var buf bytes.Buffer
+	w, err := NewWriter(&buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Whole = true
+	const n, size = 40, 6 << 20 // 240 MiB
+	for i := range n {
+		o := obj("blob", append(make([]byte, size), byte(i)))
+		if err := w.Add(o.id, o.kind, o.body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	p, err := open(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
 	most := uint64(0)
 	err = p.Walk(allowAll, func(string, Entry, []byte, error) error {
 		runtime.GC()
