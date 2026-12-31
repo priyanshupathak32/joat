@@ -24,9 +24,9 @@ import (
 // or interrupted command).
 type Report struct {
 	Blobs, Trees, Commits int
-	Damaged               int // objects that could not be read or verified
+	Damaged               int // objects without a copy that can be read and verified
 	Problems              []string
-	Hidden                int      // problems about folder entries beyond maxEntryProblems, counted only
+	Hidden                int      // problems beyond maxCheapProblems, counted only
 	Notes                 []string // things worth knowing that are not damage
 	Unreachable           int
 	Strays                []string
@@ -38,12 +38,12 @@ func (r Report) Objects() int { return r.Blobs + r.Trees + r.Commits + r.Damaged
 // Found is the number of problems, those not listed in Problems included.
 func (r Report) Found() int { return len(r.Problems) + r.Hidden }
 
-// maxEntryProblems bounds how many problems about the entries of trees are kept as text. One
-// small compressed tree can hold hundreds of thousands of entries that all point at nothing.
-// Every other problem costs a file or a line on disk, so those need no bound; that is not true
-// for objects in a pack, which get a bound of their own in M002-P6. It is a variable so that a
-// test can lower it.
-var maxEntryProblems = 1000
+// maxCheapProblems bounds how many problems are kept as text that cost whoever makes them only a
+// few bytes: those about the entries of trees, and those about objects in packs. One small
+// compressed tree can hold hundreds of thousands of entries that all point at nothing. Every
+// other problem costs a file or a line on disk, so those need no bound. It is a variable so that
+// a test can lower it.
+var maxCheapProblems = 1000
 
 // Check inspects the repository at repoDir (the .joat folder). It returns an error only
 // when the checking itself cannot run (for example the objects folder cannot be listed);
@@ -94,17 +94,40 @@ func Check(repoDir string) (Report, error) {
 		}
 	}
 
+	loose, strays, err := store.Loose(repoDir)
+	if err != nil {
+		return r, fmt.Errorf("list objects: %w", err)
+	}
+	r.Strays = strays
 	list, err := store.List(repoDir)
 	if err != nil {
 		return r, fmt.Errorf("list objects: %w", err)
 	}
 	ids := list.IDs
-	r.Strays = list.Strays
-	for _, err := range list.Packs {
-		problem("%v", err)
+	packs, err := store.Packs(repoDir)
+	if err != nil {
+		return r, fmt.Errorf("list packs: %w", err)
+	}
+	cheap := 0
+	hide := func() bool { // counts one more cheap problem
+		if cheap++; cheap > maxCheapProblems {
+			r.Hidden++
+			return true
+		}
+		return false
+	}
+	isLoose := func(id string) bool {
+		_, ok := slices.BinarySearch(loose, id)
+		return ok
+	}
+	about := func(id, format string, a ...any) { // a problem with the content of object id
+		if isLoose(id) || !hide() {
+			problem(format, a...)
+		}
 	}
 
-	// Pass 1: every object is read and verified (hash, header, size). Good ones are decoded.
+	// Pass 1: every copy of every object is read and verified (hash, header, size). Any other
+	// command is content with one good copy; this is where a person learns that another is damaged.
 	kinds := make(map[string]string, len(ids))
 	// children[i] holds what ids[i] points at, as positions in ids: 4 bytes for each entry of a
 	// tree, where a copy of the ID takes 80. Something missing is a problem, not a child.
@@ -114,21 +137,66 @@ func Check(repoDir string) (Report, error) {
 			children[i] = append(children[i], int32(j))
 		}
 	}
-	for _, id := range ids {
-		kind, err := store.KindOf(repoDir, id)
-		if err != nil {
-			problem("object %s: %v", id, err)
-			r.Damaged++
-			continue
-		}
-		if _, err := store.ReadObject(repoDir, kind, id); err != nil {
-			problem("object %s: %v", id, err)
-			r.Damaged++
-			continue
-		}
-		kinds[id] = kind
+	type badCopy struct {
+		id  string
+		err error
 	}
-	entryProblems := 0
+	var bad []badCopy
+	moved := false // something went away meanwhile: "joat repack" is running
+	for _, id := range loose {
+		kind, err := store.CheckLoose(repoDir, id)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			moved = true
+		case err != nil:
+			bad = append(bad, badCopy{id, err})
+		default:
+			kinds[id] = kind
+		}
+	}
+	for _, name := range packs {
+		info, err := store.CheckPack(repoDir, name, false)
+		if errors.Is(err, os.ErrNotExist) {
+			moved = true
+			continue
+		}
+		if err != nil {
+			problem("%v", err)
+		} else if name != store.PackName(info.Checksum) {
+			problem("%s/%s: the name does not match the checksum; rename it to %s", store.PacksDir, name, store.PackName(info.Checksum))
+		}
+		werr := store.WalkPack(repoDir, name, func(id, kind string, err error) {
+			if err == nil {
+				kinds[id] = kind
+			} else if !hide() {
+				bad = append(bad, badCopy{id, fmt.Errorf("%s/%s: %w", store.PacksDir, name, err)})
+			}
+		})
+		if errors.Is(werr, os.ErrNotExist) {
+			moved = true
+		} else if werr != nil && err == nil { // otherwise the pack has its problem already
+			problem("%v", werr)
+		}
+	}
+	for _, id := range ids {
+		if kinds[id] != "" {
+			continue
+		}
+		if moved { // it may be somewhere else by now
+			if kind, err := store.KindOf(repoDir, id); err == nil {
+				kinds[id] = kind
+				continue
+			}
+		}
+		r.Damaged++ // the reason is in bad, or it is a problem of the whole pack
+	}
+	for _, b := range bad {
+		if kinds[b.id] != "" {
+			problem("object %s: %v (another copy is good)", b.id, b.err)
+		} else {
+			problem("object %s: %v", b.id, b.err)
+		}
+	}
 	for i, id := range ids {
 		switch kinds[id] {
 		case store.KindBlob:
@@ -137,7 +205,7 @@ func Check(repoDir string) (Report, error) {
 			r.Trees++
 			entries, err := tree.Read(repoDir, id)
 			if err != nil {
-				problem("tree %s: %v", id, err)
+				about(id, "tree %s: %v", id, err)
 				continue
 			}
 			for _, e := range entries {
@@ -149,9 +217,7 @@ func Check(repoDir string) (Report, error) {
 				if kinds[e.ID] == want {
 					continue
 				}
-				if entryProblems++; entryProblems > maxEntryProblems {
-					r.Hidden++
-				} else {
+				if !hide() {
 					expect(&r, kinds, id, "tree", e.ID, want, textsafe.Quote(e.Name))
 				}
 			}
@@ -159,13 +225,17 @@ func Check(repoDir string) (Report, error) {
 			r.Commits++
 			c, err := commit.Read(repoDir, id)
 			if err != nil {
-				problem("commit %s: %v", id, err)
+				about(id, "commit %s: %v", id, err)
 				continue
 			}
-			expect(&r, kinds, id, "commit", c.Tree, store.KindTree, "its tree")
+			if kinds[c.Tree] != store.KindTree && (isLoose(id) || !hide()) {
+				expect(&r, kinds, id, "commit", c.Tree, store.KindTree, "its tree")
+			}
 			child(i, c.Tree)
 			for _, p := range c.Parents {
-				expect(&r, kinds, id, "commit", p, store.KindCommit, "a parent")
+				if kinds[p] != store.KindCommit && (isLoose(id) || !hide()) {
+					expect(&r, kinds, id, "commit", p, store.KindCommit, "a parent")
+				}
 				child(i, p)
 			}
 		}

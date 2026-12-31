@@ -122,10 +122,17 @@ func readPacked(p *pack.Pack, id string, limit func(kind string) int64) (kind st
 	if body, err = p.Read(e); err != nil {
 		return "", nil, fmt.Errorf("%s: %w", id, err)
 	}
-	if hashParts([]byte(e.Kind+" "+strconv.Itoa(len(body))+"\x00"), body) != id {
-		return "", nil, fmt.Errorf("%w: %s: hash mismatch", ErrCorrupt, id)
+	if err := checkHash(id, e.Kind, body); err != nil {
+		return "", nil, err
 	}
 	return e.Kind, body, nil
+}
+
+func checkHash(id, kind string, body []byte) error {
+	if hashParts([]byte(kind+" "+strconv.Itoa(len(body))+"\x00"), body) != id {
+		return fmt.Errorf("%w: %s: hash mismatch", ErrCorrupt, id)
+	}
+	return nil
 }
 
 // hashParts is the ID of header and body without joining them in memory.
@@ -271,14 +278,46 @@ func CheckPack(repo, name string, objects bool) (info PackInfo, err error) {
 		if !objects {
 			return nil
 		}
-		for _, id := range ids {
-			if _, _, err := readPacked(p, id, maxSize); err != nil {
-				return err
-			}
-		}
-		return nil
+		return walk(p, func(_, _ string, err error) error { return err })
 	})
 	return info, err
+}
+
+// walk reads and verifies every object of a pack and calls f with the ID and kind of each, or
+// with what is wrong with it. It ends if f returns an error.
+func walk(p *pack.Pack, f func(id, kind string, err error) error) error {
+	return p.Walk(func(id string, e pack.Entry) error {
+		return checkSizes(id, e.Kind, e.Size, maxSize)
+	}, func(id string, e pack.Entry, body []byte, err error) error {
+		if err != nil && !strings.Contains(err.Error(), id) {
+			err = fmt.Errorf("%s: %w", id, err)
+		} else if err == nil {
+			err = checkHash(id, e.Kind, body)
+		}
+		return f(id, e.Kind, err)
+	})
+}
+
+// WalkPack checks the copy of every object in one pack, whether or not there are other copies,
+// and calls f for each. It works also if the pack does not pass CheckPack. An error is about the
+// whole pack: then f was not called for all objects.
+func WalkPack(repo, name string, f func(id, kind string, err error)) error {
+	return withPack(repo, name, func(p *pack.Pack) error {
+		return walk(p, func(id, kind string, err error) error {
+			f(id, kind, err)
+			return nil
+		})
+	})
+}
+
+// CheckLoose verifies the loose copy of an object and returns its kind. Without one the error
+// wraps ErrNotFound.
+func CheckLoose(repo, id string) (kind string, err error) {
+	kind, _, err = readLoose(repo, id, maxSize)
+	if errors.Is(err, errAbsent) {
+		return "", fmt.Errorf("%w: %s", ErrNotFound, id)
+	}
+	return kind, err
 }
 
 // OldPack reports whether a pack can be opened and has an older format than new ones.

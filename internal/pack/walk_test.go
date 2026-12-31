@@ -1,0 +1,206 @@
+package pack
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"runtime"
+	"slices"
+	"testing"
+)
+
+func allowAll(string, Entry) error { return nil }
+
+func TestWalkReadsEverythingOnce(t *testing.T) {
+	objects := append(versions(100), some(200)...)
+	b, _ := build(t, objects)
+	p, err := open(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]byte{}
+	last := int64(0)
+	err = p.Walk(allowAll, func(id string, e Entry, body []byte, err error) error {
+		if err != nil || got[id] != nil || e.data <= last {
+			t.Errorf("%s at %d after %d: %v", id, e.data, last, err)
+		}
+		got[id], last = append([]byte{}, body...), e.data
+		return nil
+	})
+	if err != nil || len(got) != len(objects) {
+		t.Fatalf("%d of %d objects, %v", len(got), len(objects), err)
+	}
+	for _, o := range objects {
+		if !bytes.Equal(got[o.id], o.body) {
+			t.Errorf("%s: %d bytes, want %d", o.id, len(got[o.id]), len(o.body))
+		}
+	}
+	// f and allow can end it or refuse an object.
+	stop, calls := errors.New("stop"), 0
+	err = p.Walk(func(id string, _ Entry) error {
+		if id == objects[0].id {
+			return stop
+		}
+		return nil
+	}, func(id string, _ Entry, body []byte, err error) error {
+		if calls++; (id == objects[0].id) != errors.Is(err, stop) {
+			t.Errorf("%s: %v", id, err)
+		}
+		if calls == 5 {
+			return stop
+		}
+		return nil
+	})
+	if !errors.Is(err, stop) || calls != 5 {
+		t.Errorf("%d calls, %v", calls, err)
+	}
+}
+
+// What is wrong with one object is told, and the others are still read.
+func TestWalkGoesOnAfterDamage(t *testing.T) {
+	objects := versions(3)
+	b, _ := build(t, objects)
+	p, err := open(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := entryOf(t, p, objects[2].id)
+	b[e.data+3] ^= 0xff
+	rows := p.index + fanoutSize + p.count*idSize
+	ids, _ := p.IDs()
+	i := int64(slices.Index(ids, objects[1].id))
+	copy(b[rows+i*8:], bytes.Repeat([]byte{0xff}, 8)) // a position outside the file
+	good := 0
+	err = p.Walk(allowAll, func(id string, _ Entry, body []byte, err error) error {
+		if err == nil && id == objects[0].id && bytes.Equal(body, objects[0].body) {
+			good++
+		} else if !errors.Is(err, ErrCorrupt) {
+			t.Errorf("%s: %v", id, err)
+		}
+		return nil
+	})
+	if err != nil || good != 1 {
+		t.Errorf("%d good, %v", good, err)
+	}
+}
+
+func lowerWork(t *testing.T, to int64) {
+	was := maxWork
+	maxWork = to
+	t.Cleanup(func() { maxWork = was })
+}
+
+// Many small entries that each unfold a lot are refused, and the writer never makes them.
+func TestTooMuchWork(t *testing.T) {
+	const size = 1 << 20
+	b := chainOf(t, 20, size) // some 200 MiB of work in a few KB
+	p, err := open(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	walk := func(p *Pack) (n int, err error) {
+		err = p.Walk(allowAll, func(string, Entry, []byte, error) error { n++; return nil })
+		return n, err
+	}
+	if n, err := walk(p); err != nil || n != 21 {
+		t.Errorf("below the limit: %d objects, %v", n, err)
+	}
+	if _, err := p.Verify(); err != nil {
+		t.Error(err)
+	}
+	lowerWork(t, 50*size)
+	if n, err := walk(p); !errors.Is(err, ErrCorrupt) || n > 12 {
+		t.Errorf("above the limit: %d objects, %v", n, err)
+	}
+	if _, err := p.Verify(); !errors.Is(err, ErrCorrupt) {
+		t.Errorf("Verify = %v", err)
+	}
+
+	// An index in which all rows name one large whole entry.
+	z := deflate(t, make([]byte, size))
+	var rows []row
+	for i := range 100 {
+		rows = append(rows, row{rawID{byte(i)}, uint64(headerSize)})
+	}
+	lowerWork(t, 5*size)
+	if p, err = open(forgeIndex(entryBytes(1, size, uint64(len(z)), z), honest(rows), rows, 100)); err != nil {
+		// It must have the length for 100 entries to be opened.
+		pad := slices.Concat(entryBytes(1, size, uint64(len(z)), z), make([]byte, 2000))
+		if p, err = open(forgeIndex(pad, honest(rows), rows, 100)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := walk(p); !errors.Is(err, ErrCorrupt) || n > 20 {
+		t.Errorf("one entry, 100 IDs: %d objects, %v", n, err)
+	}
+
+	objects := versions(50)
+	lowerWork(t, int64(20*len(objects[0].body)))
+	b, _ = build(t, objects)
+	if p, err = open(b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Verify(); err != nil {
+		t.Errorf("a pack from the writer: %v", err)
+	}
+	if n, err := walk(p); err != nil || n != 50 {
+		t.Errorf("a pack from the writer: %d objects, %v", n, err)
+	}
+	if entryOf(t, p, objects[1].id).base == 0 || entryOf(t, p, objects[49].id).base != 0 {
+		t.Error("want deltas first, and whole objects when the work is used up")
+	}
+}
+
+// A walk keeps some objects, not all.
+func TestWalkMemory(t *testing.T) {
+	var objects []object
+	for i := range 40 {
+		body := bytes.Repeat(fmt.Appendf(nil, "%d ", i), 1<<20)
+		objects = append(objects, obj("blob", body))
+	}
+	b, _ := build(t, objects)
+	p, err := open(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects = nil
+	most := uint64(0)
+	err = p.Walk(allowAll, func(string, Entry, []byte, error) error {
+		runtime.GC()
+		var m runtime.MemStats
+		runtime.ReadMemStats(&m)
+		most = max(most, m.HeapAlloc)
+		return nil
+	})
+	if err != nil || most > 2*windowBytes {
+		t.Errorf("%d MiB in use, %v", most>>20, err)
+	}
+}
+
+func FuzzWalk(f *testing.F) {
+	good, _ := build(f, versions(4))
+	f.Add(good)
+	f.Fuzz(func(t *testing.T, b []byte) {
+		p, err := open(b)
+		if err != nil {
+			return
+		}
+		small := func(_ string, e Entry) error {
+			if e.Size > 1<<20 {
+				return errors.New("too large")
+			}
+			return nil
+		}
+		p.Walk(small, func(id string, _ Entry, body []byte, err error) error {
+			// The same answer as a lookup, if the index is in order.
+			if _, verr := p.Verify(); verr != nil || err != nil {
+				return nil
+			}
+			e, _, ferr := p.Find(id)
+			if got, rerr := p.Read(e); ferr != nil || rerr != nil || !bytes.Equal(got, body) {
+				t.Fatalf("%s: %v, %v", id, ferr, rerr)
+			}
+			return nil
+		})
+	})
+}

@@ -395,9 +395,9 @@ func TestAnObjectOverTheLimitDoesNotStopTheCheck(t *testing.T) {
 // a problem elsewhere is still shown.
 func TestProblemsOfTreeEntriesAreCapped(t *testing.T) {
 	_, rd := healthy(t)
-	was := maxEntryProblems
-	maxEntryProblems = 10
-	defer func() { maxEntryProblems = was }()
+	was := maxCheapProblems
+	maxCheapProblems = 10
+	defer func() { maxCheapProblems = was }()
 	var body strings.Builder
 	for i := range 25 {
 		fmt.Fprintf(&body, "%s %s f%02d\n", tree.ModeFile, strings.Repeat("0", 64), i)
