@@ -230,7 +230,7 @@ func TestWhatIsDamagedStays(t *testing.T) {
 		old := packtest.All(t, dir, bad)
 		o.add(t, dir, "new")
 		res, err := Run(dir)
-		if err != nil || len(res.Unreadable) != 1 || len(res.Kept) != 1 || !strings.Contains(res.Kept[0], "1 objects that cannot be read") {
+		if err != nil || len(res.Unreadable) != 1 || len(res.Kept) != 1 || !strings.Contains(res.Kept[0], "1 objects that are not in the new pack") {
 			t.Errorf("%+v, %v", res, err)
 		}
 		if _, err := os.Stat(old); err != nil {
@@ -243,6 +243,46 @@ func TestWhatIsDamagedStays(t *testing.T) {
 		}
 		tidy(t, dir, "after the repair", o)
 	})
+	t.Run("nothing can be read", func(t *testing.T) {
+		dir := t.TempDir()
+		overwrite(t, loosePath(dir, objects{}.add(t, dir, "bad")[0]), junk)
+		res, err := Run(dir)
+		if err != nil || res.Pack != "" || len(res.Unreadable) != 1 {
+			t.Errorf("%+v, %v", res, err)
+		}
+		if packs, loose := files(t, dir); len(packs) != 0 || len(loose) != 1 {
+			t.Errorf("packs %v, loose %v", packs, loose)
+		}
+	})
+	// The advice that a person gets for a damaged pack depends on what is safe elsewhere.
+	t.Run("a pack with a wrong checksum", func(t *testing.T) {
+		dir, o := t.TempDir(), objects{}
+		o.add(t, dir, "a", "b")
+		old := packtest.All(t, dir)
+		overwrite(t, old, func(b []byte) []byte { b[len(b)-1] ^= 1; return b })
+		o.add(t, dir, "new")
+		res, err := Run(dir)
+		if err != nil || res.Objects != 3 || len(res.Kept) != 1 || !strings.Contains(res.Kept[0], "all 2 objects in its list are in the new pack") {
+			t.Fatalf("%+v, %v", res, err)
+		}
+		if err := os.Rename(old, filepath.Join(t.TempDir(), "old.pack")); err != nil {
+			t.Fatal(err)
+		}
+		tidy(t, dir, "after moving it away", o)
+	})
+	t.Run("a pack that is no pack", func(t *testing.T) {
+		dir, o := t.TempDir(), objects{}
+		o.add(t, dir, "a")
+		bad := filepath.Join(dir, store.PacksDir, store.PackName(strings.Repeat("0", 64)))
+		if err := errors.Join(os.Mkdir(filepath.Dir(bad), 0o755), os.WriteFile(bad, junk(nil), 0o644)); err != nil {
+			t.Fatal(err)
+		}
+		res, err := Run(dir)
+		if err != nil || len(res.Kept) != 1 || !strings.Contains(res.Kept[0], "so is its list") {
+			t.Errorf("%+v, %v", res, err)
+		}
+		o.check(t, dir, "after the run")
+	})
 	t.Run("a pack with a wrong index", func(t *testing.T) {
 		dir, o := t.TempDir(), objects{}
 		o.add(t, dir, "a", "b", "c")
@@ -252,7 +292,7 @@ func TestWhatIsDamagedStays(t *testing.T) {
 		o2 := objects{}
 		o2.add(t, dir, "new")
 		res, err := Run(dir)
-		if err != nil || len(res.Kept) != 1 || !strings.Contains(res.Kept[0], "damaged") {
+		if err != nil || len(res.Kept) != 1 || !strings.Contains(res.Kept[0], "1 of the 3 objects in its list are not in the new pack") {
 			t.Errorf("%+v, %v", res, err)
 		}
 		if _, err := os.Stat(old); err != nil {
@@ -318,6 +358,104 @@ func TestAMisnamedPackIsNotReplaced(t *testing.T) {
 		o[id] = text
 	}
 	tidy(t, dir, "after the advice", o)
+}
+
+// Something that readers do not take for a pack has the name of the new one. Taking it for the
+// pack would delete the loose files, and then nothing could be read.
+func TestTheNameIsTakenByNoPack(t *testing.T) {
+	for _, kind := range []string{"link", "link inside", "folder", "other letter case"} {
+		dir, o := t.TempDir(), objects{}
+		o.add(t, dir, "a", "b")
+		full := crashtest.Clone(t, dir)
+		res, err := Run(full)
+		if err != nil {
+			t.Fatal(err)
+		}
+		real := filepath.Join(full, store.PacksDir, res.Pack)
+		packs := filepath.Join(dir, store.PacksDir)
+		name := filepath.Join(packs, res.Pack)
+		b, err := os.ReadFile(real)
+		if err == nil {
+			err = os.Mkdir(packs, 0o755)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch kind {
+		case "link":
+			err = os.Symlink(real, name)
+		case "link inside":
+			inside := filepath.Join(packs, store.PackName(strings.Repeat("1", 64)))
+			err = errors.Join(os.WriteFile(inside, b, 0o444), os.Symlink(inside, name))
+		case "folder":
+			err = os.Mkdir(name, 0o755)
+		case "other letter case":
+			err = os.WriteFile(filepath.Join(packs, strings.ToUpper(res.Pack[:5])+res.Pack[5:]), b, 0o444)
+		}
+		if err != nil {
+			t.Logf("%s: cannot be made here: %v", kind, err)
+			continue
+		}
+		_, err = Run(dir)
+		o.check(t, dir, kind)
+		if kind == "other letter case" && err == nil {
+			continue // here it is simply another file
+		}
+		if !errors.Is(err, ErrNotAPack) {
+			t.Errorf("%s: err = %v, want ErrNotAPack", kind, err)
+		}
+		if _, loose := files(t, dir); len(loose) != 2 {
+			t.Errorf("%s: %d loose objects left, want 2", kind, len(loose))
+		}
+	}
+}
+
+// The disk does not give back what was written: nothing may be deleted.
+func TestTheNewPackIsReadBack(t *testing.T) {
+	defer func() { written = func(string) {} }()
+	for name, damage := range map[string]func(t *testing.T, path string){
+		"a changed byte": func(t *testing.T, path string) {
+			overwrite(t, path, func(b []byte) []byte { b[17] ^= 0xff; return b })
+		},
+		"cut short": func(t *testing.T, path string) {
+			overwrite(t, path, func(b []byte) []byte { return b[:len(b)/2] })
+		},
+		// The frame is right, only the object is not what its ID says.
+		"another content": func(t *testing.T, path string) {
+			other := t.TempDir()
+			id := objects{}.add(t, other, "a")[0]
+			b, err := os.ReadFile(packtest.All(t, other, id))
+			if err != nil {
+				t.Fatal(err)
+			}
+			overwrite(t, path, func([]byte) []byte { return b })
+		},
+	} {
+		dir, o := t.TempDir(), objects{}
+		o.add(t, dir, "a")
+		written = func(path string) { damage(t, path) }
+		if _, err := Run(dir); !errors.Is(err, store.ErrCorrupt) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+		if packs, loose := files(t, dir); len(packs) != 0 || len(loose) != 1 {
+			t.Errorf("%s: packs %v, loose %v", name, packs, loose)
+		}
+	}
+}
+
+// Writing fails half way, as on a full disk: no half pack stays, or the disk would stay full.
+func TestAFailedWriteLeavesNothing(t *testing.T) {
+	dir, o := t.TempDir(), objects{}
+	o.add(t, dir, "a", "b", "c")
+	oldMax, oldHook := pack.MaxObjects, BeforeChange
+	defer func() { pack.MaxObjects, BeforeChange = oldMax, oldHook }()
+	BeforeChange = func() { pack.MaxObjects = 2 } // after the count was checked, so Add fails
+	if _, err := Run(dir); err == nil {
+		t.Error("no error")
+	}
+	if packs, loose := files(t, dir); len(packs) != 0 || len(loose) != 3 {
+		t.Errorf("packs %v, loose %v", packs, loose)
+	}
 }
 
 func TestLeftoverFiles(t *testing.T) {

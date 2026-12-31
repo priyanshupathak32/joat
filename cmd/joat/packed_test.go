@@ -244,6 +244,18 @@ func TestRepackCommand(t *testing.T) {
 		t.Errorf("with the lock taken: %v", err)
 	}
 	release()
+	runOK(t, "commit", "-m", "second")
+	runOK(t, "checkout", "-b", "dev")
+	putFile(t, "three.txt", "3 on dev")
+	runOK(t, "add", "three.txt")
+	runOK(t, "commit", "-m", "third")
+	if crashed, err := crashtest.At(&checkout.BeforeChange, 3, func() error { return run([]string{"checkout", "main"}, &bytes.Buffer{}) }); !crashed {
+		t.Fatalf("the checkout was not interrupted: %v", err)
+	}
+	if err := run([]string{"repack"}, &bytes.Buffer{}); !errors.Is(err, checkout.ErrUnfinished) {
+		t.Errorf("with an unfinished checkout: %v", err)
+	}
+	runOK(t, "checkout", "--abort")
 
 	// Something damaged: the rest is packed, the person is told, and the command fails.
 	id := strings.Fields(strings.Split(runOK(t, "ls-files", "-s"), "three.txt")[0])
@@ -256,7 +268,7 @@ func TestRepackCommand(t *testing.T) {
 	runOK(t, "add", "four.txt")
 	var out bytes.Buffer
 	err = run([]string{"repack"}, &out)
-	if !errors.Is(err, errNotAllPacked) || !strings.Contains(out.String(), "packed 5 objects") || !strings.Contains(out.String(), "not packed, no good copy: ") || !strings.Contains(out.String(), bad) {
+	if !errors.Is(err, errNotAllPacked) || !strings.Contains(out.String(), "\ndeleted ") || !strings.Contains(out.String(), "not packed, could not be read: ") || !strings.Contains(out.String(), bad) {
 		t.Errorf("with a damaged object: %v\n%s", err, out.String())
 	}
 }

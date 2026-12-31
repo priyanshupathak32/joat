@@ -23,6 +23,10 @@ import (
 // are nowhere else, so it is not replaced.
 var ErrMisnamed = errors.New("another pack has the name of the new one")
 
+// ErrNotAPack means that something else has the name of the new pack, for example a link to a
+// file elsewhere. Reading ignores it, so it cannot take the place of the pack.
+var ErrNotAPack = errors.New("something that is not a pack file has the name of the new pack")
+
 // Result is what Run did.
 type Result struct {
 	Pack         string // file name of the pack that now holds everything, or "" if there was nothing to do
@@ -37,6 +41,9 @@ type Result struct {
 
 // BeforeChange is called before every change to the disk. Tests end the process here.
 var BeforeChange = func() {}
+
+// written is called with the path of the new pack before it is read back. Tests damage it here.
+var written = func(path string) {}
 
 const tmpPrefix = "tmp-"
 
@@ -73,10 +80,23 @@ func Run(repoDir string) (Result, error) {
 	if err != nil {
 		return res, fmt.Errorf("write the new pack: %w", err)
 	}
+	if tmp == "" { // no object could be read
+		return res, nil
+	}
+	written(tmp)
 	info, err := install(repoDir, dir, tmp, sum)
 	if err != nil {
 		os.Remove(tmp) // if it is still there
 		return res, err
+	}
+	// The last question before anything is deleted: do readers see this pack? On a disk that
+	// ignores letter case, for example, the file that is there may be spelled differently.
+	now, err := store.Packs(repoDir)
+	if err != nil {
+		return res, err
+	}
+	if !slices.Contains(now, store.PackName(sum)) {
+		return res, fmt.Errorf("%w: %s/%s; move it away or give it exactly this name", ErrNotAPack, store.PacksDir, store.PackName(sum))
 	}
 	res.Pack, res.Objects, res.Size = store.PackName(sum), len(info.IDs), info.Size
 
@@ -137,24 +157,26 @@ func makeFolder(repoDir, dir string) error {
 }
 
 // write makes a temp file with every readable object and returns its path and checksum.
-// Objects without a good copy go to res.Unreadable.
+// Objects without a good copy go to res.Unreadable. If that is all of them, there is no file and
+// path is empty.
 func write(repoDir, dir string, ids []string, res *Result) (path, sum string, err error) {
 	BeforeChange()
 	f, err := os.CreateTemp(dir, tmpPrefix+"*")
 	if err != nil {
 		return "", "", err
 	}
-	path = f.Name()
+	name := f.Name() // not path: a return with an error sets that to "" first
 	defer func() {
-		if err != nil {
+		if path == "" {
 			f.Close() // an error here means only that it is closed already
-			os.Remove(path)
+			os.Remove(name)
 		}
 	}()
 	w, err := pack.NewWriter(f)
 	if err != nil {
 		return "", "", err
 	}
+	added := 0
 	for _, id := range ids {
 		kind, body, err := store.Read(repoDir, id)
 		if err != nil {
@@ -164,6 +186,10 @@ func write(repoDir, dir string, ids []string, res *Result) (path, sum string, er
 		if err := w.Add(id, kind, body); err != nil {
 			return "", "", err
 		}
+		added++
+	}
+	if added == 0 {
+		return "", "", nil
 	}
 	if sum, err = w.Close(); err != nil {
 		return "", "", err
@@ -172,7 +198,10 @@ func write(repoDir, dir string, ids []string, res *Result) (path, sum string, er
 	if err := errors.Join(f.Chmod(0o444), f.Sync()); err != nil {
 		return "", "", err
 	}
-	return path, sum, f.Close()
+	if err := f.Close(); err != nil {
+		return "", "", err
+	}
+	return name, sum, nil
 }
 
 // install checks the temp file, gives it its final name, and returns what was read from the
@@ -187,8 +216,11 @@ func install(repoDir, dir, tmp, sum string) (store.PackInfo, error) {
 	}
 	name := store.PackName(sum)
 	final := filepath.Join(dir, name)
-	_, err = os.Lstat(final)
+	fi, err := os.Lstat(final)
 	if err == nil {
+		if !fi.Mode().IsRegular() {
+			return info, fmt.Errorf("%w: %s/%s; move it away", ErrNotAPack, store.PacksDir, name)
+		}
 		// The same objects were packed before. The file should be the same, but its disk may have
 		// failed since, so it is not trusted before it was read.
 		there, err := store.CheckPack(repoDir, name, true)
@@ -220,13 +252,27 @@ func install(repoDir, dir, tmp, sum string) (store.PackInfo, error) {
 
 // mustStay says why an old pack must not be deleted, or "" if it may go.
 func mustStay(repoDir, name string, safe map[string]bool) string {
-	info, err := store.CheckPack(repoDir, name, false)
-	if err != nil {
-		return fmt.Sprintf("it is damaged, so nobody knows what is in it: %v", err)
+	unsafe := func(ids []string) int {
+		return len(slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return safe[id] }))
 	}
-	missing := slices.DeleteFunc(info.IDs, func(id string) bool { return safe[id] })
-	if len(missing) > 0 {
-		return fmt.Sprintf("it holds %d objects that cannot be read", len(missing))
+	info, err := store.CheckPack(repoDir, name, false)
+	if err != nil && !errors.Is(err, store.ErrCorrupt) {
+		return fmt.Sprintf("it cannot be checked now: %v", err)
+	}
+	if err != nil {
+		// Its list may be damaged too, so this never deletes it. But the person must have a way
+		// out, and needs to know what is at stake.
+		ids, lerr := store.PackIDs(repoDir, name)
+		if lerr != nil {
+			return fmt.Sprintf("it is damaged, and so is its list of objects: %v", err)
+		}
+		if n := unsafe(ids); n > 0 {
+			return fmt.Sprintf("it is damaged, and %d of the %d objects in its list are not in the new pack: %v", n, len(ids), err)
+		}
+		return fmt.Sprintf("it is damaged, but all %d objects in its list are in the new pack, so you can move it out of .joat (keep it for a while: a damaged list may be wrong): %v", len(ids), err)
+	}
+	if n := unsafe(info.IDs); n > 0 {
+		return fmt.Sprintf("it holds %d objects that are not in the new pack", n)
 	}
 	return ""
 }

@@ -281,6 +281,16 @@ func CheckPack(repo, name string, objects bool) (info PackInfo, err error) {
 	return info, err
 }
 
+// PackIDs returns what the index of one pack lists, without checking the pack. If the pack is
+// damaged, the list may be wrong.
+func PackIDs(repo, name string) (ids []string, err error) {
+	err = withPack(repo, name, func(p *pack.Pack) (err error) {
+		ids, err = p.IDs()
+		return err
+	})
+	return ids, err
+}
+
 // packedIDs returns the IDs in all packs, and what is wrong with packs that cannot be listed.
 func packedIDs(repo string) (ids []string, problems []error, err error) {
 	for range lookups {

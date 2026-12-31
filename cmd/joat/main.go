@@ -1094,11 +1094,11 @@ func vizCmd(args []string, stdout io.Writer) error {
 	return logResult(err)
 }
 
-// fsckCmd implements "joat fsck" (ADR 0019). It prints every problem, then fails if there was one.
 // errNotAllPacked makes "joat repack" fail if it had to leave something behind that is damaged
 // or could not be deleted. What it did is done all the same.
 var errNotAllPacked = errors.New("not everything could be packed or cleaned up")
 
+// repackCmd moves all objects into one pack and says what it could not do.
 func repackCmd(args []string, stdout io.Writer) error {
 	if len(args) != 0 {
 		return usageError(usage)
@@ -1114,22 +1114,23 @@ func repackCmd(args []string, stdout io.Writer) error {
 	w := &stickyWriter{w: stdout}
 	if res.Pack == "" {
 		fmt.Fprintln(w, "nothing to pack")
-		return w.err
+	} else {
+		fmt.Fprintf(w, "packed %d objects into %s/%s (%d bytes)\n", res.Objects, store.PacksDir, res.Pack, res.Size)
+		fmt.Fprintf(w, "deleted %d loose files and %d old packs (%d bytes)\n", res.Loose, res.Packs, res.Freed)
 	}
-	fmt.Fprintf(w, "packed %d objects into %s/%s (%d bytes)\n", res.Objects, store.PacksDir, res.Pack, res.Size)
-	fmt.Fprintf(w, "deleted %d loose files and %d old packs (%d bytes)\n", res.Loose, res.Packs, res.Freed)
 	for _, u := range res.Unreadable {
-		fmt.Fprintln(w, "not packed, no good copy:", display(u))
+		fmt.Fprintln(w, "not packed, could not be read:", display(u))
 	}
 	for _, k := range res.Kept {
 		fmt.Fprintln(w, "not deleted:", display(k))
 	}
 	if n := len(res.Unreadable) + len(res.Kept); n > 0 {
-		return fmt.Errorf("%w: %d; joat fsck shows what is damaged", errNotAllPacked, n)
+		return fmt.Errorf("%w: %d left as they were (see above); run joat repack again when the cause is gone", errNotAllPacked, n)
 	}
 	return w.err
 }
 
+// fsckCmd implements "joat fsck" (ADR 0019). It prints every problem, then fails if there was one.
 func fsckCmd(args []string, stdout io.Writer) error {
 	if len(args) != 0 {
 		return usageError(usage)
