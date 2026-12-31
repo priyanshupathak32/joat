@@ -62,8 +62,7 @@ Single source of truth for "where are we". A new session reads this first. Updat
 - Critic round 1 found the first conclusions too strong; the benchmarks got a control without JoAT code and check their own work, and everything was measured again. Nothing defended.
 - The learner merged #44. Tried what a crash leaves behind and wrote the design (ADR 0036). Found that `checkout` can destroy the last copy of a file whose stored copy is lost (M001-H1c1).
 - The learner merged #45 and accepted ADR 0036. Built M001-H1c1; critic round 1 found three cases that refused without a way out, all fixed.
-- The learner merged #46. Built M001-H1c2 (#47): the record and `joat checkout --abort`. Also fixed an old unreliable `status` test (inode reuse) that failed once in CI.
-- The learner merged #47. Built M001-H1c3 (#48), the same undo for merges without conflicts.
+- The learner merged #46. Built M001-H1c2 (#47): the record and `joat checkout --abort`. Also fixed an old unreliable `status` test (inode reuse) that failed once in CI. The learner merged #47. Built M001-H1c3 (#48), the same undo for merges without conflicts.
 ### 2026-12-31 (session 12)
 - Finished the review of M001-H1f (#40): critic rounds 2 and 3, no blocker or major. Added tests that `diff` and `merge` refuse a large stored file after its header; an over-large folder is now named in the error; limits added to the README.
 - The learner merged #38 to #40 and asked to widen the sprint. Built M001-H1h (#41) and M001-H1g (#42), ADRs 0033 and 0034. Peak heap on hostile 9 MB repositories: walk 1384 to 412 MB, `fsck` 1574 to 99 MB.
