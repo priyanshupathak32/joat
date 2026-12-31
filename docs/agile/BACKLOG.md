@@ -40,11 +40,11 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-H1g | Characters that Windows forbids in names (`?`, `*`, ...): refuse new ones, never stop a checkout halfway (ADR 0034) | S | Done (merged #42, ADR 0034); learner defend pending |
 | CI-1 | Move CI to action versions that use a supported Node version (`actions/checkout`, `actions/setup-go`) | S | Done (merged #36) |
 | M001-H1h | A total memory budget for walking trees and for `fsck`: many nested objects just under the size limit can still use up memory (ADR 0033) | S | Done (merged #41, ADR 0033); learner defend pending |
-| M001-H1c | Undo a `checkout` or `merge` that was interrupted (ADR 0036); split into H1c1 to H1c4. `rm` needs nothing: running it again finishes it | L (split) | H1c1 to H1c3 merged, H1c4 in review |
+| M001-H1c | Undo a `checkout` or `merge` that was interrupted (ADR 0036); split into H1c1 to H1c4. `rm` needs nothing: running it again finishes it | L (split) | Done (merged #46 to #49); learner defend pending |
 | M001-H1c1 | `checkout` and `merge` refuse before any change if the stored copy of a file they replace or delete cannot be read | S | Done (merged #46); learner defend pending |
 | M001-H1c2 | Record of a running `checkout`, and `joat checkout --abort` | M | Done (merged #47); learner defend pending |
 | M001-H1c3 | The same for merges without conflicts, through `joat merge --abort` | S | Done (merged #48); learner defend pending |
-| M001-H1c4 | A command that fails part way undoes itself; a test that kills a process | S | In review |
+| M001-H1c4 | A command that fails part way undoes itself; a test that kills a process | S | Done (merged #49); learner defend pending |
 | M001-P1 | Benchmarks for `fsck`, `status`, `add`, `checkout` and the text comparison inside `diff` (not the whole command), also against an older commit (ADR 0035) | S | Done (merged #44, ADR 0035); learner defend pending |
 | M001-G4 | Sprint 6 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-6.md`, `sprint-6.pdf`); read by the learner |
 | M001-G5 | Sprint 7 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-7.md`, `sprint-7.pdf`), short version of 2 pages (`sprint-7-short.pdf`, ADR 0037); read by the learner |
@@ -54,15 +54,15 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-H1 | Hardening leftovers: name rules (Windows reserved names, Unicode forms, case-only duplicates), `fsck` (leaf blobs, child kinds, orphans), `Walk` context | M | Split: H1a, H1b (done), H1c (journal), H1d to H1h (done, sprint 7). Left here: Unicode forms (needs a normaliser, not in the standard library) and a `Walk` context (when a server needs it) |
 | M002-R1 | Learn Rust: the Rust Book through ownership, borrowing, structs/enums, errors, tests | M | Planned (sprint 2, ADR 0009) |
 | M002-R2 | "Hello" Rust crate with Docker eval (`cargo fmt/clippy/build/test`) and CI job | S | Done (merged #22, ADR 0021); learner defend pending |
-| M001-Z | Close M001: check it against the depth bar of ADR 0012 (demo from a clean checkout, three levels of tests, measured result, failure list, security review) and fill the holes | M | Proposed, sprint 9 |
-| M002-P1 | Design of packs: file format, index, order of writes, limits (ADR) | S | Proposed, sprint 9 |
-| M002-P2 | Pack writer and reader in Go, without deltas | M | Proposed, sprint 9 |
-| M002-P3 | Every command also reads objects from packs | M | Proposed, sprint 9 |
-| M002-P4 | `joat gc`: pack reachable objects, then delete the loose copies; safe if it is killed at any point | M | Proposed, sprint 9 |
-| M002-P5 | Delta compression in Go, the baseline for ADR 0009 | M | Proposed, sprint 9 |
-| M002-P6 | `fsck` checks packs; damaged and hostile packs cannot use up memory or time | M | Proposed, sprint 9 |
-| M002-P7 | Benchmarks: size on disk and speed, loose against packed, with and without deltas | S | Proposed, sprint 9 |
-| M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff), using the numbers of M002-P7; write its ADR; one `rust-toolchain.toml` | S | Proposed, sprint 9; building it is sprint 10 |
+| M001-Z | Close M001: check it against the depth bar of ADR 0012 (demo from a clean checkout, three levels of tests, measured result, failure list, security review) and fill the holes | M | Sprint 9 |
+| M002-P1 | Design of packs: file format, index, order of writes, limits (ADR 0038) | S | In review |
+| M002-P2 | Pack writer and reader in Go, without deltas | M | Sprint 9 |
+| M002-P3 | Every command also reads objects from packs | M | Sprint 9 |
+| M002-P4 | `joat repack`: put every object into one pack, then delete the loose copies; nothing is lost if it is killed at any point (ADR 0038) | M | Sprint 9 |
+| M002-P5 | Delta compression in Go, the baseline for ADR 0009 | M | Sprint 9 |
+| M002-P6 | `fsck` checks packs; damaged and hostile packs cannot use up memory or time | M | Sprint 9 |
+| M002-P7 | Benchmarks: size on disk and speed, loose against packed, with and without deltas | S | Sprint 9 |
+| M002-R3 | Choose the first Rust component by the ADR 0009 criteria (candidates: packfile + delta, diff), using the numbers of M002-P7; write its ADR; one `rust-toolchain.toml` | S | Sprint 9; building it is sprint 10 |
 | M003 | Hub: HTTP hosting, push/pull, tokens, Postgres metadata, rate limiting and ref cache (ADR 0012) | L | Icebox, after M001/M002 |
 | M004 | Code review: pull requests, reviews, required checks, branch protection, CODEOWNERS (ADR 0012) | L | Icebox |
 | M005 | CI: push-triggered jobs, separate runner in containers, build and dependency caches, logs and status (ADR 0012) | L | Icebox |
