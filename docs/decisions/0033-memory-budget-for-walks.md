@@ -24,4 +24,5 @@
   - One walk can still take some 400 MB. A merge does several walks and keeps their results. A server needs lower limits (M003).
   - `fsck` keeps some 150 to 200 bytes for every stored object (estimated, not measured), so its memory still grows with the number of files in `objects/`.
   - The index is still read without a limit (ADR 0032).
+- **Changed by M002-P6 (ADR 0038):** objects in packs cost their maker only a few bytes, so problems about them share the limit of 1,000 with those about folder entries.
 - **Revisit if:** objects arrive over a network (M003), or a real project reaches one of the limits.
