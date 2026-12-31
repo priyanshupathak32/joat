@@ -2,7 +2,6 @@ package mergestate
 
 import (
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -26,7 +25,7 @@ func FuzzRead(f *testing.F) {
 			return
 		}
 		for _, p := range s.Touched {
-			if !filepath.IsLocal(filepath.FromSlash(p)) {
+			if !inside(p) {
 				t.Fatalf("path %q", p)
 			}
 		}
@@ -37,4 +36,15 @@ func FuzzRead(f *testing.F) {
 			t.Fatalf("%+v becomes %+v, %v", s, again, err)
 		}
 	})
+}
+
+// inside reports whether slash path p stays in the project and out of .joat. It does not use
+// filepath.IsLocal, which on Windows also refuses names that Read accepts on purpose (ADR 0031).
+func inside(p string) bool {
+	for _, part := range strings.Split(p, "/") {
+		if part == "" || part == "." || part == ".." || strings.EqualFold(part, ".joat") || strings.ContainsAny(part, `\:`) {
+			return false
+		}
+	}
+	return true
 }

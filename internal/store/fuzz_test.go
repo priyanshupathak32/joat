@@ -29,6 +29,14 @@ func FuzzLooseObject(f *testing.F) {
 		if kind, body, err := readFile(t, id, file.Bytes()); err == nil && fmt.Sprintf("%s %d\x00%s", kind, len(body), body) != string(content) {
 			t.Fatalf("%q read as %s %q", content, kind, body)
 		}
+		// KindOf looks at the start only, so it may accept more, but never says something else.
+		if kind, _, err := readFile(t, id, file.Bytes()); err == nil {
+			if quick, err := KindOf(lastRepo, id); err != nil || quick != kind {
+				t.Fatalf("%q: KindOf says %q, %v; want %s", content, quick, err, kind)
+			}
+		} else if quick, err := KindOf(lastRepo, id); err == nil && !bytes.HasPrefix(content, []byte(quick+" ")) {
+			t.Fatalf("%q: KindOf says %q", content, quick)
+		}
 		// The same bytes without compression: any file must give an error, not a panic.
 		if _, _, err := readFile(t, id, content); err == nil {
 			t.Fatalf("%q is not an object", content)
@@ -36,8 +44,11 @@ func FuzzLooseObject(f *testing.F) {
 	})
 }
 
+var lastRepo string // the repository that readFile made last
+
 func readFile(t *testing.T, id string, b []byte) (kind string, body []byte, err error) {
 	repo := t.TempDir()
+	lastRepo = repo
 	path := objectPath(repo, id)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)

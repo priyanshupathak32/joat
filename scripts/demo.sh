@@ -91,6 +91,8 @@ test -e docs/about.txt
 echo "== Damage is noticed"
 pack=$(ls .joat/packs/*.pack)
 chmod u+w "$pack"
-printf 'X' | dd of="$pack" bs=1 seek=40 conv=notrunc 2>/dev/null
+byte=X
+test "$(dd if="$pack" bs=1 skip=40 count=1 2>/dev/null | tr -d '\0')" != X || byte=Y # it must change
+printf '%s' "$byte" | dd of="$pack" bs=1 seek=40 conv=notrunc 2>/dev/null
 refuse "problem:" fsck
 echo "== The demo is finished: everything was as expected"

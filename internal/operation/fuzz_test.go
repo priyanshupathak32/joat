@@ -16,7 +16,8 @@ func FuzzRead(f *testing.F) {
 	}
 	f.Add(record(Checkout, "main", id))
 	f.Add(record(Merge, "main", noCommit))
-	f.Add(record(Merge, "../main", ""))
+	f.Add(record(Merge, "../main", id))
+	f.Add(record(Merge, "main", ""))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		dir := t.TempDir()
 		if err := os.WriteFile(Path(dir), data, 0o644); err != nil {

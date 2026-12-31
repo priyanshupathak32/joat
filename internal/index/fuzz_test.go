@@ -14,6 +14,7 @@ func FuzzRead(f *testing.F) {
 	f.Add([]byte(header + "\n"))
 	f.Add([]byte(header + "\n100644 " + id + " a b.txt\n100644 " + id + " sub/c\n"))
 	f.Add([]byte(header + "\n100644 " + id + " ../c\n"))
+	f.Add([]byte(header + "\n100644 " + id + " .Joat/HEAD\n100644 " + id + " NUL\n"))
 	f.Add([]byte(header + "\r\n"))
 	f.Fuzz(func(t *testing.T, data []byte) {
 		dir := t.TempDir()
@@ -26,7 +27,7 @@ func FuzzRead(f *testing.F) {
 			return
 		}
 		for _, e := range ix.Entries() {
-			if !filepath.IsLocal(filepath.FromSlash(e.Path)) {
+			if !inside(e.Path) {
 				t.Fatalf("path %q", e.Path)
 			}
 		}
@@ -37,4 +38,15 @@ func FuzzRead(f *testing.F) {
 			t.Fatalf("%q becomes %q, %v", data, again, err)
 		}
 	})
+}
+
+// inside reports whether slash path p stays in the project and out of .joat. It does not use
+// filepath.IsLocal, which on Windows also refuses names that Read accepts on purpose (ADR 0031).
+func inside(p string) bool {
+	for _, part := range strings.Split(p, "/") {
+		if part == "" || part == "." || part == ".." || strings.EqualFold(part, ".joat") || strings.ContainsAny(part, `\:`) {
+			return false
+		}
+	}
+	return true
 }
