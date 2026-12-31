@@ -418,3 +418,21 @@ func FuzzDeltaEntry(f *testing.F) {
 		}
 	})
 }
+
+// "joat log" reads every commit, so none may need a chain of others.
+func TestCommitsAreWhole(t *testing.T) {
+	var objects []object
+	for _, o := range versions(5) {
+		objects = append(objects, obj("commit", o.body))
+	}
+	b, _ := build(t, objects)
+	p, err := open(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range objects {
+		if e := entryOf(t, p, o.id); e.base != 0 {
+			t.Errorf("commit %s is a delta", o.id)
+		}
+	}
+}

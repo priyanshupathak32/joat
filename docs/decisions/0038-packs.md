@@ -50,6 +50,8 @@ instruction   uvarint n; the length is n / 2, never 0
           n even   insert the bytes that follow
 ```
 
+**Commits are always whole** in packs that JoAT writes (since M002-P7). Readers still accept a commit that is a delta. With deltas `joat log` took ten times as long, and they saved less than 1% ([measured](../benchmarks/README.md)).
+
 **Limits, checked from the sizes before anything is unpacked.** A delta and its base have at most 16 MiB each, because applying one needs both in memory; larger objects are stored whole. The instructions are shorter than the body. At most 32 deltas follow each other. All bodies and instructions of one chain together have at most 64 MiB. The full check also requires that every base is an entry of the pack and has the same kind.
 
 **Finding a base.** The writer keeps the last 10 objects (at most 64 MiB) in memory and takes the one that gives the shortest instructions, if the result is smaller than the whole object compressed. So the order decides. `repack` sorts by kind, then by the name in the first folder that lists the object, then by size, largest first. Versions of one file become neighbours. Git does much the same. The alternative, finding similar content by fingerprints, needs no names, but is harder to explain and to test. Price: `repack` reads every object twice, once for the order.
