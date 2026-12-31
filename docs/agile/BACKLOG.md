@@ -40,8 +40,12 @@ Ordered, top = next. Each story needs acceptance criteria (AC) before it enters 
 | M001-H1g | Characters that Windows forbids in names (`?`, `*`, ...): refuse new ones, never stop a checkout halfway (ADR 0034) | S | Done (merged #42, ADR 0034); learner defend pending |
 | CI-1 | Move CI to action versions that use a supported Node version (`actions/checkout`, `actions/setup-go`) | S | Done (merged #36) |
 | M001-H1h | A total memory budget for walking trees and for `fsck`: many nested objects just under the size limit can still use up memory (ADR 0033) | S | Done (merged #41, ADR 0033); learner defend pending |
-| M001-H1c | Journal so that a crash part way through `checkout`, `merge` or `rm` can be finished or undone (ADR 0029 known gap) | L (split it) | Todo |
-| M001-P1 | Benchmarks for `fsck`, `status`, `add`, `checkout` and the text comparison inside `diff` (not the whole command), also against an older commit (ADR 0035) | S | In review |
+| M001-H1c | Undo a `checkout` or `merge` that was interrupted (ADR 0036, proposed); split into H1c1 to H1c4. `rm` needs nothing: running it again finishes it | L (split) | Design in review |
+| M001-H1c1 | `checkout` and `merge` refuse before any change if the stored copy of a file they replace or delete cannot be read | S | Todo |
+| M001-H1c2 | Record of a running `checkout`, and `joat checkout --abort` | M | Todo |
+| M001-H1c3 | The same for merges without conflicts, through `joat merge --abort` | S | Todo |
+| M001-H1c4 | A command that fails part way undoes itself; a test that kills a process | S | Todo |
+| M001-P1 | Benchmarks for `fsck`, `status`, `add`, `checkout` and the text comparison inside `diff` (not the whole command), also against an older commit (ADR 0035) | S | Done (merged #44, ADR 0035); learner defend pending |
 | M001-G4 | Sprint 6 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-6.md`, `sprint-6.pdf`); read by the learner |
 | M001-G5 | Sprint 7 study guide (ADR 0010): md, PDF, demo | M | Written (`notes/study-guides/sprint-7.md`, `sprint-7.pdf`); awaiting learner read |
 | M001-G1 | Study guide for sprint 1 (ADR 0010) | M | Written (`notes/study-guides/sprint-1.md`); awaiting learner read |
