@@ -1,7 +1,7 @@
 # 0036 - Undoing a `checkout` or `merge` that was interrupted
 
 - **Status:** proposed (2026-12-31). The learner chose the story and asked for the design before any code; the design is Claude's. Story: M001-H1c, split into H1c1 to H1c4 below.
-- **Context:** `checkout` and `merge` change many files, then the index, then HEAD or the branch. If the process ends in between (killed, computer off) or a step fails (disk full, a file held open), the project is a mix of two commits. What happens then was tried on 2026-12-31 for `checkout` and `rm`, by recreating the state a crash leaves; the merge rows come from reading the code:
+- **Context:** `checkout` and `merge` change many files, then the index, then HEAD or the branch. If the process ends in between (killed, computer off) or a step fails (disk full, a file held open), the project is a mix of two commits. What happens then was tried on 2026-12-31 on Linux, by recreating the states a crash leaves (the moment around a folder's change of case, in row 3, comes from reading the code):
 
   | Interrupted | State | Way out today |
   |---|---|---|
@@ -28,13 +28,22 @@
   - **Done or not?** HEAD (for `checkout`) or the branch (for `merge`) is still the last thing to move. Three cases:
     - HEAD and the branch are as before the command: it is unfinished.
     - HEAD, or the branch, is at the recorded target: it was complete, and only the record is left. The next command that holds the lock deletes it, and stops if it cannot: after a later switch back, the record would look unfinished. `status` holds no lock, so it neither deletes nor mentions it.
-    - Anything else: somebody changed it by hand or with an older joat. Undo refuses and says what it found.
+    - Anything else: somebody changed it by hand or with an older joat. Undo refuses, says what it found, and says that deleting `.joat/OPERATION` accepts the files as they are. The same goes for a record that is damaged.
   - **While an unfinished record exists,** every command that takes the operation lock refuses and names the command that undoes it. The check stands in one place, right after the lock is taken. Reading commands work, and `status` says first what was interrupted.
-  - **Undo** works on the paths that differ between the two commits, in this order: check everything, delete leftover temp files, delete what only the new commit has, write the old versions, write the index, delete the record. It can itself be interrupted and run again. It gets a function of its own beside `Restore`, sharing its helpers, because three rules differ:
-    - *A file that already has its old content is left alone.* This matters most on Windows: the file that another program holds open is usually the one that could not be replaced.
-    - *Leftovers of joat are not "in the way".* Where the old commit has a file `a` and the new one `a/b`, an interruption can leave a folder `a` that is empty or holds only a temp file. `Restore` refuses there. Undo ignores its own temp files when it checks, and removes folders on the new commit's paths if they are empty.
+  - **Undo** works on the paths that differ between the two commits, in this order:
+    1. check everything; a file that is missing is fine, because the store has it;
+    2. delete leftover temp files;
+    3. rename folders back that differ from the old commit only in case, looking at every path that differs, not only at files still to be written;
+    4. delete files that only the new commit has;
+    5. remove folders on the new commit's paths that are empty now;
+    6. write the old versions, then the index;
+    7. delete the record.
+
+    It can be interrupted at any point and run again. It gets a function of its own beside `Restore`, sharing its helpers, because three rules differ:
+    - *A file that already has its old content under its old name is left alone.* This matters most on Windows: the file that another program holds open is usually the one that could not be replaced.
+    - *Leftovers of joat are not "in the way".* Where the old commit has a file `a` and the new one `a/b`, an interruption can leave a folder `a` that is empty or holds only a temp file. `Restore` refuses there. Undo ignores its own temp files and folders that are otherwise empty when it checks; steps 2 and 5 remove them.
     - *Edits made since the interruption are not lost.* A file is replaced or deleted only if its content is a version that the old or the new commit has for it, both of which are in the store. Anything else is the person's: undo then changes nothing and names the file, which has to be moved away first. `merge --abort` after a conflict discards edits instead, because there they are expected.
-  - **"Has for it" is decided by the file on disk, not by the path alone.** Where `README` and `readme` are one file, its content may be the version of either path. The same holds for names that differ only in Unicode form on macOS.
+  - **"Has for it" is decided by the file on disk, not by the path alone.** Where `README` and `readme` are one file, its content may be the version of either path. The same holds for names that differ only in Unicode form on macOS. What happens to the file then depends on how the disk spells its name: spelled as in the old commit, it is never deleted as "new"; spelled as in the new commit, it is deleted and the old one written, even if the content is equal. Each step looks at the disk again instead of trusting what the check saw.
   - **Before the first change,** the old version of every file that will be replaced or deleted must be readable from the store, as `rm` already requires.
   - **Temp files** carry the token in their name. Undo deletes those of its own token in the folders it touches, and nothing else.
 - **Consequences:** `checkout` and `merge` read the old versions as well, and write one more small file. The benchmark `Checkout` (ADR 0035) will show the cost. `MoveTo` needs to know its two commits and its command, so its signature changes.
@@ -49,8 +58,8 @@
   | H1c4 | A command that fails without crashing (a file held open on Windows) undoes itself at once; the test that kills a process | S |
 
 - **Known gaps:**
-  - **Small things that undo does not bring back:** the spelling of a folder without tracked files that was renamed only in case, and an executable bit that a person set on a file the command had already replaced (`checkout` drops it anyway).
-  - **Merges with conflicts keep their own rules.** A temp file left by one that was killed, or by its abort, still has to be deleted by hand, and `merge --abort` can still refuse at an empty folder as described above. Moving them to the new undo is possible later.
+  - **Small things that undo does not bring back:** the spelling of a folder without tracked files that was renamed only in case, an empty folder of the person's in a place where the new commit has files, and an executable bit that a person set on a file the command had already replaced (`checkout` drops it anyway).
+  - **Merges with conflicts keep their own rules.** A temp file left by one that was killed, or by its abort, still has to be deleted by hand, and `merge --abort` can still refuse at an empty folder as described above, until that folder is deleted (tried). Moving them to the new undo is possible later.
   - **Power failure.** File contents are synced, but folders are not, so after a power failure the disk may hold a later change without an earlier one. On Linux and macOS the `.joat` folder can be synced after the record is written, and will be. Go has no portable way to do this on Windows. The promise is therefore about a process that ends, not about power.
   - An older joat does not know the record and would work on the mix.
   - Another program that changes files during the undo is not noticed, as in ADR 0029.
