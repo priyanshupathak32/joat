@@ -219,6 +219,24 @@ func TestCheckNextToOtherCommands(t *testing.T) {
 		during(t, "listed", func() { packtest.All(t, rd) })
 		only(t, "junk", check(t, rd), 0, "too short")
 	})
+	t.Run("a pack replaced after a junk pack was read", func(t *testing.T) {
+		_, rd := healthy(t)
+		path := packtest.All(t, rd)
+		junk := store.PackName(strings.Repeat("0", 64)) // read before the other one
+		if err := os.WriteFile(filepath.Join(filepath.Dir(path), junk), []byte("junk"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		during(t, "checked "+junk, func() {
+			if _, err := store.WriteObject(rd, store.KindBlob, []byte("one more")); err != nil {
+				t.Fatal(err)
+			}
+			packtest.All(t, rd)
+			if err := errors.Join(os.Chmod(path, 0o644), os.Remove(path)); err != nil {
+				t.Fatal(err)
+			}
+		})
+		only(t, "junk", check(t, rd), 0, "too short")
+	})
 	t.Run("loose objects move into a pack", func(t *testing.T) {
 		_, rd := healthy(t)
 		want := fmt.Sprintf("%+v", check(t, rd))
@@ -339,4 +357,63 @@ func TestFewPointersInMemory(t *testing.T) {
 			t.Errorf("%d kept: %s\nwant %s", n, got, want)
 		}
 	}
+}
+
+// A pack that takes too much work is one problem. What is only in there is not looked up again,
+// object by object, because that would be the same work without a limit.
+func TestAPackThatIsTooMuchWork(t *testing.T) {
+	_, rd := healthy(t)
+	was := check(t, rd)
+	const n = 3000
+	large, err := store.WriteObject(rd, store.KindBlob, make([]byte, 1<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := packtest.Some(t, rd, []string{large})
+	// The same entry again and again: n IDs, all at the same place.
+	change(t, path, func(b []byte) []byte {
+		out := bytes.Clone(b[:len(b)-36-40-1024])
+		out = append(out, make([]byte, n*11)...) // the least that n entries need
+		for i := range 256 {
+			out = binary.BigEndian.AppendUint32(out, uint32(min(n, (i+1)*256)))
+		}
+		for i := range n {
+			id := make([]byte, 32)
+			binary.BigEndian.PutUint16(id, uint16(i))
+			out = append(out, id...)
+		}
+		for range n {
+			out = binary.BigEndian.AppendUint64(out, 12)
+		}
+		out = binary.BigEndian.AppendUint32(out, n)
+		return append(out, make([]byte, 32)...)
+	})
+	gone, err := store.WriteObject(rd, store.KindBlob, []byte("gone soon"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	during(t, "listed", func() { remove(t, rd, gone) })
+	r := check(t, rd)
+	wantProblem(t, r, filepath.Base(path))
+	if r.Damaged != n+1 || r.Commits != was.Commits || r.Trees != was.Trees || r.Blobs != was.Blobs {
+		t.Errorf("%d damaged, %d commits, %d trees, %d blobs", r.Damaged, r.Commits, r.Trees, r.Blobs)
+	}
+	for _, p := range r.Problems {
+		if strings.Contains(p, gone) {
+			t.Errorf("looked up although a pack was too much work: %s", p)
+		}
+	}
+}
+
+// An object that was good a moment ago cannot be read for the last pass.
+func TestDamageBeforeTheLastPass(t *testing.T) {
+	_, rd := healthy(t)
+	was := maxChildren
+	maxChildren = 0
+	defer func() { maxChildren = was }()
+	id := firstOf(t, rd, store.KindCommit)
+	during(t, "decoded", func() {
+		change(t, objectFile(rd, id), func(b []byte) []byte { b[len(b)-1] ^= 1; return b })
+	})
+	wantProblem(t, check(t, rd), "commit "+id)
 }

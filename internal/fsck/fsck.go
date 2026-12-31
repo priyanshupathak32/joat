@@ -327,6 +327,7 @@ func Check(repoDir string) (Report, error) {
 		return positions(ids, points)
 	}
 
+	step("decoded")
 	// Pass 3: what the branches and the index point at (read above).
 	seen := make([]bool, len(ids))
 	var stack []int32
