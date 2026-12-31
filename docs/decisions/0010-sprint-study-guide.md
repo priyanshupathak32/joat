@@ -1,6 +1,6 @@
 # 0010 - A study guide at the end of every sprint
 
-- **Status:** accepted (2026-12-17)
+- **Status:** accepted (2026-12-17); the length and the required sections are replaced by ADR 0037 (2026-12-31)
 - **Context:** work is continuous, but the learner needs to understand the whole project, code included, without relying on chat history or on having followed each session. PROGRESS.md is state for the next Claude session; sprint files are logs. Neither teaches.
 - **Options:** (1) keep per-story learning notes only; (2) one growing document edited every sprint; (3) one self-contained guide per sprint, each building on the previous, plus a cumulative glossary and decision index. **Chosen: 3.**
 - **Decision:**
