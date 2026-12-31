@@ -56,7 +56,7 @@ instruction   uvarint n; the length is n / 2, never 0
 
 **How copies are found.** Every 16th position of the base goes into a table of hashes; the new body is searched at every position, and a hit is made longer in both directions. Copies shorter than 16 bytes are never found, those from 31 bytes on always, unless another block has the same place in the table.
 
-**What it costs in safety.** A damaged byte in a base damages every object that builds on it, up to a whole chain and its branches. The limits per object do not limit a whole pack: many tiny entries can each cost 64 MiB of work. M002-P6 has to limit that for `fsck`.
+**What it costs in safety.** A damaged byte in a base damages every object that builds on it, up to a whole chain and its branches. The limits per object do not limit a whole pack: many tiny entries can each cost 64 MiB of work. So there is a limit for the pack, below.
 
 The numbers 10, 16, 32 and 64 are choices, not measurements; M002-P7 looks at them.
 
@@ -91,14 +91,17 @@ The rule behind steps 6 and 7: **a copy is deleted only after another copy, whic
 - The count must fit the file size before anything is allocated for it. A lookup reads the index by position and does not load it.
 - Fan-out values must be in order and within the count, or the lookup reports damage. A position must point between header and index, and the compressed data must end before the index.
 - Body sizes have the limits of ADR 0032, checked before unpacking; unpacking stops one byte after the declared size.
+- **Work.** For each delta, count the bytes that its whole chain unfolds, plus eight times the compressed bytes of the chain (compressed data can be long and unfold to nothing, and reading it is slow). All deltas of a pack together may have at most 256 GiB. The writer stores objects whole when that is used up, so no pack of its own is refused. The full check and `fsck` refuse a pack above it.
 - An object in a pack costs its maker only some 50 bytes, not a file. So the argument of ADR 0033, that a problem about a damaged object may be listed because it costs a file, does not hold here: `fsck` lists at most 1,000 problems about packed objects and counts the rest. What it keeps for each object (150 to 200 bytes, ADR 0033) still grows with their number, so one pack may hold at most 5 million objects: about 1 GB for `fsck` for each such pack. (Estimated; to be measured in M002-P6.)
 
 ## Consequences
-- `fsck` has to look at every copy of an object, not only at the first good one (M002-P6).
+- `fsck` looks at every copy of an object, not only at the first good one (M002-P6). It walks through each pack once, in the order of the file, with the last objects in memory, so most deltas find their base there. It then reads trees and commits once more, each from the copy that it found good and from no other.
+- `fsck` keeps at most 50 million pointers between objects in memory (200 MB) and reads the other objects again. A tree of 200,000 entries can be a delta of 40 bytes, so their number is not limited by the size of a pack.
 - An older `joat` does not know packs: after `repack` it reports objects as missing. There is no release yet, so no version check is added now.
 - `repack` needs free disk space for a second copy of everything.
 
 ## Known gaps
+- The limit on work is per pack. Many small packs that each stay just below it can still keep `fsck` busy for a long time.
 - After a power failure the promise needs the new name of step 5 to reach the disk before the deletions of step 6. Linux and macOS: the folder is synced. Windows: Go's standard library offers neither that nor a rename that waits for the disk, so there it depends on the file system. The stake is higher than in ADR 0036: every packed object. To be looked at again before a first release.
 - A damaged pack, or a loose object without a good copy, is never deleted. As long as it is there, every `repack` does all its work again, and `fsck` fails. `repack` names the file, and says whether all objects that it lists are safe elsewhere; then the person can move it out of `.joat`.
 - A repository with more than 5 million objects cannot be repacked. `repack` counts first and says so before it writes anything.
